@@ -8,8 +8,8 @@ import { NIST_171_R3_CONTROLS, buildR3Controls } from '../src/data/frameworks/ni
 import { odpDefaultButtonLabel, odpDefaultProvenance } from '../src/data/odpDefaultView';
 
 /**
- * The DoD ODP default values for NIST SP 800-171 Rev. 3 (issue #255): the mechanism, with an empty and unverified table. Values
- * must come from a verified transcription of the DoD memo, never from a model. Pure: does not boot the server.
+ * The DoD ODP default values for NIST SP 800-171 Rev. 3 (issue #255): the mechanism, and the draft table transcribed from the
+ * text of the DoD memo. Nothing from the table is in use until a person has checked it against the memo. Pure: does not boot the server.
  */
 let passed = 0;
 let total = 0;
@@ -29,8 +29,42 @@ const catalog = catalogJson as unknown as GeneratedR3CatalogFile;
 const keys = Object.keys(DOD_ODP_DEFAULTS.values);
 assert(keys.every((k) => catalog.odps[k] !== undefined), 'O1: every key of the committed DoD values is an ODP id of the catalog', keys.filter((k) => !catalog.odps[k]));
 assert(checkDodDefaults(DOD_ODP_DEFAULTS, catalog.odps).length === 0, 'O2: the committed table passes checkDodDefaults (placement TAG, provenance when verified)', checkDodDefaults(DOD_ODP_DEFAULTS, catalog.odps));
-assert(keys.length === 0 && DOD_ODP_DEFAULTS.meta.verified === false, 'O3: the committed DoD table is empty and unverified: values must come from a verified transcription of the DoD memo by people, not be added by a model', { keys: keys.length, verified: DOD_ODP_DEFAULTS.meta.verified });
-assert(DOD_ODP_DEFAULTS.meta.date === '' && DOD_ODP_DEFAULTS.meta.url === '' && DOD_ODP_DEFAULTS.meta.sha256 === '', 'O4: no date, url or hash is claimed for a memo nobody has verified');
+const entries = Object.entries(DOD_ODP_DEFAULTS.values);
+// The table is a draft transcription of the memo. This assertion is the guard: it must be changed by the person who has
+// checked the values against the memo, in the same commit that sets the verified flags.
+assert(DOD_ODP_DEFAULTS.meta.verified === false && entries.every(([, v]) => v.verified === false) && DOD_ODP_DEFAULTS.meta.verifiedBy === '', 'O3: the committed DoD table is an unverified draft: the table and every entry are unverified, and nobody is named as verifier', { verified: DOD_ODP_DEFAULTS.meta.verified, verifiedEntries: entries.filter(([, v]) => v.verified).length });
+assert(/^\d{4}-\d{2}-\d{2}$/.test(DOD_ODP_DEFAULTS.meta.date) && /^[0-9a-f]{64}$/.test(DOD_ODP_DEFAULTS.meta.sha256) && DOD_ODP_DEFAULTS.meta.transcribedBy !== '', 'O4: the draft records the memo date, the sha256 of the PDF it was read from and who transcribed it', DOD_ODP_DEFAULTS.meta);
+const tagIds = Object.entries(catalog.odps).filter(([, o]) => o.placement === 'TAG').map(([id]) => id);
+assert(keys.length === tagIds.length && tagIds.every((id) => DOD_ODP_DEFAULTS.values[id] !== undefined), 'O4a: the draft has one entry for every ODP that has a statement tag of its own', { keys: keys.length, tags: tagIds.length, missing: tagIds.filter((id) => !DOD_ODP_DEFAULTS.values[id]) });
+assert(entries.every(([, v]) => v.value.trim() !== '' && v.value === v.value.trim() && Number.isInteger(v.page) && v.page >= 3 && v.page <= 53), 'O4b: every entry has a value and a page of Attachment A (3 to 53)', entries.filter(([, v]) => v.value.trim() === '' || !(v.page >= 3 && v.page <= 53)).map(([k]) => k));
+// "A.03.01.01.ODP[01]" belongs to requirement 03.01.01, and its memo identifier starts with that number
+assert(entries.every(([k, v]) => typeof v.memoId === 'string' && (v.memoId === k.slice(2, 10) || v.memoId.startsWith(`${k.slice(2, 10)}.`))), 'O4c: every memo identifier belongs to the requirement of its key', entries.filter(([k, v]) => !(v.memoId === k.slice(2, 10) || (v.memoId ?? '').startsWith(`${k.slice(2, 10)}.`))).map(([k]) => k));
+const memoIds = entries.map(([, v]) => v.memoId);
+assert(new Set(memoIds).size === memoIds.length, 'O4d: no memo identifier is used twice', memoIds.filter((m, i) => memoIds.indexOf(m) !== i));
+// within a requirement the memo lists its ODPs in statement order, and the pages never go backwards through the table
+const orderProblems: string[] = [];
+for (const r of catalog.requirements) {
+  const ids = r.odps.map((id) => DOD_ODP_DEFAULTS.values[id]?.memoId ?? '');
+  if (ids.join('|') !== [...ids].sort().join('|')) orderProblems.push(r.id);
+}
+assert(orderProblems.length === 0, 'O4e: within each requirement the memo identifiers follow the order of the statement tags', orderProblems);
+const pages = catalog.requirements.flatMap((r) => r.odps.map((id) => DOD_ODP_DEFAULTS.values[id]?.page ?? 0));
+assert(pages.every((p, i) => i === 0 || p >= pages[i - 1]), 'O4f: the pages rise through the catalog, as the memo follows the order of the requirements', pages);
+assert(entries.every(([, v]) => !/[a-z]\d(\s|,|$)/.test(v.value.replace(/\b(R2|SP 800-\d+|OMB21-31 ML 1)\b/g, ''))), 'O4g: no footnote mark of the memo is left on a word', entries.filter(([, v]) => /[a-z]\d(\s|,|$)/.test(v.value.replace(/\b(R2|SP 800-\d+|OMB21-31 ML 1)\b/g, ''))).map(([k]) => k));
+// what the draft becomes once a person has verified it: every tagged parameter of the catalog gets its DoD value
+const asVerified: DodOdpDefaults = {
+  meta: { ...DOD_ODP_DEFAULTS.meta, url: 'https://example.invalid/memo', verified: true },
+  values: Object.fromEntries(entries.map(([k, v]) => [k, { ...v, verified: true }])),
+};
+const verifiedControls = attachDodDefaults(buildR3Controls(), asVerified);
+const withDefault = verifiedControls.flatMap((c) => (c.parameters ?? []).filter((p) => p.defaultSource === 'DOD_ODP'));
+const allParameters = verifiedControls.flatMap((c) => c.parameters ?? []);
+assert(withDefault.length === keys.length && withDefault.length === allParameters.length, 'O4h: once verified, every parameter of the Rev. 3 catalog takes a DoD value', { withDefault: withDefault.length, parameters: allParameters.length });
+assert(checkDodDefaults(asVerified, catalog.odps).length === 0 && checkDodDefaults({ ...asVerified, meta: { ...asVerified.meta, url: '' } }, catalog.odps).length === 1, 'O4i: the draft cannot be marked verified until the download URL of the memo is recorded');
+const p3101 = verifiedControls.find((c) => c.id === '03.01.01')!.parameters!;
+assert(p3101.length === 6 && p3101[0].defaultValue === 'at most 90 days' && p3101[5].defaultValue === 'the work period ends, for privileged users at a minimum', 'O4j: 03.01.01 takes its six values in statement order', p3101.map((p) => p.defaultValue));
+const p3604 = verifiedControls.find((c) => c.id === '03.06.04')!.parameters!;
+assert(p3604.length === 4 && p3604[0].defaultValue!.startsWith('ten (10) days') && p3604[3].defaultValue!.startsWith('significant, novel incidents'), 'O4k: 03.06.04 takes time period, frequency, frequency, events in that order', p3604.map((p) => p.defaultValue));
 assert(dodDefaultsMeta() === null, 'O5: dodDefaultsMeta is null while the table is unverified');
 assert(NIST_171_R3_CONTROLS.every((c) => (c.parameters ?? []).every((p) => p.defaultValue === undefined && p.defaultSource === undefined)), 'O6: NIST_171_R3_CONTROLS as shipped has no defaultValue anywhere');
 
