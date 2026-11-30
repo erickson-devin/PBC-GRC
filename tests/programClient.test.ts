@@ -377,6 +377,37 @@ async function headers() {
     await ApiClient.getControlPoamEvents('t1', 'AC.L1-3.1.1', null);
     assert(headerOf(calls[1], 'x-program-id') === undefined, 'CP-H3b getControlPoamEvents with a null program sends no x-program-id');
 
+    // #245: user devices by operating system
+    stub(200, { asOf: '2026-01-01', table: { version: 'x', verified: false }, summary: { rows: [] }, unmanaged: [], drafts: [] });
+    const dl = await ApiClient.getDeviceLifecycle('t1', 'p1');
+    assert(calls[0].url === '/api/v1/device-lifecycle' && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-tenant-id') === 't1' && headerOf(calls[0], 'x-program-id') === 'p1' && dl.asOf === '2026-01-01', 'DL-H1 getDeviceLifecycle reads GET /device-lifecycle with x-tenant-id and x-program-id', calls[0].url);
+    await ApiClient.getDeviceLifecycle('t1', null);
+    assert(headerOf(calls[1], 'x-program-id') === undefined, 'DL-H1b getDeviceLifecycle with a null program sends no x-program-id');
+    stub(200, { entry: { lifecycleId: 'r1', count: 3 }, changed: true });
+    const dlPut = await ApiClient.putUnmanagedDeviceCount('t1', 'r1', { count: 3, note: 'n', expectedUpdatedAt: null }, 'p1');
+    const dlSent = JSON.parse(String(calls[0].init.body));
+    assert(
+      calls[0].url === '/api/v1/device-lifecycle/unmanaged/r1' && calls[0].init.method === 'PUT' && headerOf(calls[0], 'x-program-id') === 'p1' && dlSent.count === 3 && dlSent.expectedUpdatedAt === null && dlPut.changed === true && dlPut.entry?.count === 3,
+      'DL-H2 putUnmanagedDeviceCount sends PUT /device-lifecycle/unmanaged/:lifecycleId with the count, note and expectedUpdatedAt',
+      [calls[0].url, calls[0].init.method, dlSent]
+    );
+    stub(409, { error: 'x', code: 'stale_write' });
+    let dlStale: unknown;
+    try { await ApiClient.putUnmanagedDeviceCount('t1', 'r1', { count: 3, expectedUpdatedAt: null }, 'p1'); } catch (e) { dlStale = (e as { reason?: unknown }).reason; }
+    assert(dlStale === 'stale_write', 'DL-H2b a refused count carries the server code as the error reason', dlStale);
+    stub(200, { events: [] });
+    const dlEvents = await ApiClient.getDeviceLifecycleEvents('t1', 'p1');
+    assert(calls[0].url === '/api/v1/device-lifecycle/events' && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-program-id') === 'p1' && Array.isArray(dlEvents), 'DL-H3 getDeviceLifecycleEvents reads GET /device-lifecycle/events with x-program-id', calls[0].url);
+    stub(200, { staged: [], skipped: 0, asOf: '2026-01-01' });
+    const dlStage = await ApiClient.stageEolDrafts('t1', 'p1');
+    assert(calls[0].url === '/api/v1/device-lifecycle/drafts/stage' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && dlStage.skipped === 0, 'DL-H4 stageEolDrafts sends POST /device-lifecycle/drafts/stage with x-program-id', calls[0].url);
+    stub(200, { draft: { id: 'd 1', status: 'ACCEPTED' } });
+    const dlAccept = await ApiClient.acceptEolDraft('t1', 'd 1', 'p1');
+    assert(calls[0].url === '/api/v1/device-lifecycle/drafts/d%201/accept' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && dlAccept.status === 'ACCEPTED', 'DL-H5 acceptEolDraft sends POST /device-lifecycle/drafts/:id/accept (id encoded) with x-program-id', calls[0].url);
+    stub(200, { draft: { id: 'd1', status: 'DISMISSED' } });
+    const dlDismiss = await ApiClient.dismissEolDraft('t1', 'd1', null);
+    assert(calls[0].url === '/api/v1/device-lifecycle/drafts/d1/dismiss' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === undefined && dlDismiss.status === 'DISMISSED', 'DL-H6 dismissEolDraft sends POST /device-lifecycle/drafts/:id/dismiss, no x-program-id for a null program', calls[0].url);
+
     stub(200, { programId: 'p2', isTarget: false, eligible: true, ineligibleReason: null, currentTargetId: 'p1', currentTargetExplicit: false, openPoamInCurrent: 2, overdueWithoutItem: 3, autocreateEnabled: true });
     const prev = await ApiClient.getVmTargetProgramPreview('t1', 'p2');
     assert(calls[0].url.endsWith('/api/v1/tenants/t1/programs/p2/vm-target/preview') && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-tenant-id') === 't1' && prev.overdueWithoutItem === 3, 'H3i getVmTargetProgramPreview reads GET /programs/:id/vm-target/preview', calls[0].url);
@@ -985,7 +1016,7 @@ async function main() {
   console.log('\n--- Static checks ---');
   const root = process.cwd();
   const api = fs.readFileSync(path.join(root, 'src/services/apiClient.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions'];
+  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getDeviceLifecycleEvents', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions'];
   const methods: { name: string; params: string; body: string }[] = [];
   const re = /^ {2}(?:async )?(\w+)\(([\s\S]*?)\)\s*:\s*[A-Za-z]/gm;
   let m: RegExpExecArray | null;
