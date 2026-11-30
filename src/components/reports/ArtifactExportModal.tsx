@@ -84,6 +84,8 @@ import { useDeviceLifecycle } from '../../hooks/useDeviceLifecycle';
 import { userDevicesExportLine } from '../../data/ssp/userDevicesPanelView';
 import { osLifecyclePoamEntries } from '../../data/ssp/sspUserDevices';
 import { osPoamExportItems, osPoamExportNotice } from '../../data/reports/osLifecyclePoamView';
+import { useSspDiagramImages } from '../../hooks/useSspDiagramImages';
+import { diagramChecklistApplies, diagramFigureView, diagramsExportLine, sspDiagramFilesOf } from '../../data/ssp/sspDiagramsPanelView';
 interface ArtifactExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -157,6 +159,10 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   // The approved governance documents of the Document Register (SSP 1.3.2), for the SSP only
   const sspDocs = useSspDocuments({ enabled: isOpen && selectedDocType === 'NIST_SP_800_18_SSP' });
   const documentsSnapshot = selectedDocType === 'NIST_SP_800_18_SSP' && sspDocs.status !== 'loading' ? sspDocs.snapshot : undefined;
+  // #244: the SSP's diagram images, fetched for the SSP only and held in React state; they go into the printed / downloaded HTML, never into the compiled document or the JSON
+  const sspDiagramFiles = useMemo(() => sspDiagramFilesOf(sspDocs.snapshot.diagrams), [sspDocs.snapshot.diagrams]);
+  const sspDiagramImages = useSspDiagramImages(sspDiagramFiles, isOpen && selectedDocType === 'NIST_SP_800_18_SSP' && sspDocs.status === 'ready');
+  const diagramImagesForExport = selectedDocType === 'NIST_SP_800_18_SSP' ? sspDiagramImages.images : undefined;
   // The vendor register's names, for the objectives' responsibility lines in the SSP (#252)
   const vendorReg = useVendorRegister({ enabled: isOpen });
   const providerNames = useMemo(() => providerNameMap(vendorReg.vendors), [vendorReg.vendors]);
@@ -368,11 +374,11 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
 
   // Export handlers
   const handleDownloadHtml = () => {
-    downloadHtmlDocument(compiledDoc);
+    downloadHtmlDocument(compiledDoc, diagramImagesForExport);
   };
 
   const handlePrint = () => {
-    triggerBrowserPrint(compiledDoc);
+    triggerBrowserPrint(compiledDoc, diagramImagesForExport);
   };
 
   const handleExportJson = async () => {
@@ -661,6 +667,11 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                     {userDevicesExportLine({ status: deviceLifecycle.status, errorKind: deviceLifecycle.errorKind, browserLoad: deviceLifecycle.browserLoad, summary: deviceLifecycle.summary })}
                   </p>
                 )}
+                {selectedDocType === 'NIST_SP_800_18_SSP' && (
+                  <p data-testid="ssp-diagrams-scope" aria-live="polite" className="text-xs text-slate-400">
+                    {diagramsExportLine({ docsStatus: sspDocs.status, browserOnly: !currentTenant.serverBacked, checklistApplies: diagramChecklistApplies(activeFramework), diagrams: sspDocs.snapshot.diagrams, images: sspDiagramImages.images, imagesStatus: sspDiagramImages.status })}
+                  </p>
+                )}
                 {selectedDocType === 'SOFTWARE_INVENTORY' && (
                   <p data-testid="software-inventory-scope" aria-live="polite" className="flex items-start gap-2 px-4 py-3 rounded-2xl bg-slate-950 border border-slate-800/80 text-xs text-slate-300">
                     <Package className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" aria-hidden="true" />
@@ -797,6 +808,23 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                                   </tbody>
                                 </table>
                               </div>
+                            )}
+
+                            {sub.figures && sub.figures.length > 0 && (
+                              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1" aria-label={`${sub.title}: diagrams`}>
+                                {sub.figures.map((fig, fIdx) => {
+                                  const fv = diagramFigureView(fig, sspDiagramImages.images, sspDiagramImages.status);
+                                  return (
+                                    <li key={fIdx}>
+                                      <figure className="rounded-lg border border-slate-800 bg-slate-900 p-2 space-y-1.5">
+                                        {fv.imageSrc && <img src={fv.imageSrc} alt={fv.alt} className="max-h-48 w-full object-contain rounded bg-white" />}
+                                        {fv.placeholder && <p className="text-xs text-slate-400">{fv.placeholder}</p>}
+                                        <figcaption className="text-xs text-slate-300"><span className="font-semibold text-white">{fv.caption}</span>{fv.detail && <span className="block text-slate-400 break-all">{fv.detail}</span>}</figcaption>
+                                      </figure>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
                             )}
                           </div>
                         ))}

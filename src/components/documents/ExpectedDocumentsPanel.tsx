@@ -9,6 +9,7 @@ import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { frameworkLabel } from '../../data/tenantFrameworkPolicy';
 import { localDateIso } from '../../data/inventory/inventoryUiView';
 import { documentsInProgram } from '../../data/documents/documentRegisterView';
+import { diagramChecklistHint } from '../../data/ssp/sspDiagramsPanelView';
 import { expectedStatus, hasUsableCopy, presentCounts, type ExpectedDocument, type ExpectedRow } from '../../data/documents/expectedDocuments';
 import {
   EXPECTED_UI_TEXT,
@@ -266,6 +267,7 @@ export const ExpectedDocumentsPanel: React.FC = () => {
     const gen = generateAction(entry, reg.documents, row, activeFramework);
     const hintId = `${hintBase}-gen-${entry.id}`;
     const busy = busyId === entry.id;
+    const sspHint = diagramChecklistHint(entry.id);
     return (
       <li key={entry.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -278,6 +280,7 @@ export const ExpectedDocumentsPanel: React.FC = () => {
           </span>
         </div>
         <p className="text-slate-400">{entry.description}</p>
+        {sspHint && <p className="text-[11px] text-cyan-300">{sspHint}</p>}
         <p className="font-mono text-[11px] text-slate-400">
           {summary.shown.join(', ')}
           {summary.more > 0 && <span title={entry.controls.map(displayId).join(', ')}>{` +${summary.more} more`}</span>}
