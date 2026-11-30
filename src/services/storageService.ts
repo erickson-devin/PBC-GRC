@@ -21,6 +21,7 @@ import type { SspProfile } from '../types/sspProfile';
 import { sspIdentificationItems, sspMaintenanceExceptions, sspMaintenanceItems, sspRoleLines } from '../data/ssp/sspOutput';
 import { sspInventoryMarkdown, type SspInventorySnapshot } from '../data/inventory/sspInventory';
 import { sspDocumentsMarkdown, type SspDocumentsSnapshot } from '../data/documents/sspDocuments';
+import { sspDiagramsMarkdown } from '../data/ssp/sspDiagrams';
 import { localDateIso } from '../utils/localDate';
 
 const STORAGE_KEY_PREFIX = ASSESSMENT_KEY_PREFIX;
@@ -138,6 +139,7 @@ export function buildSspMarkdown(
     if (documents && at < 0) md += sspDocumentsMarkdown(documents);
   } else if (documents) md += sspDocumentsMarkdown(documents);
   md += `## 2.1 System Scope & Boundary Description\n\n${meta.systemBoundaryScope}\n\n`;
+  if (documents?.diagrams) md += sspDiagramsMarkdown(documents.diagrams);
   md += `## 2.2 Operating Environment & Cloud Service Providers (CSPs)\n\n`;
   md += `- **Environment:** ${meta.systemEnvironment}\n`;
   md += `- **Authorized CSPs:** ${meta.cloudServiceProviders}\n\n`;

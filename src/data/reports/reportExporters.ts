@@ -5,6 +5,7 @@ import { NOT_RECORDED, SIGNATURE_BLANK } from './documentDefaults';
 import { csvCell } from './csv';
 import { generateInventoryCsv, isInventoryDocumentType } from './inventoryDocuments';
 import { osLifecyclePoamEntries } from '../ssp/sspUserDevices';
+import { IMAGE_NOT_EMBEDDED_NOTE, isSafeImageDataUri } from '../ssp/sspDiagrams';
 
 export { computeSha256 };
 
@@ -75,9 +76,10 @@ export function statusBadgeClass(text: string): StatusBadgeClass | null {
  */
 export function generatePrintableHtml(
   doc: CompiledDocument,
-  options: { theme?: 'light' | 'dark' } = {}
+  options: { theme?: 'light' | 'dark'; diagramImages?: Readonly<Record<string, string>> } = {}
 ): string {
   const theme = options.theme || 'light';
+  const diagramImages = options.diagramImages;
   const meta = doc.metadata;
   const metrics = doc.summaryMetrics;
   const isDark = theme === 'dark';
@@ -604,6 +606,23 @@ export function generatePrintableHtml(
           html += `</tbody></table>`;
         }
 
+        // Diagram figures (SSP 2.1.4 / 2.1.5): an <img> only for a verified image data URI held in memory, everything else is a listed line
+        for (const fig of sub.figures ?? []) {
+          const uri = fig.display === 'image' && fig.evidenceId && diagramImages ? diagramImages[fig.evidenceId] : undefined;
+          if (isSafeImageDataUri(uri)) {
+            html += `
+          <figure style="margin: 10px 0; page-break-inside: avoid; break-inside: avoid;">
+            <img src="${uri}" alt="${escapeHtml(fig.caption)}" style="max-width: 100%; height: auto; border: 1px solid #cbd5e1;" />
+            <figcaption style="font-size: 8.5pt; color: #475569; margin-top: 4px;">${escapeHtml(fig.caption)} — ${escapeHtml(fig.fileName)}</figcaption>
+          </figure>`;
+          } else {
+            const hash = fig.sha256 ? ` — SHA-256 ${fig.sha256}` : '';
+            const noteText = fig.note ?? (fig.display === 'image' ? IMAGE_NOT_EMBEDDED_NOTE : '');
+            const note = noteText ? ` — ${noteText}` : '';
+            html += `<div class="subsection-content" style="page-break-inside: avoid;">${escapeHtml(`${fig.caption}: ${fig.fileName}${hash}${note}`)}</div>`;
+          }
+        }
+
         html += `</div>`;
       }
     }
@@ -626,8 +645,8 @@ export function generatePrintableHtml(
 /**
  * Triggers native browser print dialog for the generated document.
  */
-export function triggerBrowserPrint(doc: CompiledDocument): void {
-  const html = generatePrintableHtml(doc, { theme: 'light' });
+export function triggerBrowserPrint(doc: CompiledDocument, diagramImages?: Readonly<Record<string, string>>): void {
+  const html = generatePrintableHtml(doc, { theme: 'light', diagramImages });
   const printWindow = window.open('', '_blank');
   if (printWindow) {
     printWindow.document.open();
@@ -664,8 +683,8 @@ export function triggerBrowserPrint(doc: CompiledDocument): void {
 /**
  * Downloads the official document as a standalone printable HTML file.
  */
-export function downloadHtmlDocument(doc: CompiledDocument): void {
-  const html = generatePrintableHtml(doc, { theme: 'light' });
+export function downloadHtmlDocument(doc: CompiledDocument, diagramImages?: Readonly<Record<string, string>>): void {
+  const html = generatePrintableHtml(doc, { theme: 'light', diagramImages });
   const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

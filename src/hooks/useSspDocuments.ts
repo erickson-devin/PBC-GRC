@@ -5,6 +5,7 @@ import { useProgramDocuments } from './useProgramDocuments';
 import { useExpectedDocuments } from './useExpectedDocuments';
 import { expectedStatus, presentCounts } from '../data/documents/expectedDocuments';
 import { NOT_SUPPORTED_DOCUMENTS, buildSspDocumentsCompletenessInput, buildSspDocumentsSnapshot, type SspDocumentsCompletenessInput, type SspDocumentsSnapshot } from '../data/documents/sspDocuments';
+import { buildSspDiagramsSnapshot } from '../data/ssp/sspDiagrams';
 import { localDateIso } from '../data/inventory/inventoryUiView';
 
 /** 'unsupported': a browser-only organization or no open program (1.3.2 says "not available"); 'loading' also covers a disabled hook. */
@@ -58,9 +59,22 @@ export function useSspDocuments(options?: { enabled?: boolean }): UseSspDocument
   }, [status, expected.status, expected.entries, documents, programDocs, evidence, today]);
 
   const ready = status === 'ready';
+  // The diagram slots (#244): only once the checklist is loaded; null for a framework without one. Descriptive fields only, never file bytes.
+  const diagrams = useMemo(
+    () =>
+      ready && expected.status === 'ready'
+        ? buildSspDiagramsSnapshot({
+            entries: expected.entries,
+            documents,
+            program: programDocs,
+            evidence: state.evidenceIndex.filter((e) => !e.id.includes('__inh_')),
+          })
+        : null,
+    [ready, expected.status, expected.entries, documents, programDocs, state.evidenceIndex]
+  );
   const snapshot = useMemo(
-    () => (ready ? buildSspDocumentsSnapshot({ supported: true, documents, program: programDocs, evidence, today, expected: counts }) : NOT_SUPPORTED_DOCUMENTS),
-    [ready, documents, programDocs, evidence, today, counts]
+    () => (ready ? { ...buildSspDocumentsSnapshot({ supported: true, documents, program: programDocs, evidence, today, expected: counts }), ...(diagrams ? { diagrams } : {}) } : NOT_SUPPORTED_DOCUMENTS),
+    [ready, documents, programDocs, evidence, today, counts, diagrams]
   );
   const completenessInput = useMemo(() => (ready ? buildSspDocumentsCompletenessInput(snapshot) : undefined), [ready, snapshot]);
 

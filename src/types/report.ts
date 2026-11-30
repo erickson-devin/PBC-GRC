@@ -118,11 +118,22 @@ export interface ReportTable {
   rows: (string | number)[][] | ReportTableRow[];
 }
 
+/** A diagram file of the SSP (2.1.4 / 2.1.5): descriptive fields only. The image bytes never travel in the document; the printable HTML takes them from memory by `evidenceId`. */
+export interface ReportFigure {
+  evidenceId: string | null;
+  caption: string;
+  fileName: string;
+  sha256: string | null;
+  display: 'image' | 'listed';
+  note?: string;
+}
+
 export interface ReportSubsection {
   title: string;
   content?: string;
   items?: { label: string; value: string }[];
   table?: ReportTable;
+  figures?: ReportFigure[];
 }
 
 export interface ReportSection {

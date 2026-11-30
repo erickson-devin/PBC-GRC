@@ -35,6 +35,7 @@ import {
 } from '../ssp/sspOutput';
 import { dataInventorySubsection, systemDetailsSubsections } from '../inventory/sspInventory';
 import { documentsSubsection } from '../documents/sspDocuments';
+import { sspDiagramSubsections } from '../ssp/sspDiagrams';
 import { osLifecyclePoamSection, userDevicesSubsection } from '../ssp/sspUserDevices';
 
 import {
@@ -344,6 +345,7 @@ export function compileNistSSP(
           ]
         : []),
       ...(metadata.userDevices ? [userDevicesSubsection(metadata.userDevices, metadata.framework)] : []),
+      ...(metadata.sspDocuments?.diagrams ? sspDiagramSubsections(metadata.sspDocuments.diagrams) : []),
       {
         title: '2.2 Cloud Service Providers (CSPs) & Hosting Infrastructure',
         content: metadata.cloudServiceProviders || NO_CSP_RECORDED,

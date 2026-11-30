@@ -6,6 +6,7 @@
 import type { ReportSubsection } from '../../types/report';
 import type { GovernanceDocument, ProgramDocuments, ReviewState } from '../../types/documents';
 import type { SspItemStatus } from '../ssp/sspCompleteness';
+import { diagramCompletenessItems, type SspDiagramSlot, type SspDiagramsSnapshot } from '../ssp/sspDiagrams';
 import { NOT_RECORDED } from '../reports/documentDefaults';
 import { DOCUMENT_KIND_LABELS, controlCountsByDocument, documentsInProgram, primarySource, reviewState, sortDocuments } from './documentRegisterView';
 
@@ -36,6 +37,8 @@ export interface SspDocumentsSnapshot {
   overdueCount: number;
   /** The expected documents present, when the checklist was loaded; null otherwise. */
   expected: { present: number; total: number } | null;
+  /** The network and data flow diagram slots (#244); absent when the framework has no checklist or nothing was loaded. */
+  diagrams?: SspDiagramsSnapshot;
 }
 
 export const SSP_DOCUMENT_HEADERS = ['Document', 'Kind', 'Reference', 'Version', 'Approval date', 'Review by', 'Owner', 'Primary copy', 'Connected controls'];
@@ -158,11 +161,19 @@ export interface SspDocumentsCompletenessInput {
   approvedCount: number;
   overdueCount: number;
   expected: { present: number; total: number } | null;
+  /** The diagram slots and whether each has a diagram (#244); advisory items of section 2.1. */
+  diagrams?: { slot: SspDiagramSlot; present: boolean }[];
 }
 
 /** The completeness input of the snapshot the SSP prints. */
 export function buildSspDocumentsCompletenessInput(s: SspDocumentsSnapshot): SspDocumentsCompletenessInput {
-  return { supported: s.supported, approvedCount: s.rows.length, overdueCount: s.overdueCount, expected: s.expected };
+  return {
+    supported: s.supported,
+    approvedCount: s.rows.length,
+    overdueCount: s.overdueCount,
+    expected: s.expected,
+    ...(s.diagrams ? { diagrams: s.diagrams.slots.map((x) => ({ slot: x.slot, present: x.present })) } : {}),
+  };
 }
 
 /**
@@ -179,5 +190,6 @@ export function documentCompletenessItems(_framework: string, inv: SspDocumentsC
   if (inv.expected) {
     items.push({ id: 'documents:expected', sectionId: 'documents', label: `Expected documents present (${inv.expected.present} of ${inv.expected.total})`, severity: 'advisory', missing: inv.expected.present < inv.expected.total });
   }
+  if (inv.diagrams) items.push(...diagramCompletenessItems(inv.diagrams));
   return items;
 }
