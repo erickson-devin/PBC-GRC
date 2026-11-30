@@ -7,7 +7,7 @@ import { AI_BUTTON_CHECKING_TITLE, aiAvailability, aiErrorForUser, aiNoticeCopy 
 import { findVagueWording, isParameterOpen, parameterValue, parseParameterTags, replaceSentence, replaceTag, resolveParameters, setParameterValue } from '../../data/frameworks/parameters';
 import { cmmcNumberOf } from '../../data/cmmcGuide/guide';
 import { cmmcGuideParameters } from '../../data/cmmcGuide/parameters';
-import { odpDefaultButtonLabel, odpDefaultProvenance } from '../../data/odpDefaultView';
+import { odpDefaultButtonLabel, odpDefaultProvenance, odpValuePlaceholder } from '../../data/odpDefaultView';
 import { dodDefaultsMeta } from '../../data/frameworks/nist171r3/odp';
 import type { ControlParameter, FrameworkControlDefinition } from '../../types/framework';
 import type { WordingSuggestionRequest, WordingSuggestions } from '../../types/aiAssist';
@@ -181,7 +181,7 @@ export const OdpPanel: React.FC<Props> = ({ control, notes, canEdit, tenantId, o
               value={draft}
               onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
               onKeyDown={(e) => e.key === 'Enter' && canEdit && draft.trim() && (e.preventDefault(), setValue(p, draft))}
-              placeholder={p.defaultValue ? `e.g. ${p.defaultValue}` : 'An explicit value, e.g. every 90 days'}
+              placeholder={odpValuePlaceholder(p)}
               className="flex-1 min-w-[12rem] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 focus:border-cyan-400 text-xs text-slate-100 placeholder-slate-500"
             />
             <button type="button" disabled={!canEdit || !draft.trim()} onClick={() => setValue(p, draft)} className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 text-xs font-semibold hover:bg-cyan-500/25 disabled:opacity-50">

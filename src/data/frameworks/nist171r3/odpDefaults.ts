@@ -3,13 +3,14 @@
  * "Department of Defense Organization-Defined Parameters for National Institute of Standards and Technology Special Publication
  * 800-171 Revision 3" (signed 2025-04-10), Attachment A.
  *
- * THE TABLE IS A DRAFT AND NOTHING FROM IT IS IN USE. `meta.verified` is false and every entry's `verified` is false. The rules:
+ * THE TABLE IS VERIFIED AND IN USE (2026-11-24): the owner checked all 80 values against the memo, see
+ * docs/DOD_ODP_VERIFICATION.md. The rules for any later change:
  *   - a value is used only when `meta.verified` and the entry's own `verified` are both true (see odp.ts);
  *   - the values below were transcribed (2026-11-24) from the text layer of the PDF whose sha256 is in `meta`, never from memory;
- *     a person checks each one against the memo page in `page` before its `verified` is set, and sets `meta.verified` last;
+ *     a person checks a value against the memo page in `page` before its `verified` is set. A new or changed value goes in with
+ *     `verified: false` (use `draft(...)` below) until a person has checked it;
  *   - `meta` records where the memo came from (date, url, sha256 of the PDF) and who transcribed and verified it; the generator's
- *     --check fails when `meta.verified` is true and date, url or sha256 is empty. `url` is still empty: nobody has recorded
- *     where the PDF was downloaded from;
+ *     --check fails when `meta.verified` is true and date, url or sha256 is empty;
  *   - the key is the bracket ODP id ("A.03.01.01.ODP[01]"), `memoId` the identifier the memo prints for it ("03.01.01.f.02") and
  *     `page` the memo page its value is on. The nth memo entry of a requirement is the nth tag of its statement;
  *   - an ODP whose placement is NESTED or OBJECTIVES has no statement tag of its own and cannot take a default.
@@ -49,17 +50,20 @@ const EVERY_12_MONTHS = 'at least every 12 months';
 const EVERY_12_MONTHS_OR_RISK = 'at least every 12 months, or when there are significant incidents or significant changes to risks';
 const NOVEL_INCIDENTS = 'significant, novel incidents, or significant changes to risks';
 
-const e = (memoId: string, page: number, value: string): DodOdpEntry => ({ value, page, verified: false, memoId });
+/** An entry a person has checked against the memo. */
+const e = (memoId: string, page: number, value: string): DodOdpEntry => ({ value, page, verified: true, memoId });
+/** An entry nobody has checked yet: it is kept in the table but not used. */
+export const draft = (memoId: string, page: number, value: string): DodOdpEntry => ({ value, page, verified: false, memoId });
 
 export const DOD_ODP_DEFAULTS: DodOdpDefaults = {
   meta: {
     source: 'DoD CIO memorandum, Department of Defense Organization-Defined Parameters for National Institute of Standards and Technology Special Publication 800-171 Revision 3',
     date: '2025-04-10',
-    url: '',
+    url: 'https://dodcio.defense.gov/Portals/0/Documents/CMMC/OrgDefinedParmsNISTSP800-171.pdf',
     sha256: 'fd83ecf4e0998f0b29d5e6f222e7364ce67eb6fdedb5ac4f34ec4310ba495916',
     transcribedBy: 'Claude, from the text layer of the PDF (2026-11-24)',
-    verifiedBy: '',
-    verified: false,
+    verifiedBy: 'Devin Erickson (2026-11-24)',
+    verified: true,
   },
   values: {
     // Access Control
