@@ -8,6 +8,7 @@ import type { AssessmentObjective, ObjectiveStatus } from '../types/assessment';
 import {
   MAX_OBJECTIVE_EVIDENCE_LINKS,
   controlIdOfObjective,
+  isObjectiveResponsibility,
   isObjectiveStatus,
   validateObjectiveInput,
   type ObjectiveImportResult,
@@ -18,6 +19,7 @@ import { FAR_L1_TO_800_171_MAP, NIST_800_171A_REGISTRY, normalizeControlNumber }
 import { getCascadedObjectiveNarrative } from './frameworks/policyCompiler';
 import type { EnclaveStackProfile } from '../types/tenant';
 import { cmmcNumberOf } from './cmmcGuide/guide';
+import { responsibilityOf } from './objectiveResponsibility';
 import { cmmcCascadeLetters, cmmcCascadeSource } from './cmmcGuide/objectives';
 
 /** The message a user who cannot write sees while this browser still holds narratives the server does not have. */
@@ -57,7 +59,8 @@ export function objectivesToUpload(
     const narrative = typeof o.implementationNarrative === 'string' ? o.implementationNarrative : '';
     const links = Array.isArray(o.linkedEvidenceIds) ? o.linkedEvidenceIds.filter((e) => typeof e === 'string') : [];
     const status: ObjectiveStatus = isObjectiveStatus(o.status) ? o.status : 'NOT_STARTED';
-    if (narrative.trim() === '' && status === 'NOT_STARTED' && links.length === 0) continue;
+    const labelled = responsibilityOf(o) !== 'OWN';
+    if (narrative.trim() === '' && status === 'NOT_STARTED' && links.length === 0 && !labelled) continue;
     const controlId = controlIdOfObjective(id);
     if (controlId !== null && isKnownControl && !isKnownControl(controlId)) {
       skipped++;
@@ -70,6 +73,8 @@ export function objectivesToUpload(
       narrative,
       linkedEvidenceIds: links.slice(0, MAX_OBJECTIVE_EVIDENCE_LINKS),
     };
+    // The label goes only when the cached objective has one (an older backup never overwrites the server's); the provider id never goes
+    if (o.responsibility !== undefined && isObjectiveResponsibility(o.responsibility)) input.responsibility = o.responsibility;
     if (validateObjectiveInput(input) !== null) {
       if (narrative.trim() !== '') unsendable.push(id);
       else skipped++;
@@ -175,6 +180,8 @@ export function mergeServerObjectives(
       linkedEvidenceIds: [...rec.linkedEvidenceIds],
       lastUpdated: rec.updatedAt ?? base.lastUpdated,
       updatedBy: rec.updatedBy || base.updatedBy,
+      responsibility: rec.responsibility ?? 'OWN',
+      providerVendorId: rec.providerVendorId ?? null,
     };
   }
   return out;

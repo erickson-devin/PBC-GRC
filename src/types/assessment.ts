@@ -3,6 +3,9 @@
  * Event Horizon: Singularity | Pitch Black Cyber CMMC Defense Enclave
  */
 
+import type { ObjectiveResponsibility } from './controlObjectives';
+export type { ObjectiveResponsibility } from './controlObjectives';
+
 export type ObjectiveStatus =
   | 'MET'
   | 'NOT_MET'
@@ -39,6 +42,10 @@ export interface AssessmentObjective {
   lastUpdated?: string;
   /** Actor who last modified or confirmed this objective */
   updatedBy?: string;
+  /** Who implements the objective (#252): a label only, a missing value means Own */
+  responsibility?: ObjectiveResponsibility;
+  /** The provider from the vendor register for a Shared or Inherited objective; null when none is chosen */
+  providerVendorId?: string | null;
 }
 
 export interface OdpParameter {

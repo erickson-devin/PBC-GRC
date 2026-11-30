@@ -71,5 +71,6 @@ export function hasSspStatement(
   objectives: Readonly<Record<string, ObjectiveAnswer>> | undefined,
   framework: string
 ): boolean {
-  return composeImplementationStatement(controlId, notes, objectives, framework).text.trim() !== '';
+  // A responsibility label is not an implementation statement
+  return composeImplementationStatement(controlId, notes, objectives, framework, { responsibility: false }).text.trim() !== '';
 }

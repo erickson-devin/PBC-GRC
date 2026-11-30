@@ -254,7 +254,7 @@ export function generateEmassControlMatrixCsv(
     else if (status === 'IN_PROGRESS') emassStatus = 'Planned / In Progress';
 
     const narrative = appendRemediationPolicyParagraph(
-      composeImplementationStatement(ctrl.id, state?.implementationNotes, objectives, metadata.framework).text || ctrl.plainEnglishSummary || 'Pending assessor evaluation.',
+      composeImplementationStatement(ctrl.id, state?.implementationNotes, objectives, metadata.framework, { providerNames: metadata.providerNames }).text || ctrl.plainEnglishSummary || 'Pending assessor evaluation.',
       ctrl.id,
       metadata.framework,
       metadata.vmRemediationPolicy,

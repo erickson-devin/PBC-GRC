@@ -44,6 +44,8 @@ export interface ReportMetadata {
   version: string;
   framework: ComplianceFramework;
   baselineTier?: BaselineTier;
+  /** Vendor id to vendor name, so the SSP can name the provider of a Shared or Inherited objective (#252). Never stored. */
+  providerNames?: Record<string, string>;
   /**
    * The enclave's CMMC asset scope (counts per category). When present, the SSP states it in the boundary section; when
    * absent (inventory not loaded) the SSP makes no claim about asset counts.

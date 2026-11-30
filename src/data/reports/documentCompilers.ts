@@ -380,7 +380,7 @@ export function compileNistSSP(
       const cState = controlStates[ctrl.id];
       const status = cState?.status || 'NOT_STARTED';
       // #293: the control-level notes, then the objective narratives (CMMC only; the notes alone without objectives)
-      let narrative = composeImplementationStatement(ctrl.id, cState?.implementationNotes, objectives, metadata.framework).text || 'No implementation narrative documented.';
+      let narrative = composeImplementationStatement(ctrl.id, cState?.implementationNotes, objectives, metadata.framework, { providerNames: metadata.providerNames }).text || 'No implementation narrative documented.';
       // #268: the labelled remediation-policy paragraph on the two vulnerability controls (CMMC only; generated here, never stored)
       narrative = appendRemediationPolicyParagraph(narrative, ctrl.id, metadata.framework, metadata.vmRemediationPolicy);
       // 3.13.11: cite the validated modules from the asset inventory (plain text: this is a table cell)

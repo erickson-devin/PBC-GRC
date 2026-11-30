@@ -16,6 +16,8 @@ import { useSspReviews } from '../../hooks/useSspReviews';
 import { useSspInventory } from '../../hooks/useSspInventory';
 import { useDataInventory } from '../../hooks/useDataInventory';
 import { useSspDocuments } from '../../hooks/useSspDocuments';
+import { useVendorRegister } from '../../hooks/useVendorRegister';
+import { providerNameMap } from '../../data/objectiveResponsibility';
 import { getFrameworkTitle } from '../../data/frameworks';
 import { frameworkGuidance } from '../../data/frameworkGuidance';
 
@@ -96,6 +98,9 @@ export const SSPBuilder: React.FC = () => {
   const dataInv = useDataInventory();
   // 1.3.2: the approved documents of the Document Register (read here, edited on the Documents page)
   const docs = useSspDocuments({ enabled: true });
+  // Service providers named in the objectives' responsibility lines (#252)
+  const vendorReg = useVendorRegister();
+  const providerNames = useMemo(() => providerNameMap(vendorReg.vendors), [vendorReg.vendors]);
   const profile = profileHook.profile;
 
   // Another screen (the export modal's gap list) can ask for a section: then the builder opens on the edit view
@@ -251,7 +256,7 @@ export const SSPBuilder: React.FC = () => {
       const authority = ctrl.authorityReference || cmmcDisplayId(ctrl.id, activeFramework);
       text += `\n[${cmmcDisplayId(ctrl.id, activeFramework)}] ${ctrl.title} (${authority})\n`;
       text += `Status: ${statusDisplayLabel(cState?.status)}\n`;
-      const statement = composeImplementationStatement(ctrl.id, cState?.implementationNotes, state.objectives, activeFramework).text;
+      const statement = composeImplementationStatement(ctrl.id, cState?.implementationNotes, state.objectives, activeFramework, { providerNames }).text;
       text += `Implementation Statement:\n${statement.trim() !== '' ? statement : 'No implementation notes provided.'}\n`;
       if (evidence.length > 0) {
         text += `Evidence Artifacts: ${evidence.map(e => `${e.name} (SHA-256: ${e.fileHash || 'N/A'})`).join(', ')}\n`;
@@ -333,7 +338,7 @@ export const SSPBuilder: React.FC = () => {
           <span role="status" aria-live="polite" className={copyFailed ? 'text-xs text-amber-300' : 'sr-only'}>{copyFailed ? COPY_FAILED_MESSAGE : ''}</span>
 
           <button
-            onClick={() => exportAssessmentMarkdown(profileHook.profile, inv.status === 'loading' ? null : inv.snapshot, docs.status === 'loading' ? null : docs.snapshot)}
+            onClick={() => exportAssessmentMarkdown(profileHook.profile, inv.status === 'loading' ? null : inv.snapshot, docs.status === 'loading' ? null : docs.snapshot, providerNames)}
             className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
           >
             <Download className="w-3.5 h-3.5 text-slate-400" />
@@ -869,7 +874,7 @@ export const SSPBuilder: React.FC = () => {
                 const status = cState?.status || 'NOT_STARTED';
                 const evidenceList = state.evidenceIndex.filter((e) => e.controlId === ctrl.id);
                 const authority = ctrl.authorityReference || cmmcDisplayId(ctrl.id, activeFramework);
-                const statement = composeImplementationStatement(ctrl.id, cState?.implementationNotes, state.objectives, activeFramework).text;
+                const statement = composeImplementationStatement(ctrl.id, cState?.implementationNotes, state.objectives, activeFramework, { providerNames }).text;
 
                 return (
                   <div

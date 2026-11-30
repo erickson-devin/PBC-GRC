@@ -109,7 +109,8 @@ export function buildSspMarkdown(
   framework: ComplianceFramework = 'CMMC_L1',
   profile?: SspProfile | null,
   inventory?: SspInventorySnapshot | null,
-  documents?: SspDocumentsSnapshot | null
+  documents?: SspDocumentsSnapshot | null,
+  providerNames?: Record<string, string>
 ): string {
   const meta = state.sspMetadata;
   const sspProfile = profile ?? null;
@@ -161,7 +162,7 @@ export function buildSspMarkdown(
     md += `- **Evaluation Status:** **${statusDisplayLabel(cState?.status)}**\n`;
     md += `- **Responsible Role:** ${cState?.responsibleRole || NOT_RECORDED}\n`;
     md += `\n**Implementation Statement:**\n\n`;
-    const statement = composeImplementationStatement(ctrl.id, cState?.implementationNotes, state.objectives, framework).text;
+    const statement = composeImplementationStatement(ctrl.id, cState?.implementationNotes, state.objectives, framework, { providerNames }).text;
     md += `${statement.trim() !== '' ? statement : '_No implementation narrative provided._'}\n\n`;
 
     if (ctrlEvidence.length > 0) {
@@ -328,9 +329,10 @@ export const StorageService = {
     framework: ComplianceFramework = 'CMMC_L1',
     profile?: SspProfile | null,
     inventory?: SspInventorySnapshot | null,
-    documents?: SspDocumentsSnapshot | null
+    documents?: SspDocumentsSnapshot | null,
+    providerNames?: Record<string, string>
   ): void {
-    const md = buildSspMarkdown(state, controls, framework, profile, inventory, documents);
+    const md = buildSspMarkdown(state, controls, framework, profile, inventory, documents, providerNames);
     const meta = state.sspMetadata;
 
     const blob = new Blob([md], { type: 'text/markdown' });

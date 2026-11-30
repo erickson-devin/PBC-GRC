@@ -1,11 +1,14 @@
 import React, { useId } from 'react';
-import { Info } from 'lucide-react';
 import { statusDisplayLabel } from '../../data/statusLabels';
 import type { DomainChartRow, DomainChartStatus } from '../../data/dashboard/domainChart';
+import type { InheritanceView } from '../../data/dashboard/inheritanceView';
+import { InheritanceBreakdownSection } from './InheritanceBreakdownSection';
 
 interface DomainStatusChartProps {
   rows: DomainChartRow[];
   summary: string;
+  /** The objective inheritance counts (#252); null until the program's objectives are loaded. */
+  inheritance: InheritanceView | null;
   onOpenDomain: (code: string) => void;
 }
 
@@ -22,7 +25,7 @@ const SEGMENT_STYLE: Record<DomainChartStatus, React.CSSProperties> = {
 const countOf = (r: DomainChartRow, s: DomainChartStatus): number => r.segments.find((x) => x.status === s)?.count ?? 0;
 
 /** Controls per domain by status (#252): stacked bars in plain HTML and CSS, each row with its text, and the same numbers as a table. */
-export const DomainStatusChart: React.FC<DomainStatusChartProps> = ({ rows, summary, onOpenDomain }) => {
+export const DomainStatusChart: React.FC<DomainStatusChartProps> = ({ rows, summary, inheritance, onOpenDomain }) => {
   const capId = useId();
   return (
     <figure aria-labelledby={capId} className="stitch-card p-5 sm:p-6 shadow-xl border-slate-800 space-y-4">
@@ -89,10 +92,7 @@ export const DomainStatusChart: React.FC<DomainStatusChartProps> = ({ rows, summ
           </table>
         </div>
       </details>
-      <p role="note" className="flex items-start gap-2 text-[11px] text-slate-400">
-        <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-        Inheritance breakdown (inherited, shared or your own) is not available yet: the app does not record which controls a service provider covers. Evidence copied between frameworks is not inheritance and is not counted.
-      </p>
+      <InheritanceBreakdownSection view={inheritance} />
     </figure>
   );
 };
