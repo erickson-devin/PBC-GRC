@@ -104,19 +104,27 @@ async function run() {
   const resolve = (action: 'accept' | 'dismiss', id: string, program = A, who = owner) => call('POST', `/device-lifecycle/drafts/${encodeURIComponent(id)}/${action}`, who, T, undefined, program);
   const events = async (program = A, who = owner) => ((await call('GET', '/device-lifecycle/events', who, T, undefined, program)).body?.events ?? []) as Json[];
 
-  console.log('--- The shipped table: unverified, no rows ---');
+  console.log('--- The shipped table, then an unverified table with no rows ---');
   assert(checkLifecycleTable(FIXTURE).length === 0, 'DL0 the made-up fixture table is consistent', checkLifecycleTable(FIXTURE));
+  const gShipped = await get();
+  assert(
+    gShipped.status === 200 && gShipped.body?.table?.verified === OS_LIFECYCLE_TABLE.meta.verified && gShipped.body.table.version === OS_LIFECYCLE_TABLE.meta.version && gShipped.body.summary?.rows.length === 0,
+    'DL1a with no assets GET answers from the shipped table: its version and verified flag, and an empty summary',
+    gShipped.body?.table
+  );
+  // an unverified table with no rows (what the app shipped before the owner verified the dates)
+  __setLifecycleTableForTests({ ...FIXTURE, meta: { ...FIXTURE.meta, version: 'unverified-test', verified: false, verifiedBy: '', verifiedOn: '' }, rows: [] });
   const g0 = await get();
   assert(
-    g0.status === 200 && g0.body?.table?.verified === false && g0.body.table.version === OS_LIFECYCLE_TABLE.meta.version && g0.body.summary?.rows.length === 0 && g0.body.summary.unrecognisedCount === 0 &&
+    g0.status === 200 && g0.body?.table?.verified === false && g0.body.table.version === 'unverified-test' && g0.body.summary?.rows.length === 0 && g0.body.summary.unrecognisedCount === 0 &&
       g0.body.summary.nonUserDeviceCount === 0 && Array.isArray(g0.body.unmanaged) && g0.body.unmanaged.length === 0 && Array.isArray(g0.body.drafts) && g0.body.drafts.length === 0 && /^\d{4}-\d{2}-\d{2}$/.test(g0.body.asOf) && g0.body.asOf === g0.body.summary.asOf,
-    'DL1 with no assets and the shipped table GET gives an empty summary, the table as unverified and the server date as asOf',
+    'DL1 with no assets and an unverified table GET gives an empty summary, the table as unverified and the server date as asOf',
     g0.body
   );
   const s0 = await stage();
-  assert(s0.status === 409 && s0.body?.code === 'lifecycle_unverified', 'DL2 with the shipped (unverified, empty) table stage -> 409 lifecycle_unverified', s0.body);
+  assert(s0.status === 409 && s0.body?.code === 'lifecycle_unverified', 'DL2 with an unverified table stage -> 409 lifecycle_unverified', s0.body);
   const p0 = await put('tc-past', { count: 1, expectedUpdatedAt: null });
-  assert(p0.status === 404 && p0.body?.code === 'lifecycle_not_found', 'DL2b the shipped table has no rows: PUT -> 404 lifecycle_not_found', p0.body);
+  assert(p0.status === 404 && p0.body?.code === 'lifecycle_not_found', 'DL2b a table with no rows: PUT -> 404 lifecycle_not_found', p0.body);
 
   // from here on the made-up table and a made-up date
   __setLifecycleTableForTests(FIXTURE);

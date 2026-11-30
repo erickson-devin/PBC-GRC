@@ -53,10 +53,16 @@ const row = (id: string) => FIXTURE.rows.find((r) => r.id === id)!;
 
 // ---- the shipped table and its checklist
 assert(checkLifecycleTable(OS_LIFECYCLE_TABLE).length === 0, 'L1: the shipped table passes checkLifecycleTable', checkLifecycleTable(OS_LIFECYCLE_TABLE));
-assert(OS_LIFECYCLE_TABLE.meta.verified === false && usableRows().length === 0, 'L2: the shipped table is unverified and has no usable row');
-// The rows are drafts transcribed by script from the vendor's pages (2026-11-30). This assertion is the guard: it changes in the commit in which a person
-// who has ticked the checklist turns draft(...) into v(...).
-assert(OS_LIFECYCLE_TABLE.rows.length > 0 && OS_LIFECYCLE_TABLE.rows.every((r) => r.verified === false) && OS_LIFECYCLE_TABLE.meta.verifiedBy === '' && OS_LIFECYCLE_TABLE.meta.transcribedBy !== '', 'L2a: every shipped row is an unverified draft, the transcriber is named and nobody is named as verifier', OS_LIFECYCLE_TABLE.rows.filter((r) => r.verified).map((r) => r.id));
+assert(OS_LIFECYCLE_TABLE.meta.verified === true && OS_LIFECYCLE_TABLE.meta.verifiedBy.trim() !== '' && /^\d{4}-\d{2}-\d{2}$/.test(OS_LIFECYCLE_TABLE.meta.verifiedOn) && usableRows().length === OS_LIFECYCLE_TABLE.rows.filter((r) => r.verified).length, 'L2: the shipped table is verified, names who verified it and when, and only its verified rows are usable');
+// The owner checked the rows against Microsoft's pages on 2026-11-30 and confirmed all but one, which was a day off: it is corrected and stays a draft
+// until it is ticked. This assertion is the guard: it changes in the commit that ticks that row.
+const draftIds = OS_LIFECYCLE_TABLE.rows.filter((r) => !r.verified).map((r) => r.id);
+assert(OS_LIFECYCLE_TABLE.rows.length === 40 && draftIds.join() === 'win11-26h2-home-pro' && OS_LIFECYCLE_TABLE.meta.transcribedBy !== '', 'L2a: 39 of the 40 shipped rows are verified; the corrected Windows 11 26H2 Home and Pro row is the one draft', draftIds);
+const odd = OS_LIFECYCLE_TABLE.rows.find((r) => r.id === 'win11-26h2-home-pro')!;
+assert(odd.endOfLife === '2028-10-10' && /release-health\/windows11-release-information$/.test(odd.source.url), 'L2a2: the corrected row takes its date from the release information page', odd.endOfLife);
+// every end-of-life date falls on a Tuesday, the vendor's monthly update day: this is the check that caught the row above
+const notTuesday = OS_LIFECYCLE_TABLE.rows.filter((r) => r.endOfLife !== null && new Date(`${r.endOfLife}T12:00:00Z`).getUTCDay() !== 2).map((r) => `${r.id} ${r.endOfLife}`);
+assert(notTuesday.length === 0, 'L2a3: every Windows end-of-life date in the table is a Tuesday', notTuesday);
 assert(OS_LIFECYCLE_TABLE.rows.every((r) => /^https:\/\/learn\.microsoft\.com\//.test(r.source.url) && /^\d{4}-\d{2}-\d{2}$/.test(r.source.retrievedOn) && /^[0-9a-f]{64}$/.test(r.source.sha256)), 'L2c: every draft row names the vendor page it was read from, the day it was fetched and the hash of the page');
 assert(new Set(OS_LIFECYCLE_TABLE.rows.map((r) => r.productId)).size === 2 && OS_LIFECYCLE_TABLE.rows.every((r) => r.productId === 'windows-10' || r.productId === 'windows-11'), 'L2d: the draft rows cover Windows 10 and Windows 11 only');
 // the scanner strings the fixtures use resolve to a row; the verdict stays "unverified" until a person has checked the dates
@@ -66,7 +72,10 @@ const action1 = matchObservedOs({ name: 'Windows 11 Pro 23H2', version: '' });
 assert(wazuh.kind === 'row' && sentinel.kind === 'row' && wazuh.rowId === sentinel.rowId && wazuh.rowId === 'win11-23h2-home-pro', 'L2e: the Wazuh and SentinelOne forms of Windows 11 Pro build 22631 resolve to the same draft row', [wazuh, sentinel]);
 assert(action1.kind === 'product' && action1.productId === 'windows-11' && action1.candidateRowIds.join() === 'win11-23h2-home-pro', 'L2f: a name that carries the release but comes with no version is matched conservatively: the product, with that release as the only candidate', action1);
 assert(matchObservedOs({ name: 'Microsoft Windows 11 Enterprise', version: '10.0.22631.4037' }).kind === 'row' && (matchObservedOs({ name: 'Microsoft Windows 11 Enterprise', version: '10.0.22631.4037' }) as { rowId: string }).rowId === 'win11-23h2-ent-edu', 'L2g: the edition group decides the row, and a longer build string still matches its build');
-assert(evaluateLifecycle(wazuh, '2099-01-01') === 'unverified' && matchRecordedOs('win11').kind === 'product', 'L2h: no draft row gives a verdict, and the recorded profile win11 names the product only');
+const row23h2 = OS_LIFECYCLE_TABLE.rows.find((r) => r.id === 'win11-23h2-home-pro')!;
+const dayAfter = new Date(new Date(`${row23h2.endOfLife}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
+assert(evaluateLifecycle(wazuh, row23h2.endOfLife!) === 'ends_today' && evaluateLifecycle(wazuh, dayAfter) === 'past_eol' && evaluateLifecycle(wazuh, '2000-01-01') === 'supported', 'L2h: a verified row gives a verdict from its own date: supported before it, ends today on it, past end of life the day after');
+assert(evaluateLifecycle({ kind: 'row', rowId: 'win11-26h2-home-pro' }, '2099-01-01') === 'unverified' && matchRecordedOs('win11').kind === 'product', 'L2h2: the draft row gives no verdict, and the recorded profile win11 names the product only');
 assert(matchObservedOs({ name: 'Microsoft Windows Server 2019', version: '10.0.17763' }).kind !== 'row', 'L2i: Windows Server 2019 shares build 17763 with a Windows 10 release and is not matched to it');
 assert(OS_LIFECYCLE_TABLE.products.filter((p) => ['macos', 'ios', 'ipados', 'android'].includes(p.id)).length === 4 && OS_LIFECYCLE_TABLE.products.filter((p) => ['macos', 'ios', 'ipados', 'android'].includes(p.id)).every((p) => !p.vendorPublishesDates), 'L2b: macOS, iOS, iPadOS and Android are products whose vendor publishes no end-of-life date');
 
