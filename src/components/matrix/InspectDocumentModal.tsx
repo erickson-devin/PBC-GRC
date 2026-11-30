@@ -75,6 +75,8 @@ import { sspStatementLabel, sspPreviewCaption } from '../../data/cmmcGuide/sspSt
 import { cmmcCascadeSource, getControlObjectives } from '../../data/cmmcGuide/objectives';
 import { stackValueLabel } from '../../data/stackDraftView';
 import { useFipsModules } from '../../hooks/useFipsModules';
+import { useVendorRegister } from '../../hooks/useVendorRegister';
+import { providerNameMap } from '../../data/objectiveResponsibility';
 import { NIST_800_171A_REGISTRY } from '../../data/frameworks/assessmentObjectives';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { EnclaveStackSurveyModal } from '../admin/EnclaveStackSurveyModal';
@@ -260,6 +262,10 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
   // What the Rev. 2 program suggests for this Rev. 3 control (#255); off for every other framework
   const rev2 = useRev3Suggestions(activeFramework === 'NIST_800_171_R3' && isR3ControlId(activeId ?? ''));
 
+  // Service providers for the objectives' responsibility labels and the SSP preview (#252); a browser-only organization has none
+  const vendorReg = useVendorRegister();
+  const providerNames = React.useMemo(() => providerNameMap(vendorReg.vendors), [vendorReg.vendors]);
+
   // Guard return ONLY AFTER all useState, useContext, useMemo, and useEffect hooks have been unconditionally initialized
   if (!activeId || !control) return null;
 
@@ -339,7 +345,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
     requestAnimationFrame(() => statusButtonRefs.current.get(to)?.focus());   // the note and its button disappear
   };
   const statementLabel = sspStatementLabel(control.id, activeFramework);
-  const composed = composeImplementationStatement(control.id, ctrlState.implementationNotes, state.objectives, activeFramework);
+  const composed = composeImplementationStatement(control.id, ctrlState.implementationNotes, state.objectives, activeFramework, { providerNames });
 
   // Mappings
   const rawMappings =
@@ -790,7 +796,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                 </p>
               )}
               <ImportAnalysisPanel controlId={control.id} tenantId={currentTenant.id} programId={activeProgram?.id ?? null} />
-              <ObjectiveChecklist controlId={control.id} focusObjective={focusObjective && focusObjective.controlId === control.id ? focusObjective : null} onFocusHandled={clearFocusObjective} />
+              <ObjectiveChecklist controlId={control.id} focusObjective={focusObjective && focusObjective.controlId === control.id ? focusObjective : null} onFocusHandled={clearFocusObjective} providers={vendorReg.vendors} providerStatus={vendorReg.status} />
             </div>
           )}
 

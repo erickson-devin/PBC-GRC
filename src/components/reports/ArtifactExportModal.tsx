@@ -60,6 +60,8 @@ import type { SspSectionId } from '../../data/ssp/sspSections';
 import { useSspProfile } from '../../hooks/useSspProfile';
 import { useSspInventory } from '../../hooks/useSspInventory';
 import { useSspDocuments } from '../../hooks/useSspDocuments';
+import { useVendorRegister } from '../../hooks/useVendorRegister';
+import { providerNameMap } from '../../data/objectiveResponsibility';
 import {
   calculateSprsScore,
   formatSprsScore,
@@ -151,6 +153,9 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   // The approved governance documents of the Document Register (SSP 1.3.2), for the SSP only
   const sspDocs = useSspDocuments({ enabled: isOpen && selectedDocType === 'NIST_SP_800_18_SSP' });
   const documentsSnapshot = selectedDocType === 'NIST_SP_800_18_SSP' && sspDocs.status !== 'loading' ? sspDocs.snapshot : undefined;
+  // The vendor register's names, for the objectives' responsibility lines in the SSP (#252)
+  const vendorReg = useVendorRegister({ enabled: isOpen });
+  const providerNames = useMemo(() => providerNameMap(vendorReg.vendors), [vendorReg.vendors]);
   // The vulnerability remediation policy (#268) of a server-backed organization, for the paragraph a CMMC SSP appends to RA.L2-3.11.3 and SI.L1-3.14.1
   const vmPolicyApplies = isOpen && Boolean(currentTenant.serverBacked) && (activeFramework === 'CMMC_L1' || activeFramework === 'CMMC_L2');
   const vmPolicy = useVmRemediationPolicy({ enabled: vmPolicyApplies });
@@ -313,6 +318,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
         ...formData,
         assetScope: scopeUnavailable ? undefined : assetScope,
         cryptoModules: scopeUnavailable ? undefined : cryptoModules,
+        providerNames,
       },
       frameworkControls,
       state.controls,
@@ -321,7 +327,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
       state.objectives ?? {},
       { vmPoam: vmPoamExport, controlPoam: controlPoamRecorded }
     );
-  }, [selectedDocType, formData, assetScope, cryptoModules, boundaryList, softwareInScope, scopeUnavailable, frameworkControls, state.controls, state.evidenceIndex, state.objectives, vmPoamExport, controlPoamRecorded, scanner.status, scannerObserved]);
+  }, [selectedDocType, formData, assetScope, cryptoModules, providerNames, boundaryList, softwareInScope, scopeUnavailable, frameworkControls, state.controls, state.evidenceIndex, state.objectives, vmPoamExport, controlPoamRecorded, scanner.status, scannerObserved]);
 
   // Export readiness (#151, B-1): advisory only, exports stay allowed. Labels are fixed text; values are never echoed.
   const metaIdBase = useId();

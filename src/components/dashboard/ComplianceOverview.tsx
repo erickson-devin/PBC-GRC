@@ -28,6 +28,8 @@ import { PoamTargetCard } from './PoamTargetCard';
 import { DomainStatusChart } from './DomainStatusChart';
 import { useProgramSummary } from '../../hooks/useProgramSummary';
 import { domainChartRows, domainChartSummary } from '../../data/dashboard/domainChart';
+import { objectiveInheritanceBreakdown } from '../../data/dashboard/inheritanceBreakdown';
+import { inheritanceView } from '../../data/dashboard/inheritanceView';
 import { poamTargetSummary } from '../../data/dashboard/poamTarget';
 import { heroBarLabel, utcToday } from '../../data/dashboard/dashboardUiView';
 import { LegacyTenantNotice } from '../common/LegacyTenantNotice';
@@ -41,7 +43,7 @@ import { refusedMetControls } from '../../data/cmmcGuide/controlStatusGuard';
 import { metMismatchesInView, metMismatchOverviewText } from '../../data/cmmcGuide/controlStatusView';
 
 export const ComplianceOverview: React.FC = () => {
-  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, objectivesReady, notesEditable } = useAssessment();
+  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, objectivesReady, notesEditable, getObjectivesForControl } = useAssessment();
   const { currentTenant, canEdit, currentRole, activeFramework, activeProgram, canManagePrograms, updateProgram } = useTenant();
   const storageConfig = useStorageConfig(currentTenant);
   const catalogUpdate = useCatalogUpdateChanges();
@@ -92,6 +94,11 @@ export const ComplianceOverview: React.FC = () => {
   const chartRows = useMemo(
     () => domainChartRows(metrics.domainStats, (FRAMEWORK_REGISTRY[activeFramework] ?? FRAMEWORK_REGISTRY.CMMC_L1).domains ?? {}),
     [metrics.domainStats, activeFramework]
+  );
+  // Objective inheritance (#252): a label count only, never a status; null until the program's objectives are loaded
+  const inheritance = useMemo(
+    () => (objectivesReady ? inheritanceView(objectiveInheritanceBreakdown(frameworkControls, getObjectivesForControl), (FRAMEWORK_REGISTRY[activeFramework] ?? FRAMEWORK_REGISTRY.CMMC_L1).domains ?? {}) : null),
+    [objectivesReady, frameworkControls, getObjectivesForControl, activeFramework]
   );
 
   const handleRemediateControl =(controlId: string) => {
@@ -527,7 +534,7 @@ export const ComplianceOverview: React.FC = () => {
           </button>
         </div>
 
-        <DomainStatusChart rows={chartRows} summary={domainChartSummary(chartRows)} onOpenDomain={(code) => { setSelectedDomainFilter(code); setActiveTab('controls'); }} />
+        <DomainStatusChart rows={chartRows} summary={domainChartSummary(chartRows)} inheritance={inheritance} onOpenDomain={(code) => { setSelectedDomainFilter(code); setActiveTab('controls'); }} />
 
         <DomainCards />
       </div>

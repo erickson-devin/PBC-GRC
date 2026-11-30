@@ -1613,6 +1613,27 @@ export const TABLES_SQL = `
   CREATE TRIGGER trg_program_inventory_events_no_truncate BEFORE TRUNCATE ON program_inventory_events
       FOR EACH STATEMENT EXECUTE FUNCTION inventory_events_guard();
 
+  -- Objective responsibility (#252, #96): Own (default), Shared or Inherited, and the provider from the vendor register. A LABEL: nothing reads it to change
+  -- a status, a roll-up, the SPRS score or the POA&M. After inventory_vendors (the provider key points at it). Pattern CHECK inline with the column and
+  -- guarded constraints (never dropped and re-added at start): no one-way upgrade, an older image ignores the columns and its UPSERT leaves them as they are.
+  ALTER TABLE control_objectives ADD COLUMN IF NOT EXISTS responsibility VARCHAR(16) NOT NULL DEFAULT 'OWN' CONSTRAINT control_objectives_responsibility_check CHECK (responsibility ~ '^[A-Z][A-Z_]{0,15}$');
+  ALTER TABLE control_objectives ADD COLUMN IF NOT EXISTS provider_vendor_id VARCHAR(64);
+  DO $$
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_control_objectives_provider' AND conrelid = 'control_objectives'::regclass) THEN
+      ALTER TABLE control_objectives ADD CONSTRAINT fk_control_objectives_provider FOREIGN KEY (tenant_id, provider_vendor_id) REFERENCES inventory_vendors (tenant_id, id) ON DELETE SET NULL (provider_vendor_id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'control_objectives_provider_check' AND conrelid = 'control_objectives'::regclass) THEN
+      ALTER TABLE control_objectives ADD CONSTRAINT control_objectives_provider_check CHECK (provider_vendor_id IS NULL OR responsibility <> 'OWN');
+    END IF;
+  END
+  $$;
+  CREATE INDEX IF NOT EXISTS idx_control_objectives_provider ON control_objectives (tenant_id, provider_vendor_id) WHERE provider_vendor_id IS NOT NULL;
+  -- History: the enum values and whether the provider changed; never a vendor name.
+  ALTER TABLE control_objective_events ADD COLUMN IF NOT EXISTS old_responsibility VARCHAR(16);
+  ALTER TABLE control_objective_events ADD COLUMN IF NOT EXISTS new_responsibility VARCHAR(16);
+  ALTER TABLE control_objective_events ADD COLUMN IF NOT EXISTS provider_changed BOOLEAN NOT NULL DEFAULT FALSE;
+
   -- Vulnerability remediation policy and risk decisions (#268). Everything here is a NEW table or function (no existing table, CHECK or list is changed),
   -- so an image from before this release still starts against the upgraded database: it ignores these tables, goes back to the environment deadlines and
   -- drafts a POA&M item for every overdue finding. Nothing it does deletes a row here. Only structural ranges are checked in the database; the product

@@ -22,6 +22,7 @@
  *   12. Document register (#240, #250): 8r governance_documents (tenant isolation, the unique live-title and seed-key indexes with a RETIRED title reusable, the kind / approval / seed CHECKs); 8s program_governance_documents, program_document_controls, program_document_attachments and program_document_expectations (program isolation, composite foreign keys to the program and the document, the one-primary partial unique index, the id CHECKs, cascades from a document and from a program). Rows are prefixed rls_verify.
  *   13. SPRS goal, teams and assignments (#252, #253): 8aa programs.sprs_goal (the inline range and framework CHECK, NULL accepted); 8ab tenant_teams and tenant_team_members (tenant isolation, the unique name ignoring case, the CHECKs, the composite team key, the cascade from a team); 8ac program_assignments (program isolation, the shape CHECK, one assignee per target and duty, the composite program key, the cascade from a program). Rows are prefixed rls_verify.
  *   14. Copy from Rev. 2 (#255): 8ad programs accepts the Rev. 3 framework id and refuses a baseline for it; 8ae program_framework_copy_items (program isolation, the marker primary key, the pattern CHECK, the composite program key, the cascade from a program); 8af program_framework_copy_runs (program isolation, the CHECK, the composite program key, the cascade from a program). Rows are prefixed rls_verify.
+ *   15. Objective responsibility (#252): 8ag control_objectives.responsibility and provider_vendor_id (the composite vendor key, the pattern CHECK, the provider CHECK, program isolation, deleting the vendor nulls the provider and keeps the label without moving updated_at). Rows are prefixed rls_verify.
  * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
@@ -2072,6 +2073,31 @@ async function verifyProgramIsolation() {
     const pieBadAction = await rejectsIn(scopeA, "INSERT INTO program_inventory_events (tenant_id, program_id, action, actor, detail) VALUES ($1, $2, 'Bad Action', 'rls_verify_actor', '{}'::jsonb)", [TENANT_X, programA], { code: '23514', constraint: 'program_inventory_events_shape_check' });
     check(pieBadAction.ok, '8w. program_inventory_events: an action that is not snake case is refused (23514, program_inventory_events_shape_check)', pieBadAction.detail);
     await queryWithProgram(scopeA, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
+
+    // 8ag. objective responsibility (#252): the label and the provider key on control_objectives (program table, provider from the tenant's vendor register)
+    const vendorResp = await mkVendor(TENANT_X, 'rls_verify_vendor_resp');
+    const insertResp = 'INSERT INTO control_objectives (tenant_id, program_id, control_id, objective_id, narrative, updated_by, responsibility, provider_vendor_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id';
+    const RESP_OBJ = 'AC.L2-3.1.4[a]';
+    const rs1 = await queryWithProgram(scopeA, insertResp, [TENANT_X, programA, 'AC.L2-3.1.4', RESP_OBJ, 'rls_verify_text', 'rls_verify_actor', 'INHERITED', vendorResp]);
+    check(rs1.rows.length === 1, '8ag. control_objectives: under program A an Inherited objective with a provider from the register is inserted');
+    const rsForeignVendor = await rejectsIn(scopeA, insertResp, [TENANT_X, programA, 'AC.L2-3.1.4', 'AC.L2-3.1.4[b]', 'rls_verify_text', 'rls_verify_actor', 'SHARED', vendorY], { code: '23503', constraint: 'fk_control_objectives_provider' });
+    check(rsForeignVendor.ok, "8ag. control_objectives: tenant X cannot name another tenant's vendor as the provider (composite foreign key, 23503)", rsForeignVendor.detail);
+    const rsBadLabel = await rejectsIn(scopeA, insertResp, [TENANT_X, programA, 'AC.L2-3.1.4', 'AC.L2-3.1.4[b]', 'rls_verify_text', 'rls_verify_actor', 'own', null], { code: '23514', constraint: 'control_objectives_responsibility_check' });
+    check(rsBadLabel.ok, "8ag. control_objectives: responsibility = 'own' (lowercase) is refused (23514, control_objectives_responsibility_check)", rsBadLabel.detail);
+    const rsOwnProvider = await rejectsIn(scopeA, insertResp, [TENANT_X, programA, 'AC.L2-3.1.4', 'AC.L2-3.1.4[b]', 'rls_verify_text', 'rls_verify_actor', 'OWN', vendorResp], { code: '23514', constraint: 'control_objectives_provider_check' });
+    check(rsOwnProvider.ok, '8ag. control_objectives: an Own objective with a provider is refused (23514, control_objectives_provider_check)', rsOwnProvider.detail);
+    const rsBSees = await queryWithProgram(scopeB, 'SELECT 1 FROM control_objectives WHERE objective_id = $1', [RESP_OBJ]);
+    check(rsBSees.rows.length === 0, "8ag. control_objectives: program B cannot read program A's responsibility row (0 rows)", 'saw ' + rsBSees.rows.length);
+    const rsBefore = await queryWithProgram(scopeA, 'SELECT updated_at FROM control_objectives WHERE objective_id = $1', [RESP_OBJ]);
+    // the foreign key action is not filtered by row security: deleting the vendor (tenant context only) reaches program A's row
+    await queryWithTenant(TENANT_X, 'DELETE FROM inventory_vendors WHERE id = $1', [vendorResp]);
+    const rsAfter = await queryWithProgram(scopeA, 'SELECT responsibility, provider_vendor_id, updated_at FROM control_objectives WHERE objective_id = $1', [RESP_OBJ]);
+    check(
+      rsAfter.rows.length === 1 && rsAfter.rows[0].responsibility === 'INHERITED' && rsAfter.rows[0].provider_vendor_id === null && String(rsAfter.rows[0].updated_at) === String(rsBefore.rows[0]?.updated_at),
+      '8ag. control_objectives: deleting the vendor nulls the provider, keeps the label and does not move updated_at (ON DELETE SET NULL (provider_vendor_id))',
+      JSON.stringify(rsAfter.rows)
+    );
+    await queryWithProgram(scopeA, 'DELETE FROM control_objectives WHERE objective_id = $1', [RESP_OBJ]).catch(() => undefined);
 
     // 8r. Document register (#240): governance_documents is a tenant table (tenant policy only), with live-title and seed-key unique indexes and inline CHECKs
     const insertGd = 'INSERT INTO governance_documents (tenant_id, kind, title, status, approval_date, approved_at, version, seed_key) VALUES ($1, $2, $3, $4, $5::date, $6::timestamptz, $7, $8) RETURNING id';

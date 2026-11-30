@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -31,6 +31,9 @@ import { objectiveSspBadge, objectiveNarrativesInSsp } from '../../data/cmmcGuid
 import { objectiveSaveView, objectiveSaveAnnouncement } from '../../data/objectiveSaveState';
 import { DialogOverlay, DialogTitle } from '../common/DialogOverlay';
 import { ObjectiveOwner } from '../assignments/AssignControl';
+import { ObjectiveResponsibilityControl } from './ObjectiveResponsibilityControl';
+import { providerNameMap } from '../../data/objectiveResponsibility';
+import { RESPONSIBILITY_TEXT, type ProviderListStatus } from '../../data/objectiveResponsibilityView';
 import { useUnsavedTextProvider } from '../../hooks/useUnsavedTextProvider';
 import { unsavedObjectiveDrafts } from '../../services/unsavedText';
 import { isR3ControlId } from '../../data/frameworkCopy/copyView';
@@ -48,6 +51,9 @@ interface ObjectiveChecklistProps {
   /** Open on this objective: scrolled into view, focused and marked. */
   focusObjective?: { objectiveId: string; previousStatus: ObjectiveStatus | null } | null;
   onFocusHandled?: () => void;
+  /** The vendor register's entries, for the objectives' service provider choice (#252). */
+  providers: ReadonlyArray<{ id: string; name: string }>;
+  providerStatus: ProviderListStatus;
 }
 
 export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
@@ -55,11 +61,14 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
   onStatusChange,
   focusObjective,
   onFocusHandled,
+  providers,
+  providerStatus,
 }) => {
   const {
     state,
     getObjectivesForControl,
     updateObjectiveStatus,
+    updateObjectiveResponsibility,
     updateObjectiveNarrative,
     applyObjectivePrefilledNarrative,
     applyAllObjectiveTemplatesForControl,
@@ -71,8 +80,9 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
   } = useAssessment();
 
   // Objective status, narratives and evidence links of a server-backed tenant live on the server: no editing until they are loaded
-  const { canEdit: roleCanEdit, currentTenant, activeFramework } = useTenant();
+  const { canEdit: roleCanEdit, currentTenant, activeFramework, activeProgram } = useTenant();
   const canEdit = roleCanEdit && notesEditable;
+  const providerNames = useMemo(() => providerNameMap(providers), [providers]);
 
   // Retrieve objectives for this control
   const objectives = getObjectivesForControl(controlId);
@@ -428,6 +438,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
       {!objectiveNarrativesInSsp(controlId, activeFramework) && (
         <p className="text-xs text-slate-400">Objective narratives are kept for the assessment. The SSP prints the implementation statement written on the System Security Plan (SSP) tab.</p>
       )}
+      {objectives.length > 0 && <p className="text-xs text-slate-400">{RESPONSIBILITY_TEXT.intro}</p>}
 
       {pendingPlan && (
         <DialogOverlay
@@ -651,11 +662,22 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
                   </span>
                 )}
               </div>
-              {currentTenant.serverBacked && (
-                <div className="mt-2">
+              <div className="mt-2 flex flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-start lg:gap-x-6">
+                {currentTenant.serverBacked && (
                   <ObjectiveOwner objectiveId={obj.id} label={`objective ${cmmcGuideObjectiveId(obj.id, activeFramework)}`} />
-                </div>
-              )}
+                )}
+                <ObjectiveResponsibilityControl
+                  objective={obj}
+                  letterLabel={shownLetter(obj.letter)}
+                  targetLabel={`objective ${cmmcGuideObjectiveId(obj.id, activeFramework)}`}
+                  providers={providers}
+                  providerNames={providerNames}
+                  providerStatus={providerStatus}
+                  canEdit={canEdit}
+                  lockedReason={activeProgram?.archived ? RESPONSIBILITY_TEXT.archived : null}
+                  onSave={(r, p) => updateObjectiveResponsibility(obj.id, r, p)}
+                />
+              </div>
               {saveView && (
                 <p
                   id={`${narrativeId}-save`}

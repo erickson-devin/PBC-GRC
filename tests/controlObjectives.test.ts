@@ -235,6 +235,8 @@ async function run() {
     status,
     narrative,
     linkedEvidenceIds,
+    responsibility: 'OWN',
+    providerVendorId: null,
     updatedBy: 'Old User',
     updatedAt: null,
   });
@@ -253,7 +255,7 @@ async function run() {
   assert(caA?.status === 'IN_PROGRESS' && caA?.narrative === 'N1' && JSON.stringify(caA?.linkedEvidenceIds) === JSON.stringify(['ev_1']), 'C1 a Met objective whose meaning changed (3.12.4[a]) becomes IN_PROGRESS; its narrative and evidence links are untouched', caA);
   assert(find(cList, 'AC.L1-3.1.2[a]')?.status === 'MET' && find(cList, 'AC.L1-3.1.2[b]')?.status === 'IN_PROGRESS', 'C2 the L1-named 3.1.2[a] keeps MET (same words in the guide), [b] (different words) becomes IN_PROGRESS', [find(cList, 'AC.L1-3.1.2[a]'), find(cList, 'AC.L1-3.1.2[b]')]);
   assert(find(cList, 'AC.L2-3.1.8[c]')?.status === 'NOT_MET', 'C3 a Not met answer is kept even though its letter no longer exists');
-  assert(cList.body?.objectives.length === 4 && Object.keys(find(cList, 'CA.L2-3.12.4[a]') ?? {}).sort().join() === 'controlId,linkedEvidenceIds,narrative,objectiveId,status,updatedAt,updatedBy', 'C3 no answer is deleted, and the response shape has no catalog revision field', Object.keys(caA ?? {}));
+  assert(cList.body?.objectives.length === 4 && Object.keys(find(cList, 'CA.L2-3.12.4[a]') ?? {}).sort().join() === 'controlId,linkedEvidenceIds,narrative,objectiveId,providerVendorId,responsibility,status,updatedAt,updatedBy', 'C3 no answer is deleted, and the response shape has no catalog revision field', Object.keys(caA ?? {}));
   const caEvents = await history(M, 'CA.L2-3.12.4[a]');
   assert(
     caEvents.length === 1 && caEvents[0].source === 'catalog-update' && caEvents[0].oldStatus === 'MET' && caEvents[0].newStatus === 'IN_PROGRESS' && caEvents[0].narrativeChanged === false &&

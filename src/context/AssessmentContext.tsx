@@ -8,7 +8,8 @@ import {
   ComplianceMetrics,
   ControlState,
 } from '../types/cmmc';
-import { AssessmentObjective, ObjectiveStatus } from '../types/assessment';
+import { AssessmentObjective, ObjectiveResponsibility, ObjectiveStatus } from '../types/assessment';
+import { responsibilityOf } from '../data/objectiveResponsibility';
 import { controlIdOfObjective, type ObjectiveInput, type ObjectiveRecord } from '../types/controlObjectives';
 import { FrameworkControlDefinition } from '../types/framework';
 import { ReportDocumentType } from '../types/report';
@@ -189,7 +190,7 @@ interface AssessmentContextType {
   importControlsLowered: () => number;
   exportAssessmentJSON: () => void;
   /** Downloads the Markdown SSP; `profile` is the program's SSP profile (identifier, categorization, roles, maintenance), null when none is recorded. */
-  exportAssessmentMarkdown: (profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null) => void;
+  exportAssessmentMarkdown: (profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>) => void;
   /** Browser-only tenants: saves the SSP profile in this browser's cache. Does nothing for a server-backed tenant (its profile lives on the server) or a read-only role. */
   setBrowserSspProfile: (profile: SspProfile) => void;
   /** The SSP builder section another screen asked to open (the export modal's gap list). The builder consumes it and calls clearSspFocusSection. */
@@ -202,6 +203,8 @@ interface AssessmentContextType {
   getObjectivesForControl: (controlId: string) => AssessmentObjective[];
   /** `narrative`, when given, is saved with the status in one write (the Not applicable reason). */
   updateObjectiveStatus: (objectiveId: string, status: ObjectiveStatus, narrative?: string) => void;
+  /** A label only (#252): never changes a status, a roll-up or a control. The provider is null for Own or when none is chosen. */
+  updateObjectiveResponsibility: (objectiveId: string, responsibility: ObjectiveResponsibility, providerVendorId: string | null) => void;
   updateObjectiveNarrative: (objectiveId: string, narrative: string) => void;
   applyObjectivePrefilledNarrative: (objectiveId: string) => void;
   applyAllObjectiveTemplatesForControl: (controlId: string) => void;
@@ -1111,7 +1114,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         expected => updateLiveObjective(
           inputs[0].objectiveId,
           inputs[0].controlId,
-          { status: inputs[0].status, narrative: inputs[0].narrative, linkedEvidenceIds: inputs[0].linkedEvidenceIds, ...(inputs[0].checkStale ? { expectedUpdatedAt: expected ?? null } : {}) },
+          { status: inputs[0].status, narrative: inputs[0].narrative, linkedEvidenceIds: inputs[0].linkedEvidenceIds, ...(inputs[0].responsibility !== undefined ? { responsibility: inputs[0].responsibility } : {}), ...(inputs[0].providerVendorId !== undefined ? { providerVendorId: inputs[0].providerVendorId } : {}), ...(inputs[0].checkStale ? { expectedUpdatedAt: expected ?? null } : {}) },
           program
         )
       )
@@ -1279,6 +1282,62 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       newState: rolledStatus,
     }).catch(() => {});
   }, [objectiveWriteBlocked, writableState, objectivesOf, frameworkControls, currentUser, currentTenant.id, currentTenant.serverBacked, auditMetadata, activeFramework, triggerSprsCelebration, saveObjectives, saveControl, revertLocalControlStatus, programScope, recordObjectiveNarrativeChange]);
+
+  // A label only (#252): who implements the objective. It never changes a status, a roll-up or a control, so there is no rollup, no control update and no control save
+  const updateObjectiveResponsibility = useCallback((objectiveId: string, responsibility: ObjectiveResponsibility, providerVendorId: string | null) => {
+    if (objectiveWriteBlocked('objectives')) return;
+    const s = writableState();
+    if (!s) return;
+
+    const match = objectiveId.match(/^(.+?)\[([a-z0-9]+)\]$/i);
+    const controlId = match ? match[1] : objectiveId;
+
+    const target = objectivesOf(s, controlId).find(o => o.id === objectiveId) || {
+      id: objectiveId,
+      controlId,
+      letter: match ? match[2] : 'a',
+      text: 'Objective determination',
+      status: 'NOT_STARTED' as ObjectiveStatus,
+      prefilledTemplate: '',
+      implementationNarrative: '',
+      linkedEvidenceIds: [],
+      isAutoVerifiedByTelemetry: false,
+    };
+    const provider = responsibility === 'OWN' ? null : providerVendorId;
+    const previous = responsibilityOf(target);
+    if (previous === responsibility && (target.providerVendorId ?? null) === provider) return;
+
+    const updatedObjective: AssessmentObjective = {
+      ...target,
+      responsibility,
+      providerVendorId: provider,
+      lastUpdated: new Date().toISOString(),
+      updatedBy: currentUser.name,
+    };
+    setState(prev => ({
+      ...prev,
+      objectives: {
+        ...(prev.objectives || {}),
+        [objectiveId]: updatedObjective,
+      },
+    }));
+
+    // No status and no narrative: a failed save is never retried with a status the person did not choose
+    if (currentTenant.serverBacked) void saveObjectives([{ objectiveId, controlId, responsibility, providerVendorId: provider }]);
+
+    // The enum values only: never a vendor name or id
+    recordAuditEvent({
+      tenantId: currentTenant.id,
+      metadata: auditMetadata,
+      actorId: currentUser.id,
+      actorEmail: currentUser.email,
+      actorRole: currentUser.roles[currentTenant.id] || 'Operator',
+      actionType: 'OBJECTIVE_RESPONSIBILITY_UPDATED',
+      targetEntity: objectiveId,
+      previousState: previous,
+      newState: responsibility,
+    }).catch(() => {});
+  }, [objectiveWriteBlocked, writableState, objectivesOf, currentUser, currentTenant.id, currentTenant.serverBacked, auditMetadata, saveObjectives]);
 
   const updateObjectiveNarrative = useCallback((objectiveId: string, narrative: string) => {
     if (objectiveWriteBlocked('narratives')) return;
@@ -2046,8 +2105,8 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [state, activeFramework]);
 
   // Action: Export Markdown
-  const exportAssessmentMarkdown = useCallback((profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null) => {
-    StorageService.exportMarkdown(state, frameworkControls, activeFramework, profile ?? (currentTenant.serverBacked ? null : state.sspProfile ?? null), inventory, documents);
+  const exportAssessmentMarkdown = useCallback((profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>) => {
+    StorageService.exportMarkdown(state, frameworkControls, activeFramework, profile ?? (currentTenant.serverBacked ? null : state.sspProfile ?? null), inventory, documents, providerNames);
   }, [state, frameworkControls, activeFramework, currentTenant.serverBacked]);
 
   // Browser-only tenants keep the SSP profile in the cache (a server-backed tenant's is on the server and never held here)
@@ -2121,6 +2180,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // NIST SP 800-171A Objective-Level Evaluation & Rollup
     getObjectivesForControl,
     updateObjectiveStatus,
+    updateObjectiveResponsibility,
     updateObjectiveNarrative,
     applyObjectivePrefilledNarrative,
     applyAllObjectiveTemplatesForControl,
@@ -2184,6 +2244,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     clearPendingFocus,
     getObjectivesForControl,
     updateObjectiveStatus,
+    updateObjectiveResponsibility,
     updateObjectiveNarrative,
     applyObjectivePrefilledNarrative,
     applyAllObjectiveTemplatesForControl,

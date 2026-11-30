@@ -21,13 +21,27 @@ export const MAX_OBJECTIVE_EVIDENCE_LINKS = 50;
 export const MAX_OBJECTIVE_BULK = 500;
 export const MAX_OBJECTIVE_IMPORT = 5000;
 
-/** What a client sends for one objective: a field left out keeps its stored value, an empty narrative clears it. */
+/**
+ * Who implements an objective (#252, #96): the organization itself (Own, the default), partly a service provider (Shared) or fully a
+ * service provider (Inherited). A LABEL: nothing reads it to change a status, a roll-up, the SPRS score or the POA&M.
+ * The database CHECK is a pattern; this list is what the application accepts.
+ */
+export const OBJECTIVE_RESPONSIBILITIES = ['OWN', 'SHARED', 'INHERITED'] as const;
+export type ObjectiveResponsibility = (typeof OBJECTIVE_RESPONSIBILITIES)[number];
+
+/**
+ * What a client sends for one objective: a field left out keeps its stored value, an empty narrative clears it.
+ * `providerVendorId` is a vendor of the organization's vendor register: left out keeps the stored one, null clears it, and it is
+ * only accepted together with responsibility SHARED or INHERITED.
+ */
 export interface ObjectiveInput {
   objectiveId: string;
   controlId: string;
   status?: ObjectiveStatus;
   narrative?: string;
   linkedEvidenceIds?: string[];
+  responsibility?: ObjectiveResponsibility;
+  providerVendorId?: string | null;
 }
 
 export interface ObjectiveRecord {
@@ -36,6 +50,9 @@ export interface ObjectiveRecord {
   status: ObjectiveStatus;
   narrative: string;
   linkedEvidenceIds: string[];
+  responsibility: ObjectiveResponsibility;
+  /** Null for Own, when no provider was chosen, and after the vendor was deleted from the register. */
+  providerVendorId: string | null;
   updatedBy: string;
   updatedAt: string | null;
 }
@@ -67,6 +84,10 @@ export interface ObjectiveEvent {
   oldNarrativeLength: number | null;
   newNarrativeLength: number;
   evidenceChanged: boolean;
+  /** The responsibility values only, never a vendor name or id; null on events written before #252. */
+  oldResponsibility: string | null;
+  newResponsibility: string | null;
+  providerChanged: boolean;
   createdAt: string;
 }
 
@@ -109,6 +130,10 @@ export interface CatalogUpdateChanges {
 
 const OBJECTIVE_ID_PATTERN =/^([A-Za-z0-9.()_-]{1,64})\[[a-z0-9]{1,16}\]$/;
 const EVIDENCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const VENDOR_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+export const isObjectiveResponsibility = (value: unknown): value is ObjectiveResponsibility =>
+  typeof value === 'string' && (OBJECTIVE_RESPONSIBILITIES as readonly string[]).includes(value);
 
 export const isObjectiveStatus = (value: unknown): value is ObjectiveStatus =>
   typeof value === 'string' && (OBJECTIVE_STATUSES as readonly string[]).includes(value);
@@ -144,6 +169,11 @@ export function validateObjectiveInput(input: unknown): string | null {
     if (!Array.isArray(o.linkedEvidenceIds)) return 'linkedEvidenceIds must be a list';
     if (o.linkedEvidenceIds.length > MAX_OBJECTIVE_EVIDENCE_LINKS) return `linkedEvidenceIds holds more than ${MAX_OBJECTIVE_EVIDENCE_LINKS} items`;
     if (!o.linkedEvidenceIds.every((e) => typeof e === 'string' && EVIDENCE_ID_PATTERN.test(e))) return 'linkedEvidenceIds holds an invalid evidence id';
+  }
+  if (o.responsibility !== undefined && !isObjectiveResponsibility(o.responsibility)) return `responsibility must be one of: ${OBJECTIVE_RESPONSIBILITIES.join(', ')}`;
+  if (o.providerVendorId !== undefined && o.providerVendorId !== null) {
+    if (typeof o.providerVendorId !== 'string' || !VENDOR_ID_PATTERN.test(o.providerVendorId)) return 'providerVendorId must be a vendor id or null';
+    if (o.responsibility !== 'SHARED' && o.responsibility !== 'INHERITED') return 'providerVendorId needs responsibility SHARED or INHERITED in the same request';
   }
   return null;
 }

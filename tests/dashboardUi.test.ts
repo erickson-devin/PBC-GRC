@@ -129,7 +129,7 @@ console.log('\n--- DU7: DomainStatusChart ---');
   ];
   const states = { a1: { status: 'MET' as const }, a2: { status: 'IN_PROGRESS' as const }, a3: { status: 'NOT_MET' as const }, s1: { status: 'MET' as const } };
   const rows = domainChartRows(computeDomainStats(controls, states), { AC: { name: 'Access Control' }, PE: { name: 'Physical Protection' }, SC: { name: 'System Protection' } });
-  const html = renderToStaticMarkup(React.createElement(DomainStatusChart, { rows, summary: domainChartSummary(rows), onOpenDomain: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(DomainStatusChart, { rows, summary: domainChartSummary(rows), inheritance: null, onOpenDomain: () => {} }));
   for (const needle of ['<figure', '<figcaption', '<table', '<caption', 'scope="col"', 'scope="row"', '<details', 'Show as table']) assert(html.includes(needle), `DU7 contains ${needle}`);
   const ac = rows.find((r) => r.code === 'AC')!;
   assert(html.includes(`aria-label="Access Control: ${ac.text}. Show these controls in the matrix"`), 'DU7 the AC button carries the row text', ac.text);
@@ -138,7 +138,7 @@ console.log('\n--- DU7: DomainStatusChart ---');
   assert(html.includes('No controls in this program') && !pe.includes('<button'), 'DU7 a domain without controls is no button', pe);
   assert(['Met', 'In progress', 'Not met', 'Not started'].every((l) => html.includes(l)), 'DU7 the status labels the app uses');
   assert(html.includes('repeating-linear-gradient'), 'DU7 patterns as well as colour');
-  assert(html.includes('Inheritance breakdown') && html.includes('is not available yet'), 'DU7 the inheritance note');
+  assert(html.includes('Objective inheritance') && html.includes('Evidence copied between frameworks is not inheritance') && html.includes('Counting objectives') && !html.includes('is not available yet'), 'DU7 the inheritance section replaces the note');
   assert(html.includes('1/4 met') && html.includes('1/1 met'), 'DU7 the met counts');
 }
 
@@ -155,6 +155,8 @@ console.log('\n--- DU8: source rules ---');
     ['PoamTargetCard.tsx', read('src', 'components', 'dashboard', 'PoamTargetCard.tsx')],
     ['DomainStatusChart.tsx', read('src', 'components', 'dashboard', 'DomainStatusChart.tsx')],
     ['dashboardUiView.ts', read('src', 'data', 'dashboard', 'dashboardUiView.ts')],
+    ['InheritanceBreakdownSection.tsx', read('src', 'components', 'dashboard', 'InheritanceBreakdownSection.tsx')],
+    ['inheritanceView.ts', read('src', 'data', 'dashboard', 'inheritanceView.ts')],
   ];
   for (const [n, s] of files) assert(!/\b(localStorage|sessionStorage|console\.|dangerouslySetInnerHTML|alert\()/.test(s) && !/javascript:/.test(s), `DU8 ${n} has no storage, console, alert or raw HTML`);
   assert(!/from 'react'|\/services\/|\/context\//.test(files[3][1]), 'DU8 dashboardUiView.ts imports nothing from react, services or context');

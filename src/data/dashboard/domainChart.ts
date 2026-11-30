@@ -16,7 +16,7 @@ export interface DomainChartRow {
 }
 
 /** Whole percentages that sum to exactly 100 (largest remainder; a tie goes to the earlier segment). Zero total gives all zeros. */
-function percentages(counts: number[]): number[] {
+export function percentages(counts: number[]): number[] {
   const total = counts.reduce((a, b) => a + b, 0);
   if (total === 0) return counts.map(() => 0);
   const exact = counts.map((c) => (c / total) * 100);
