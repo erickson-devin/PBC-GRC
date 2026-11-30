@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import type { ProgramScope } from '../db';
-import { importObjectives, latestHumanEventAt, listCatalogUpdateObjectiveEvents, listObjectiveEvents, readObjectives, writeObjective, writeObjectivesBulk, type ObjectiveActor } from '../controlObjectives';
+import { importObjectives, latestHumanEventAt, listCatalogUpdateObjectiveEvents, listObjectiveEvents, ObjectiveVendorError, readObjectives, writeObjective, writeObjectivesBulk, type ObjectiveActor } from '../controlObjectives';
 import { listCatalogUpdateControlEvents, parseExpectedUpdatedAt, StaleWriteError } from '../controlAssessments';
 import { buildCatalogUpdateChanges, CATALOG_UPDATE_ACTOR, ensureObjectiveCatalogCurrent } from '../objectiveCatalogMigration';
 import { ensureControlInFrameworkPolicy } from '../middleware/frameworkGuard';
@@ -27,10 +27,28 @@ const actorOf = (req: Request): ObjectiveActor => ({
   userId: req.user?.uid ?? null,
 });
 
-/** A null field means the same as a missing one (keep); only the known fields are passed on. */
+/**
+ * A null field means the same as a missing one (keep); only the known fields are passed on.
+ * The exception is providerVendorId: null clears the provider (it is passed on as it is, never through `pick`).
+ */
 function toInput(raw: Record<string, unknown>, objectiveId: unknown): Record<string, unknown> {
   const pick = (v: unknown): unknown => (v === null ? undefined : v);
-  return { objectiveId, controlId: raw.controlId, status: pick(raw.status), narrative: pick(raw.narrative), linkedEvidenceIds: pick(raw.linkedEvidenceIds) };
+  return {
+    objectiveId,
+    controlId: raw.controlId,
+    status: pick(raw.status),
+    narrative: pick(raw.narrative),
+    linkedEvidenceIds: pick(raw.linkedEvidenceIds),
+    responsibility: pick(raw.responsibility),
+    providerVendorId: raw.providerVendorId,
+  };
+}
+
+/** True when `err` is a provider that is not in the tenant's vendor register: the 404 is then already sent. */
+function vendorNotFound(res: Response, err: unknown): boolean {
+  if (!(err instanceof ObjectiveVendorError)) return false;
+  res.status(404).json({ error: 'The vendor was not found in this organization', code: 'vendor_not_found', objectiveId: err.objectiveId });
+  return true;
 }
 
 /** The validated inputs of a list body, or the 400 already sent (null). The messages never repeat request text. */
@@ -90,7 +108,8 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 
 /**
  * PUT /api/v1/objectives
- * Body { objectives: [{ objectiveId, controlId, status?, narrative?, linkedEvidenceIds? }] }: up to 500 objectives, all or none.
+ * Body { objectives: [{ objectiveId, controlId, status?, narrative?, linkedEvidenceIds?, responsibility?, providerVendorId? }] }: up to 500 objectives, all or none.
+ * A provider that is not in the organization's vendor register fails the whole request with 404 vendor_not_found. responsibility is a label: it never moves a status.
  * In a CMMC program, a Met control that the new statuses leave short of Met is lowered in the same transaction: `controls` lists them (ids, status, stamp, who; never notes).
  */
 router.put('/', async (req: Request, res: Response): Promise<void> => {
@@ -102,6 +121,7 @@ router.put('/', async (req: Request, res: Response): Promise<void> => {
     const result = await writeObjectivesBulk(scopeOf(req), inputs, actorOf(req), req.program?.frameworkId);
     res.json(result);
   } catch (err: unknown) {
+    if (vendorNotFound(res, err)) return;
     fail(res, req, 'updating objectives', err);
   }
 });
@@ -120,6 +140,7 @@ router.post('/import', async (req: Request, res: Response): Promise<void> => {
     const { results, controls } = await importObjectives(scopeOf(req), inputs, actorOf(req), req.program?.frameworkId);
     res.json({ results, controls });
   } catch (err: unknown) {
+    if (vendorNotFound(res, err)) return;
     fail(res, req, 'importing objectives', err);
   }
 });
@@ -175,7 +196,8 @@ router.get('/:objectiveId/history', async (req: Request, res: Response): Promise
 
 /**
  * PUT /api/v1/objectives/:objectiveId
- * Body { controlId, status?, narrative?, linkedEvidenceIds?, expectedUpdatedAt? }. A field left out (or null) keeps its stored value; an empty narrative clears it.
+ * Body { controlId, status?, narrative?, linkedEvidenceIds?, responsibility?, providerVendorId?, expectedUpdatedAt? }. A field left out (or null) keeps its stored value; an empty narrative clears it;
+ * providerVendorId null clears the provider.
  * expectedUpdatedAt (the objective's updatedAt as the client loaded it; null = no row yet) makes the write fail with 409 stale_write when the row changed since.
  * Nothing is written, and no history event recorded, when nothing differs. The change is recorded under the signed-in user.
  */
@@ -202,6 +224,7 @@ router.put('/:objectiveId', async (req: Request, res: Response): Promise<void> =
       res.status(409).json({ error: 'This objective was saved by someone else after you loaded it.', code: 'stale_write', current: err.current });
       return;
     }
+    if (vendorNotFound(res, err)) return;
     fail(res, req, `updating objective ${item.objectiveId}`, err);
   }
 });

@@ -402,6 +402,38 @@ assert(
   'OBJ: the two indexes exist'
 );
 assert(OBJECTIVE_TABLES.every((t) => RLS_TENANT_TABLES.some((r) => r.table === t && r.tenantColumn === 'tenant_id')), 'OBJ: both tables are in RLS_TENANT_TABLES on tenant_id');
+
+console.log('\n--- Objective responsibility (#252) ---');
+const vendorsAt = TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS inventory_vendors (');
+const respFkAt = TABLES_SQL.indexOf('CONSTRAINT fk_control_objectives_provider FOREIGN KEY');
+assert(
+  TABLES_SQL.includes("ALTER TABLE control_objectives ADD COLUMN IF NOT EXISTS responsibility VARCHAR(16) NOT NULL DEFAULT 'OWN' CONSTRAINT control_objectives_responsibility_check CHECK (responsibility ~ '^[A-Z][A-Z_]{0,15}$');") &&
+    TABLES_SQL.includes('ALTER TABLE control_objectives ADD COLUMN IF NOT EXISTS provider_vendor_id VARCHAR(64);'),
+  'RESP: responsibility (default OWN, pattern CHECK inline) and provider_vendor_id are added idempotently'
+);
+assert(
+  vendorsAt >= 0 &&
+    respFkAt > vendorsAt &&
+    TABLES_SQL.includes("conname = 'fk_control_objectives_provider' AND conrelid = 'control_objectives'::regclass") &&
+    TABLES_SQL.includes('FOREIGN KEY (tenant_id, provider_vendor_id) REFERENCES inventory_vendors (tenant_id, id) ON DELETE SET NULL (provider_vendor_id)'),
+  'RESP: the provider key is a guarded composite foreign key to inventory_vendors that only nulls the provider column, added after inventory_vendors'
+);
+assert(
+  TABLES_SQL.includes("conname = 'control_objectives_provider_check' AND conrelid = 'control_objectives'::regclass") &&
+    TABLES_SQL.includes("CHECK (provider_vendor_id IS NULL OR responsibility <> 'OWN')"),
+  'RESP: a provider needs a Shared or Inherited label (guarded CHECK)'
+);
+assert(
+  !/DROP CONSTRAINT IF EXISTS (control_objectives_responsibility_check|fk_control_objectives_provider|control_objectives_provider_check)/.test(TABLES_SQL),
+  'RESP: none of the three constraints is dropped and re-added at start'
+);
+assert(
+  TABLES_SQL.includes('ALTER TABLE control_objective_events ADD COLUMN IF NOT EXISTS old_responsibility VARCHAR(16);') &&
+    TABLES_SQL.includes('ALTER TABLE control_objective_events ADD COLUMN IF NOT EXISTS new_responsibility VARCHAR(16);') &&
+    TABLES_SQL.includes('ALTER TABLE control_objective_events ADD COLUMN IF NOT EXISTS provider_changed BOOLEAN NOT NULL DEFAULT FALSE;'),
+  'RESP: the history records the responsibility values and whether the provider changed (no vendor name column)'
+);
+assert(TABLES_SQL.includes('CREATE INDEX IF NOT EXISTS idx_control_objectives_provider ON control_objectives (tenant_id, provider_vendor_id) WHERE provider_vendor_id IS NOT NULL;'), 'RESP: the provider index exists');
 assert(!objectivesDdl.includes('NOT VALID') && !objectivesDdl.includes('SET NOT NULL'), 'OBJ: no NOT VALID check and no SET NOT NULL (the new tables need neither)');
 
 console.log('\n--- Boundary asset membership (program_assets, issue #26) ---');

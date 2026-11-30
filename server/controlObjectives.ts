@@ -10,9 +10,11 @@ import {
   type ObjectiveImportResult,
   type ObjectiveInput,
   type ObjectiveRecord,
+  type ObjectiveResponsibility,
   type ObjectiveStatus,
 } from '../src/types/controlObjectives';
 import { getDbMode, nextStamp, pool, queryWithProgram, type ProgramScope } from './db';
+import { memoryVendorIds } from './inventory/registerStore';
 import { matchesExpected, notesDigest, StaleWriteError, writeControlAssessment, type ControlChangeActor } from './controlAssessments';
 import { CMMC_OBJECTIVE_CATALOG_REV, cmmcNumberOf } from '../src/data/cmmcGuide/guide';
 import { controlStatusAfterObjectiveWrite, GUARDED_FRAMEWORKS } from '../src/data/cmmcGuide/controlStatusGuard';
@@ -36,6 +38,15 @@ export interface ObjectiveActor {
 
 type NewObjectiveEvent = Omit<ObjectiveEvent, 'id' | 'createdAt'>;
 
+/** The provider of a Shared or Inherited objective is not a vendor of the organization's register. Never carries the vendor id. */
+export class ObjectiveVendorError extends Error {
+  readonly code = 'vendor_not_found';
+  constructor(readonly objectiveId: string) {
+    super('The vendor was not found in this organization');
+    this.name = 'ObjectiveVendorError';
+  }
+}
+
 /** One transaction's view of the program's rows: find (locking the row in PostgreSQL), save, record an event. */
 interface Tx {
   find(objectiveId: string): Promise<ObjectiveRecord | null>;
@@ -50,6 +61,8 @@ interface Tx {
   stampLegacy(): Promise<void>;
   /** The stored statuses of the given controls' objectives, by objective id. */
   statusesOf(controlIds: readonly string[]): Promise<Record<string, ObjectiveStatus>>;
+  /** True when the vendor is in the tenant's vendor register. */
+  vendorExists(vendorId: string): Promise<boolean>;
 }
 
 /** The catalog revision a write stamps: the current one for a CMMC objective, NULL for any other framework's. */
@@ -82,17 +95,25 @@ function buildEvent(scope: ProgramScope, input: ObjectiveInput, before: Objectiv
     oldNarrativeLength: oldDigest ? oldDigest.length : null,
     newNarrativeLength: newDigest.length,
     evidenceChanged: before ? !sameSet(before.linkedEvidenceIds, after.linkedEvidenceIds) : after.linkedEvidenceIds.length > 0,
+    oldResponsibility: before?.responsibility ?? null,
+    newResponsibility: after.responsibility,
+    providerChanged: (before?.providerVendorId ?? null) !== after.providerVendorId,
   };
 }
 
 /** The record a write produces: a field the input leaves out keeps the stored value (a new row gets the defaults). */
 function merge(input: ObjectiveInput, before: ObjectiveRecord | null, who: ObjectiveActor): ObjectiveRecord {
+  const responsibility: ObjectiveResponsibility = input.responsibility ?? before?.responsibility ?? 'OWN';
+  // the provider only exists for Shared / Inherited: null clears it, a value sets it, a field left out keeps the stored one
+  const providerVendorId = responsibility === 'OWN' ? null : input.providerVendorId !== undefined ? input.providerVendorId : before?.providerVendorId ?? null;
   return {
     objectiveId: input.objectiveId,
     controlId: input.controlId,
     status: input.status ?? before?.status ?? 'NOT_STARTED',
     narrative: input.narrative ?? before?.narrative ?? '',
     linkedEvidenceIds: input.linkedEvidenceIds !== undefined ? dedupe(input.linkedEvidenceIds) : before?.linkedEvidenceIds ?? [],
+    responsibility,
+    providerVendorId,
     updatedBy: who.actor.slice(0, 255),
     updatedAt: null,
   };
@@ -102,8 +123,16 @@ function unchanged(before: ObjectiveRecord, after: ObjectiveRecord): boolean {
   return (
     before.status === after.status &&
     notesDigest(before.narrative).sha256 === notesDigest(after.narrative).sha256 &&
-    sameSet(before.linkedEvidenceIds, after.linkedEvidenceIds)
+    sameSet(before.linkedEvidenceIds, after.linkedEvidenceIds) &&
+    before.responsibility === after.responsibility &&
+    before.providerVendorId === after.providerVendorId
   );
+}
+
+/** Throws ObjectiveVendorError when the merged provider is a new one that is not in the tenant's vendor register. */
+async function ensureProviderKnown(tx: Tx, before: ObjectiveRecord | null, after: ObjectiveRecord): Promise<void> {
+  if (after.providerVendorId === null || after.providerVendorId === (before?.providerVendorId ?? null)) return;
+  if (!(await tx.vendorExists(after.providerVendorId))) throw new ObjectiveVendorError(after.objectiveId);
 }
 
 /** `expected` is the updatedAt the client loaded (null: no row yet); undefined skips the check. A write that changes nothing passes without one. */
@@ -120,6 +149,7 @@ async function applyWrite(
   if (expected !== undefined && !matchesExpected(before ? before.updatedAt : null, expected)) {
     throw new StaleWriteError({ updatedAt: before?.updatedAt ?? null, updatedBy: before?.updatedBy || null });
   }
+  await ensureProviderKnown(tx, before, after);
   const stored = await tx.save(after);
   await tx.addEvent(buildEvent(scope, input, before, after, who));
   return { record: stored, changed: true, statusChanged: statusDiffers(before, after) };
@@ -137,6 +167,7 @@ async function applyImport(
   const before = await tx.find(input.objectiveId);
   const incoming = merge(input, null, who);
   if (before) return { result: unchanged(before, incoming) ? 'unchanged' : 'conflict', statusChanged: false };
+  await ensureProviderKnown(tx, null, incoming);
   if (!(await tx.insertOnly(incoming))) return { result: 'conflict', statusChanged: false }; // a concurrent writer got there first: nothing is overwritten
   await tx.addEvent(buildEvent(scope, input, null, incoming, who));
   return { result: 'created', statusChanged: statusDiffers(null, incoming) };
@@ -191,6 +222,8 @@ function toRecord(row: pg.QueryResultRow): ObjectiveRecord {
     status: row.status as ObjectiveStatus,
     narrative: row.narrative ?? '',
     linkedEvidenceIds: Array.isArray(row.linked_evidence_ids) ? row.linked_evidence_ids.map(String) : [],
+    responsibility: (row.responsibility ?? 'OWN') as ObjectiveResponsibility,
+    providerVendorId: row.provider_vendor_id ?? null,
     updatedBy: row.updated_by ?? '',
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
   };
@@ -215,6 +248,9 @@ function toEvent(row: pg.QueryResultRow): ObjectiveEvent {
     oldNarrativeLength: length(row.old_narrative_length),
     newNarrativeLength: Number(row.new_narrative_length),
     evidenceChanged: Boolean(row.evidence_changed),
+    oldResponsibility: row.old_responsibility ?? null,
+    newResponsibility: row.new_responsibility ?? null,
+    providerChanged: Boolean(row.provider_changed),
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -245,9 +281,15 @@ const copyRecord = (r: ObjectiveRecord): ObjectiveRecord => ({
   status: r.status,
   narrative: r.narrative,
   linkedEvidenceIds: [...r.linkedEvidenceIds],
+  responsibility: r.responsibility,
+  providerVendorId: r.providerVendorId,
   updatedBy: r.updatedBy,
   updatedAt: r.updatedAt,
 });
+
+/** Memory mode has no foreign key: a provider that has left the vendor register reads as none (PostgreSQL sets the column to NULL). */
+const withLiveProvider = (tenantId: string, r: ObjectiveRecord): ObjectiveRecord =>
+  r.providerVendorId !== null && !memoryVendorIds(tenantId).has(r.providerVendorId) ? { ...r, providerVendorId: null } : r;
 const copyRow = (r: MemoryRow): MemoryRow => ({ ...copyRecord(r), catalogRev: r.catalogRev });
 
 /** Test hook: stores rows as an older version would have (no catalog revision). */
@@ -274,7 +316,7 @@ function memoryTransaction<T>(scope: ProgramScope, fn: (tx: Tx) => Promise<T>): 
     const tx: Tx = {
       find: async (id) => {
         const r = rows.get(id);
-        return r ? copyRecord(r) : null;
+        return r ? withLiveProvider(scope.tenantId, copyRecord(r)) : null;
       },
       save: async (record) => {
         const stored: MemoryRow = { ...copyRecord(record), updatedAt: nextStamp(rows.get(record.objectiveId)?.updatedAt), catalogRev: revOf(record.controlId) };
@@ -298,6 +340,7 @@ function memoryTransaction<T>(scope: ProgramScope, fn: (tx: Tx) => Promise<T>): 
         for (const r of rows.values()) if (controlIds.includes(r.controlId)) out[r.objectiveId] = r.status;
         return out;
       },
+      vendorExists: async (vendorId) => memoryVendorIds(scope.tenantId).has(vendorId),
     };
     const result = await fn(tx);
     memoryRows.set(key, rows);
@@ -314,14 +357,16 @@ function memoryTransaction<T>(scope: ProgramScope, fn: (tx: Tx) => Promise<T>): 
 const SELECT_ONE = 'SELECT * FROM control_objectives WHERE tenant_id = $1 AND program_id = $2 AND objective_id = $3 FOR UPDATE';
 
 const UPSERT = `
-  INSERT INTO control_objectives (tenant_id, program_id, control_id, objective_id, status, narrative, linked_evidence_ids, updated_by, objective_catalog_rev)
-  VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9)
+  INSERT INTO control_objectives (tenant_id, program_id, control_id, objective_id, status, narrative, linked_evidence_ids, updated_by, objective_catalog_rev, responsibility, provider_vendor_id)
+  VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11)
   ON CONFLICT (tenant_id, program_id, objective_id)
   DO UPDATE SET
     control_id = EXCLUDED.control_id,
     status = EXCLUDED.status,
     narrative = EXCLUDED.narrative,
     linked_evidence_ids = EXCLUDED.linked_evidence_ids,
+    responsibility = EXCLUDED.responsibility,
+    provider_vendor_id = EXCLUDED.provider_vendor_id,
     updated_by = EXCLUDED.updated_by,
     objective_catalog_rev = EXCLUDED.objective_catalog_rev,
     updated_at = GREATEST(NOW(), control_objectives.updated_at + interval '1 millisecond')
@@ -329,8 +374,8 @@ const UPSERT = `
 `;
 
 const INSERT_ONLY = `
-  INSERT INTO control_objectives (tenant_id, program_id, control_id, objective_id, status, narrative, linked_evidence_ids, updated_by, objective_catalog_rev)
-  VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9)
+  INSERT INTO control_objectives (tenant_id, program_id, control_id, objective_id, status, narrative, linked_evidence_ids, updated_by, objective_catalog_rev, responsibility, provider_vendor_id)
+  VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11)
   ON CONFLICT (tenant_id, program_id, objective_id) DO NOTHING
   RETURNING id;
 `;
@@ -338,9 +383,10 @@ const INSERT_ONLY = `
 const INSERT_EVENT = `
   INSERT INTO control_objective_events (
     tenant_id, program_id, control_id, objective_id, source, actor, actor_user_id, old_status, new_status,
-    narrative_changed, old_narrative_sha256, new_narrative_sha256, old_narrative_length, new_narrative_length, evidence_changed
+    narrative_changed, old_narrative_sha256, new_narrative_sha256, old_narrative_length, new_narrative_length, evidence_changed,
+    old_responsibility, new_responsibility, provider_changed
   ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
   );
 `;
 
@@ -350,11 +396,18 @@ const STAMP_LEGACY = `UPDATE control_objectives SET objective_catalog_rev = $3 W
 
 const SELECT_STATUSES = 'SELECT objective_id, status FROM control_objectives WHERE tenant_id = $1 AND program_id = $2 AND control_id = ANY($3::text[])';
 
+const SELECT_VENDOR = 'SELECT 1 FROM inventory_vendors WHERE tenant_id = $1 AND id = $2';
+
+/** A foreign-key violation on the provider column as the vendor error (a vendor deleted since the check); null for any other error. */
+const providerViolation = (err: unknown, objectiveId: string): ObjectiveVendorError | null =>
+  (err as { code?: string })?.code === '23503' && (err as { constraint?: string })?.constraint === 'fk_control_objectives_provider' ? new ObjectiveVendorError(objectiveId) : null;
+
 async function pgTransaction<T>(scope: ProgramScope, fn: (tx: Tx, client: pg.PoolClient) => Promise<T>): Promise<T> {
   if (!hasScope(scope)) throw new Error('A program is required to write objectives');
   const c = await pool.connect();
   const values = (r: ObjectiveRecord): (string | string[] | null)[] => [
     scope.tenantId, scope.programId, r.controlId, r.objectiveId, r.status, r.narrative, r.linkedEvidenceIds, r.updatedBy, revOf(r.controlId),
+    r.responsibility, r.providerVendorId,
   ];
   const tx: Tx = {
     find: async (id) => {
@@ -362,15 +415,26 @@ async function pgTransaction<T>(scope: ProgramScope, fn: (tx: Tx, client: pg.Poo
       return res.rows[0] ? toRecord(res.rows[0]) : null;
     },
     save: async (record) => {
-      const res = await c.query(UPSERT, values(record));
-      if (!res.rows.length) throw new Error(`Objective ${record.objectiveId} could not be written`);
-      return toRecord(res.rows[0]);
+      try {
+        const res = await c.query(UPSERT, values(record));
+        if (!res.rows.length) throw new Error(`Objective ${record.objectiveId} could not be written`);
+        return toRecord(res.rows[0]);
+      } catch (err) {
+        throw providerViolation(err, record.objectiveId) ?? err;
+      }
     },
-    insertOnly: async (record) => (await c.query(INSERT_ONLY, values(record))).rows.length > 0,
+    insertOnly: async (record) => {
+      try {
+        return (await c.query(INSERT_ONLY, values(record))).rows.length > 0;
+      } catch (err) {
+        throw providerViolation(err, record.objectiveId) ?? err;
+      }
+    },
     addEvent: async (e) => {
       await c.query(INSERT_EVENT, [
         e.tenantId, e.programId, e.controlId, e.objectiveId, e.source, e.actor, e.actorUserId, e.oldStatus, e.newStatus,
         e.narrativeChanged, e.oldNarrativeSha256, e.newNarrativeSha256, e.oldNarrativeLength, e.newNarrativeLength, e.evidenceChanged,
+        e.oldResponsibility, e.newResponsibility, e.providerChanged,
       ]);
     },
     legacyRows: async () => (await c.query(SELECT_LEGACY, [scope.tenantId, scope.programId])).rows.filter((r) => r.tenant_id === scope.tenantId && r.program_id === scope.programId).map(toRecord),
@@ -383,6 +447,7 @@ async function pgTransaction<T>(scope: ProgramScope, fn: (tx: Tx, client: pg.Poo
       for (const r of (await c.query(SELECT_STATUSES, [scope.tenantId, scope.programId, [...controlIds]])).rows) out[String(r.objective_id)] = r.status as ObjectiveStatus;
       return out;
     },
+    vendorExists: async (vendorId) => (await c.query(SELECT_VENDOR, [scope.tenantId, vendorId])).rows.length > 0,
   };
   try {
     await c.query('BEGIN');
@@ -456,7 +521,7 @@ export async function readObjectives(scope: ProgramScope, controlId?: string): P
   if (!hasScope(scope)) return [];
   let records: ObjectiveRecord[];
   if (getDbMode() === 'memory') {
-    records = [...(memoryRows.get(scopeKey(scope))?.values() ?? [])].map(copyRecord);
+    records = [...(memoryRows.get(scopeKey(scope))?.values() ?? [])].map((r) => withLiveProvider(scope.tenantId, copyRecord(r)));
   } else {
     const res = await queryWithProgram(scope, 'SELECT * FROM control_objectives WHERE tenant_id = $1 AND program_id = $2', [scope.tenantId, scope.programId]);
     records = res.rows.filter((r) => r.tenant_id === scope.tenantId && r.program_id === scope.programId).map(toRecord);
@@ -638,19 +703,19 @@ export async function pruneObjectiveEventsInScope(scope: ProgramScope, cutoff: D
 }
 
 /**
- * Seeds `toScope` from `fromScope` for a program clone of the same framework: each objective with a narrative is copied with the status
+ * Seeds `toScope` from `fromScope` for a program clone of the same framework: each objective with a narrative (or a Shared / Inherited label) is copied with the status
  * reset to NOT_STARTED and no evidence links, and records one history event (source 'clone') from `who`. `include` limits the copy to
  * some controls (the target's baseline). Returns how many were copied.
  */
 export async function cloneObjectives(fromScope: ProgramScope, toScope: ProgramScope, who: ObjectiveActor, include?: (controlId: string) => boolean): Promise<number> {
   if (fromScope.tenantId !== toScope.tenantId) throw new Error('Objectives can only be cloned within one tenant');
-  const rows = (await readObjectives(fromScope)).filter((r) => r.narrative !== '' && (!include || include(r.controlId)));
+  const rows = (await readObjectives(fromScope)).filter((r) => (r.narrative !== '' || r.responsibility !== 'OWN') && (!include || include(r.controlId)));
   if (!rows.length) return 0;
   const by: ObjectiveActor = { ...who, source: 'clone' };
   return transaction(toScope, async (tx) => {
     let copied = 0;
     for (const r of rows) {
-      const input: ObjectiveInput = { objectiveId: r.objectiveId, controlId: r.controlId, status: 'NOT_STARTED', narrative: r.narrative, linkedEvidenceIds: [] };
+      const input: ObjectiveInput = { objectiveId: r.objectiveId, controlId: r.controlId, status: 'NOT_STARTED', narrative: r.narrative, linkedEvidenceIds: [], responsibility: r.responsibility, providerVendorId: r.providerVendorId };
       if ((await applyWrite(tx, toScope, input, by)).changed) copied++;
     }
     return copied;
