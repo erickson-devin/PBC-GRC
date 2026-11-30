@@ -83,6 +83,9 @@ export const RLS_TENANT_TABLES: readonly RlsTable[] = [
   { table: 'program_assignments', tenantColumn: 'tenant_id' },
   { table: 'program_framework_copy_items', tenantColumn: 'tenant_id' },
   { table: 'program_framework_copy_runs', tenantColumn: 'tenant_id' },
+  { table: 'program_unmanaged_device_counts', tenantColumn: 'tenant_id' },
+  { table: 'program_os_lifecycle_drafts', tenantColumn: 'tenant_id' },
+  { table: 'program_device_lifecycle_events', tenantColumn: 'tenant_id' },
 ];
 
 export const rlsPolicyName = (table: string): string => `rls_${table}_tenant_isolation`;
@@ -123,6 +126,9 @@ export const RLS_PROGRAM_TABLES: readonly string[] = [
   'program_assignments',
   'program_framework_copy_items',
   'program_framework_copy_runs',
+  'program_unmanaged_device_counts',
+  'program_os_lifecycle_drafts',
+  'program_device_lifecycle_events',
 ];
 
 /**
@@ -1914,6 +1920,67 @@ export const TABLES_SQL = `
       CONSTRAINT program_framework_copy_runs_check CHECK (source_framework ~ '^[A-Z0-9_]{1,64}$' AND mapping_sha256 ~ '^[0-9a-f]{64}$' AND jsonb_typeof(summary) = 'object' AND octet_length(summary::text) <= 65536)
   );
   CREATE INDEX IF NOT EXISTS idx_program_framework_copy_runs_program ON program_framework_copy_runs (tenant_id, program_id, created_at DESC);
+
+  -- User devices by operating system (#245). Everything here is a NEW table (no existing table, CHECK or list is changed, every CHECK is inline).
+  -- Counts of unmanaged devices a person records per lifecycle row. The note may be CUI: never logged; events hold a digest and a length.
+  CREATE TABLE IF NOT EXISTS program_unmanaged_device_counts (
+      tenant_id VARCHAR(64) NOT NULL,
+      program_id VARCHAR(64) NOT NULL,
+      lifecycle_id VARCHAR(64) NOT NULL,
+      device_count INTEGER NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      updated_by VARCHAR(255) NOT NULL,
+      updated_by_user_id VARCHAR(128),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT pk_program_unmanaged_device_counts PRIMARY KEY (tenant_id, program_id, lifecycle_id),
+      CONSTRAINT fk_program_unmanaged_device_counts_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE,
+      CONSTRAINT program_unmanaged_device_counts_check CHECK (lifecycle_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$' AND device_count BETWEEN 1 AND 100000 AND char_length(note) <= 1000)
+  );
+  -- End-of-life POA&M drafts: STAGED for a person. Nothing here is a POA&M item until it is ACCEPTED, and an accepted draft stays in this table.
+  CREATE TABLE IF NOT EXISTS program_os_lifecycle_drafts (
+      id VARCHAR(64) PRIMARY KEY DEFAULT uuid_generate_v4()::text,
+      tenant_id VARCHAR(64) NOT NULL,
+      program_id VARCHAR(64) NOT NULL,
+      lifecycle_id VARCHAR(64) NOT NULL,
+      table_version VARCHAR(32) NOT NULL,
+      end_of_life DATE NOT NULL,
+      device_count INTEGER NOT NULL,
+      control_ids TEXT[] NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'PROPOSED',
+      staged_by VARCHAR(255) NOT NULL,
+      staged_by_user_id VARCHAR(128),
+      staged_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      resolved_by VARCHAR(255),
+      resolved_by_user_id VARCHAR(128),
+      resolved_at TIMESTAMPTZ,
+      CONSTRAINT unq_program_os_lifecycle_drafts_row UNIQUE (tenant_id, program_id, lifecycle_id),
+      CONSTRAINT fk_program_os_lifecycle_drafts_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE,
+      CONSTRAINT program_os_lifecycle_drafts_check CHECK (status IN ('PROPOSED', 'ACCEPTED', 'DISMISSED') AND lifecycle_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$' AND device_count >= 0 AND cardinality(control_ids) BETWEEN 1 AND 4 AND ((status = 'PROPOSED') = (resolved_at IS NULL)))
+  );
+  -- History: no foreign key (it outlives the program, like control_poam_events) and append-only through the vm_append_only_guard() function above.
+  CREATE TABLE IF NOT EXISTS program_device_lifecycle_events (
+      id VARCHAR(64) PRIMARY KEY DEFAULT uuid_generate_v4()::text,
+      tenant_id VARCHAR(64) NOT NULL,
+      program_id VARCHAR(64) NOT NULL,
+      action VARCHAR(24) NOT NULL,
+      lifecycle_id VARCHAR(64) NOT NULL,
+      draft_id VARCHAR(64),
+      old_count INTEGER,
+      new_count INTEGER,
+      note_sha256 CHAR(64),
+      note_length INTEGER,
+      actor VARCHAR(255) NOT NULL,
+      actor_user_id VARCHAR(128),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT program_device_lifecycle_events_check CHECK (action IN ('unmanaged_set', 'unmanaged_cleared', 'draft_staged', 'draft_accepted', 'draft_dismissed') AND (note_sha256 IS NULL OR note_sha256 ~ '^[0-9a-f]{64}$'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_program_device_lifecycle_events ON program_device_lifecycle_events (tenant_id, program_id, created_at DESC);
+  DROP TRIGGER IF EXISTS trg_program_device_lifecycle_events_guard ON program_device_lifecycle_events;
+  CREATE TRIGGER trg_program_device_lifecycle_events_guard BEFORE UPDATE ON program_device_lifecycle_events
+      FOR EACH ROW EXECUTE FUNCTION vm_append_only_guard();
+  DROP TRIGGER IF EXISTS trg_program_device_lifecycle_events_no_truncate ON program_device_lifecycle_events;
+  CREATE TRIGGER trg_program_device_lifecycle_events_no_truncate BEFORE TRUNCATE ON program_device_lifecycle_events
+      FOR EACH STATEMENT EXECUTE FUNCTION vm_append_only_guard();
 `;
 
 const currentUserPredicate = "NULLIF(current_setting('app.current_user_id', true), '')";

@@ -35,6 +35,7 @@ import {
 } from '../ssp/sspOutput';
 import { dataInventorySubsection, systemDetailsSubsections } from '../inventory/sspInventory';
 import { documentsSubsection } from '../documents/sspDocuments';
+import { osLifecyclePoamSection, userDevicesSubsection } from '../ssp/sspUserDevices';
 
 import {
   NO_CSP_RECORDED,
@@ -342,6 +343,7 @@ export function compileNistSSP(
             },
           ]
         : []),
+      ...(metadata.userDevices ? [userDevicesSubsection(metadata.userDevices, metadata.framework)] : []),
       {
         title: '2.2 Cloud Service Providers (CSPs) & Hosting Infrastructure',
         content: metadata.cloudServiceProviders || NO_CSP_RECORDED,
@@ -568,6 +570,10 @@ export function compilePOAM(
     }
     sections.push(vmSection);
   }
+
+  // Section 2c (#245): end-of-life operating systems a person accepted as POA&M items, separate from the control entries
+  const osSection = osLifecyclePoamSection(metadata.osLifecyclePoam, metadata.framework);
+  if (osSection) sections.push(osSection);
 
   // Section 3: Milestone Schedule Breakdown
   // The control entries all get a block; a vulnerability item (#304) only when it has milestones, so a document without any is unchanged

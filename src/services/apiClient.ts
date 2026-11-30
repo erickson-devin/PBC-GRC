@@ -1,6 +1,7 @@
 import { ControlState, EvidenceItem } from '../types/cmmc';
 import type { SspMetadataFields, SspMetadataRecord } from '../types/sspMetadata';
 import type { ControlPoamEvent, ControlPoamPatch, ControlPoamRecord } from '../types/controlPoam';
+import type { DeviceLifecycleEvent, DeviceLifecycleResponse, OsLifecycleDraftView, UnmanagedDeviceCount } from '../types/osLifecycle';
 import type { SspProfile, SspProfileRecord, SspReviewsResponse, SspSectionReview, SspSectionReviewState } from '../types/sspProfile';
 import type { CatalogUpdateChanges, LoweredControl, ObjectiveEvent, ObjectiveImportResult, ObjectiveInput, ObjectiveRecord } from '../types/controlObjectives';
 import type { FrameworkCopyCommitBody, FrameworkCopyCommitResult, FrameworkCopyPreview, FrameworkCopyPreviewBody, FrameworkCopyRun, FrameworkCopySuggestions } from '../types/frameworkCopy';
@@ -180,7 +181,7 @@ function apiErrorFromResponse(status: number, body: unknown, tenantId?: string):
     const n = (v: unknown): number => (typeof v === 'number' ? v : 0);
     err.inUse = { controlLinks: n(counts.controlLinks), attachments: n(counts.attachments), expectations: n(counts.expectations) };
   }
-  if ((reason === 'invalid' || reason === 'invalid_location') && typeof (body as { field?: unknown } | null)?.field === 'string') {
+  if ((reason === 'invalid' || reason === 'invalid_location' || reason === 'invalid_unmanaged_count') && typeof (body as { field?: unknown } | null)?.field === 'string') {
     const field = (body as { field: string }).field;
     if (/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(field)) err.field = field;
   }
@@ -1628,6 +1629,52 @@ export const ApiClient = {
     const data = await authedJson<{ events?: ControlPoamEvent[] }>('GET', `/control-poam/${encodeURIComponent(controlId)}/events`, { tenantId, programId });
     if (!Array.isArray(data?.events)) throw new ApiError(502, 'The server returned an unexpected response.');
     return data.events;
+  },
+
+  /** GET /api/v1/device-lifecycle for the program (x-program-id): its user devices counted by operating system, the unmanaged counts and the staged end-of-life drafts. Every role reads; derived on the server, never cached in browser storage. */
+  async getDeviceLifecycle(tenantId: string, programId?: string | null): Promise<DeviceLifecycleResponse> {
+    const data = await authedJson<Partial<DeviceLifecycleResponse>>('GET', '/device-lifecycle', { tenantId, programId });
+    if (typeof data?.asOf !== 'string' || !data.table || !data.summary || !Array.isArray(data.unmanaged) || !Array.isArray(data.drafts)) throw new ApiError(502, 'The server returned an unexpected response.');
+    return data as DeviceLifecycleResponse;
+  },
+
+  /**
+   * PUT /api/v1/device-lifecycle/unmanaged/:lifecycleId for the program (x-program-id), write roles (Tenant Owner, Admin, MSP Admin): records how many devices of a lifecycle row no inventory covers (count 0 removes the entry).
+   * `expectedUpdatedAt` is the entry's updatedAt as loaded, or null when it has none (409 reason `stale_write` when it changed). Other reasons: `invalid_unmanaged_count` (with the field name), `lifecycle_not_found`,
+   * `not_a_user_device_row`, `program_archived`. `entry` is null when the count is 0.
+   */
+  async putUnmanagedDeviceCount(tenantId: string, lifecycleId: string, body: { count: number; note?: string; expectedUpdatedAt: string | null }, programId?: string | null): Promise<{ entry: UnmanagedDeviceCount | null; changed: boolean }> {
+    const data = await authedJson<{ entry?: UnmanagedDeviceCount | null; changed?: boolean }>('PUT', `/device-lifecycle/unmanaged/${encodeURIComponent(lifecycleId)}`, { tenantId, programId, body });
+    if (typeof data?.changed !== 'boolean' || (data.entry !== null && (typeof data.entry !== 'object' || data.entry === undefined))) throw new ApiError(502, 'The server returned an unexpected response.');
+    return { entry: data.entry, changed: data.changed };
+  },
+
+  /** GET /api/v1/device-lifecycle/events for the program (x-program-id): the history of unmanaged counts and drafts, newest first. Every role reads; digests and lengths only, never a note. */
+  async getDeviceLifecycleEvents(tenantId: string, programId?: string | null): Promise<DeviceLifecycleEvent[]> {
+    const data = await authedJson<{ events?: DeviceLifecycleEvent[] }>('GET', '/device-lifecycle/events', { tenantId, programId });
+    if (!Array.isArray(data?.events)) throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.events;
+  },
+
+  /** POST /api/v1/device-lifecycle/drafts/stage for the program (x-program-id), write roles: stages a draft POA&M item per past-end-of-life row. Reasons: `lifecycle_unverified`, `no_mapped_controls`, `program_archived`. Staged only: nothing becomes a POA&M item. */
+  async stageEolDrafts(tenantId: string, programId?: string | null): Promise<{ staged: OsLifecycleDraftView[]; skipped: number; asOf: string }> {
+    const data = await authedJson<{ staged?: OsLifecycleDraftView[]; skipped?: number; asOf?: string }>('POST', '/device-lifecycle/drafts/stage', { tenantId, programId });
+    if (!Array.isArray(data?.staged) || typeof data.skipped !== 'number' || typeof data.asOf !== 'string') throw new ApiError(502, 'The server returned an unexpected response.');
+    return { staged: data.staged, skipped: data.skipped, asOf: data.asOf };
+  },
+
+  /** POST /api/v1/device-lifecycle/drafts/:id/accept for the program (x-program-id), write roles: a person accepts a proposed draft. Reasons: `draft_not_found`, `draft_resolved`, `program_archived`. */
+  async acceptEolDraft(tenantId: string, draftId: string, programId?: string | null): Promise<OsLifecycleDraftView> {
+    const data = await authedJson<{ draft?: OsLifecycleDraftView }>('POST', `/device-lifecycle/drafts/${encodeURIComponent(draftId)}/accept`, { tenantId, programId });
+    if (!data?.draft || typeof data.draft !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.draft;
+  },
+
+  /** POST /api/v1/device-lifecycle/drafts/:id/dismiss for the program (x-program-id), write roles: a person dismisses a proposed draft (it is not staged again). Reasons: `draft_not_found`, `draft_resolved`, `program_archived`. */
+  async dismissEolDraft(tenantId: string, draftId: string, programId?: string | null): Promise<OsLifecycleDraftView> {
+    const data = await authedJson<{ draft?: OsLifecycleDraftView }>('POST', `/device-lifecycle/drafts/${encodeURIComponent(draftId)}/dismiss`, { tenantId, programId });
+    if (!data?.draft || typeof data.draft !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.draft;
   },
 
   /** GET /api/v1/tenants/:id/vm/tokens (write roles: Tenant Owner, Admin, MSP Admin): the organization's service tokens, newest first. Never includes a token value. */

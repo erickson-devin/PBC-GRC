@@ -6,6 +6,8 @@ import type { SspProfile } from './sspProfile';
 import type { SspInventorySnapshot } from '../data/inventory/sspInventory';
 import type { SspDocumentsSnapshot } from '../data/documents/sspDocuments';
 import type { VmRemediationPolicy } from '../data/vmRemediation';
+import type { UserDeviceSummary } from './osLifecycle';
+import type { OsLifecyclePoamItem } from '../data/ssp/sspUserDevices';
 
 export type ReportDocumentType =
   | 'NIST_SP_800_18_SSP'
@@ -78,6 +80,10 @@ export interface ReportMetadata {
    * paragraph about it to RA.L2-3.11.3 and SI.L1-3.14.1 (never stored in a narrative); a package built without it is unchanged.
    */
   vmRemediationPolicy?: { policy: VmRemediationPolicy; asOf: string };
+  /** User devices by operating system (#245). When present the SSP adds section 2.1.3; a package built without it is unchanged. */
+  userDevices?: UserDeviceSummary;
+  /** End-of-life drafts a person accepted (#245), printed in the POA&M as their own block. Accepted drafts only; absent or empty leaves the POA&M unchanged. */
+  osLifecyclePoam?: OsLifecyclePoamItem[];
 }
 
 export interface POAMMilestone {
@@ -233,5 +239,7 @@ export interface MachineReadablePackage {
   poamEntries?: POAMEntry[];
   /** #274: open vulnerability POA&M items, present only when there are some. */
   vmPoamEntries?: POAMEntry[];
+  /** #245: accepted end-of-life operating system items (POAM-OS-nnn), present only when there are some. */
+  osLifecyclePoamEntries?: POAMEntry[];
   inventory?: InventoryPackageSection;
 }

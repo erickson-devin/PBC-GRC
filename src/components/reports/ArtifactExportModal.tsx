@@ -80,6 +80,10 @@ import { useVmPoam } from '../../hooks/useVmPoam';
 import { useControlPoam } from '../../hooks/useControlPoam';
 import { controlPoamExportNotice } from '../../data/reports/controlPoamForm';
 import { vmPoamExportFor, poamTabLabel, poamTabAriaLabel } from '../../data/reports/vmPoamView';
+import { useDeviceLifecycle } from '../../hooks/useDeviceLifecycle';
+import { userDevicesExportLine } from '../../data/ssp/userDevicesPanelView';
+import { osLifecyclePoamEntries } from '../../data/ssp/sspUserDevices';
+import { osPoamExportItems, osPoamExportNotice } from '../../data/reports/osLifecyclePoamView';
 interface ArtifactExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -175,6 +179,14 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const controlPoam = useControlPoam({ enabled: isOpen && !isInventoryDoc });
   const controlPoamRecorded = controlPoam.byControl;
   const controlPoamNotice = controlPoamExportNotice(controlPoam.load);
+  // #245: user devices by operating system (SSP 2.1.3) and the accepted end-of-life POA&M items
+  const deviceLifecycle = useDeviceLifecycle({ enabled: isOpen && !isInventoryDoc });
+  const userDevicesSummary = deviceLifecycle.summary ?? undefined;
+  const osLifecyclePoam = useMemo(() => (deviceLifecycle.data ? osPoamExportItems(deviceLifecycle.data.drafts) : undefined), [deviceLifecycle.data]);
+  const osPoamNotice = osPoamExportNotice(deviceLifecycle.status, deviceLifecycle.errorKind);
+  const retryOsLifecycle = () => { void deviceLifecycle.reload(); };
+  // The CSV adds the accepted items after the control and vulnerability entries; they are not part of the document's own entries (that would change the workspace's counts)
+  const osPoamEntries = useMemo(() => (osLifecyclePoam ? osLifecyclePoamEntries(osLifecyclePoam, activeFramework) : []), [osLifecyclePoam, activeFramework]);
 
   // Compute live DoD SPRS scoring metrics (CMMC Level 2 only)
   const sprsResult = useMemo(() => {
@@ -319,6 +331,8 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
         assetScope: scopeUnavailable ? undefined : assetScope,
         cryptoModules: scopeUnavailable ? undefined : cryptoModules,
         providerNames,
+        userDevices: userDevicesSummary,
+        osLifecyclePoam,
       },
       frameworkControls,
       state.controls,
@@ -327,7 +341,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
       state.objectives ?? {},
       { vmPoam: vmPoamExport, controlPoam: controlPoamRecorded }
     );
-  }, [selectedDocType, formData, assetScope, cryptoModules, providerNames, boundaryList, softwareInScope, scopeUnavailable, frameworkControls, state.controls, state.evidenceIndex, state.objectives, vmPoamExport, controlPoamRecorded, scanner.status, scannerObserved]);
+  }, [selectedDocType, formData, assetScope, cryptoModules, providerNames, boundaryList, softwareInScope, scopeUnavailable, frameworkControls, state.controls, state.evidenceIndex, state.objectives, vmPoamExport, controlPoamRecorded, scanner.status, scannerObserved, userDevicesSummary, osLifecyclePoam]);
 
   // Export readiness (#151, B-1): advisory only, exports stay allowed. Labels are fixed text; values are never echoed.
   const metaIdBase = useId();
@@ -375,7 +389,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   };
 
   const handleExportPoamCsv = () => {
-    const entries = [...(compiledDoc.poamEntries || []), ...vmEntries];
+    const entries = [...(compiledDoc.poamEntries || []), ...vmEntries, ...osPoamEntries];
     downloadPoamCsv(entries, formData.systemName);
   };
 
@@ -640,6 +654,11 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                         : sspDocs.status === 'error'
                           ? 'Governance documents: could not be loaded, so section 1.3.2 says not available.'
                           : `Governance documents: ${sspDocs.snapshot.rows.length} approved, ${sspDocs.snapshot.draftCount} drafts not listed.`}
+                  </p>
+                )}
+                {selectedDocType === 'NIST_SP_800_18_SSP' && (
+                  <p data-testid="ssp-user-devices-scope" aria-live="polite" className="text-xs text-slate-400">
+                    {userDevicesExportLine({ status: deviceLifecycle.status, errorKind: deviceLifecycle.errorKind, browserLoad: deviceLifecycle.browserLoad, summary: deviceLifecycle.summary })}
                   </p>
                 )}
                 {selectedDocType === 'SOFTWARE_INVENTORY' && (
@@ -1027,7 +1046,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
           {/* TAB 3: POA&M (#278 grouped and filtered on screen; #274 vulnerability items). Exports always list every entry. */}
           {activeTab === 'poam' && (
             <PoamWorkspace key={activeProgram?.id ?? 'no-program'} entries={compiledDoc.poamEntries ?? []} framework={activeFramework}
-              frameworkControls={frameworkControls} vm={vmPoam} controlPoam={controlPoam} vmEntries={vmEntries} programs={programs} onExportCsv={handleExportPoamCsv}
+              frameworkControls={frameworkControls} vm={vmPoam} controlPoam={controlPoam} osLifecycle={deviceLifecycle} osExportCount={osPoamEntries.length} vmEntries={vmEntries} programs={programs} onExportCsv={handleExportPoamCsv}
               onNavigateAway={embedded ? undefined : onClose} />
           )}
 
@@ -1295,6 +1314,17 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
           </div>
         )}
 
+        {/* #245: the accepted end-of-life POA&M items are still loading or failed to load: an export would leave them out without saying why */}
+        {selectedDocType === 'POAM' && activeTab !== 'poam' && osPoamNotice && (
+          <div role="status" data-testid="os-poam-notice" className="mx-5 mb-3 shrink-0 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+            <span className="flex-1">{osPoamNotice.text}</span>
+            {osPoamNotice.retry && (
+              <button type="button" onClick={retryOsLifecycle} className="shrink-0 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors">Retry</button>
+            )}
+          </div>
+        )}
+
         {/* Modal Bottom Action Footer */}
         <div className="px-5 py-4 border-t border-slate-800 bg-slate-950 flex flex-col sm:flex-row items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -1306,7 +1336,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
 
           <div className="flex items-center gap-2.5 flex-wrap justify-end w-full sm:w-auto">
             {/* Download POA&M CSV */}
-            {((compiledDoc.poamEntries?.length ?? 0) + vmEntries.length) > 0 && (
+            {((compiledDoc.poamEntries?.length ?? 0) + vmEntries.length + osPoamEntries.length) > 0 && (
               <button
                 onClick={handleExportPoamCsv}
                 className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors"

@@ -23,6 +23,7 @@
  *   13. SPRS goal, teams and assignments (#252, #253): 8aa programs.sprs_goal (the inline range and framework CHECK, NULL accepted); 8ab tenant_teams and tenant_team_members (tenant isolation, the unique name ignoring case, the CHECKs, the composite team key, the cascade from a team); 8ac program_assignments (program isolation, the shape CHECK, one assignee per target and duty, the composite program key, the cascade from a program). Rows are prefixed rls_verify.
  *   14. Copy from Rev. 2 (#255): 8ad programs accepts the Rev. 3 framework id and refuses a baseline for it; 8ae program_framework_copy_items (program isolation, the marker primary key, the pattern CHECK, the composite program key, the cascade from a program); 8af program_framework_copy_runs (program isolation, the CHECK, the composite program key, the cascade from a program). Rows are prefixed rls_verify.
  *   15. Objective responsibility (#252): 8ag control_objectives.responsibility and provider_vendor_id (the composite vendor key, the pattern CHECK, the provider CHECK, program isolation, deleting the vendor nulls the provider and keeps the label without moving updated_at). Rows are prefixed rls_verify.
+ *   16. User devices by operating system (#245): 8ah program_unmanaged_device_counts (program isolation, the primary key, the CHECK, the composite program key, the cascade from a program); 8ai program_os_lifecycle_drafts (program isolation, one draft per program and lifecycle row, the status and resolution CHECK, the composite program key, the cascade from a program); 8aj program_device_lifecycle_events (program isolation, no foreign key, the CHECK, the append-only guard). Rows are prefixed rls_verify.
  * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
@@ -2349,6 +2350,104 @@ async function verifyProgramIsolation() {
       check(crCascade.rows[0].n === 0, '8af. program_framework_copy_runs: deleting a program removes its runs through the cascade', JSON.stringify(crCascade.rows[0]));
       await queryWithProgram(scopeA, "DELETE FROM program_framework_copy_items WHERE source_program_id = 'rls_verify_source'", []);
       await queryWithProgram(scopeA, "DELETE FROM program_framework_copy_runs WHERE source_program_id = 'rls_verify_source'", []);
+
+      // 8ah. program_unmanaged_device_counts (#245): the 8j pattern (program isolation), the primary key, the CHECK and the cascade from a program
+      const insertUdc = 'INSERT INTO program_unmanaged_device_counts (tenant_id, program_id, lifecycle_id, device_count, note, updated_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING lifecycle_id';
+      const udcArgs = (program: string, lifecycleId = 'rls-verify-row', count = 3, note = ''): (string | number)[] => [TENANT_X, program, lifecycleId, count, note, 'rls_verify_actor'];
+      const udc1 = await queryWithProgram(scopeA, insertUdc, udcArgs(programA));
+      check(udc1.rows.length === 1, '8ah. program_unmanaged_device_counts: under program A a count is inserted');
+      const udcBSeesA = await queryWithProgram(scopeB, 'SELECT 1 FROM program_unmanaged_device_counts WHERE program_id = $1', [programA]);
+      const udcBSeesAny = await queryWithProgram(scopeB, 'SELECT 1 FROM program_unmanaged_device_counts WHERE tenant_id = $1', [TENANT_X]);
+      const udcBUpdates = await queryWithProgram(scopeB, "UPDATE program_unmanaged_device_counts SET updated_by = 'rls_verify_changed' WHERE program_id = $1", [programA]);
+      const udcBDeletes = await queryWithProgram(scopeB, 'DELETE FROM program_unmanaged_device_counts WHERE program_id = $1', [programA]);
+      const udcNoCtx = await queryWithTenant(TENANT_X, 'SELECT 1 FROM program_unmanaged_device_counts WHERE tenant_id = $1', [TENANT_X]);
+      check(udcBSeesA.rows.length === 0 && udcBSeesAny.rows.length === 0 && (udcBUpdates.rowCount ?? 0) === 0 && (udcBDeletes.rowCount ?? 0) === 0 && udcNoCtx.rows.length === 0, "8ah. program_unmanaged_device_counts: program B can neither read, update nor delete program A's rows, and a tenant context with no program sees zero rows", 'saw ' + udcBSeesA.rows.length + ' / ' + udcBSeesAny.rows.length + ' / ' + udcNoCtx.rows.length + ', updated ' + udcBUpdates.rowCount + ', deleted ' + udcBDeletes.rowCount);
+      const udcBInserts = await rejectsIn(scopeB, insertUdc, udcArgs(programA, 'rls-verify-row-2'), { code: '42501' });
+      let udcNoCtxInsert = 'no error';
+      try {
+        await queryWithTenant(TENANT_X, insertUdc, udcArgs(programA, 'rls-verify-row-2'));
+      } catch (err) {
+        udcNoCtxInsert = String((err as { code?: string }).code);
+      }
+      check(udcBInserts.ok && udcNoCtxInsert === '42501', '8ah. program_unmanaged_device_counts: program B, and a context with no program, cannot insert a row into program A (WITH CHECK, 42501)', udcBInserts.detail + ' | ' + udcNoCtxInsert);
+      const udcDuplicate = await rejectsIn(scopeA, insertUdc, udcArgs(programA), { code: '23505', constraint: 'pk_program_unmanaged_device_counts' });
+      check(udcDuplicate.ok, '8ah. program_unmanaged_device_counts: a second count for the same lifecycle row and program is refused (23505, pk_program_unmanaged_device_counts)', udcDuplicate.detail);
+      const udcCheck = { code: '23514', constraint: 'program_unmanaged_device_counts_check' };
+      const udcZero = await rejectsIn(scopeA, insertUdc, udcArgs(programA, 'rls-verify-row-3', 0), udcCheck);
+      const udcHuge = await rejectsIn(scopeA, insertUdc, udcArgs(programA, 'rls-verify-row-3', 100001), udcCheck);
+      const udcBadId = await rejectsIn(scopeA, insertUdc, udcArgs(programA, 'Bad Id!'), udcCheck);
+      const udcLongNote = await rejectsIn(scopeA, insertUdc, udcArgs(programA, 'rls-verify-row-3', 3, 'x'.repeat(1001)), udcCheck);
+      check(udcZero.ok && udcHuge.ok && udcBadId.ok && udcLongNote.ok, "8ah. program_unmanaged_device_counts: a count of 0 or 100001, the id 'Bad Id!' and a note over 1000 characters are each refused (23514, program_unmanaged_device_counts_check)", [udcZero.detail, udcHuge.detail, udcBadId.detail, udcLongNote.detail].join(' | '));
+      const udcForeignProgram = await rejectsIn({ tenantId: TENANT_X, programId: defaultY }, insertUdc, udcArgs(defaultY), { code: '23503', constraint: 'fk_program_unmanaged_device_counts_program' });
+      check(udcForeignProgram.ok, "8ah. program_unmanaged_device_counts: tenant X cannot attach a count to tenant Y's program (composite foreign key, 23503)", udcForeignProgram.detail);
+      const udcProgram = await createSmProgram(TENANT_X, { name: 'rls_verify_unmanaged_cascade', frameworkId: 'CMMC_L2' }, null);
+      const udcScope = { tenantId: TENANT_X, programId: udcProgram.id };
+      await queryWithProgram(udcScope, insertUdc, udcArgs(udcProgram.id));
+      await queryWithTenant(TENANT_X, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_X, udcProgram.id]);
+      const udcCascade = await queryWithProgram(udcScope, 'SELECT COUNT(*)::int AS n FROM program_unmanaged_device_counts WHERE program_id = $1', [udcProgram.id]);
+      check(udcCascade.rows[0].n === 0, '8ah. program_unmanaged_device_counts: deleting a program removes its counts through the cascade', JSON.stringify(udcCascade.rows[0]));
+      await queryWithProgram(scopeA, "DELETE FROM program_unmanaged_device_counts WHERE updated_by = 'rls_verify_actor'", []);
+
+      // 8ai. program_os_lifecycle_drafts (#245): the 8j pattern, one draft per program and lifecycle row, the status / resolution CHECK and the cascade from a program
+      const insertOld = 'INSERT INTO program_os_lifecycle_drafts (tenant_id, program_id, lifecycle_id, table_version, end_of_life, device_count, control_ids, status, staged_by, resolved_at) VALUES ($1, $2, $3, $4, $5::date, $6, $7::text[], $8, $9, $10::timestamptz) RETURNING id';
+      const oldArgs = (program: string, lifecycleId = 'rls-verify-row', status = 'PROPOSED', controlIds = ['CM.L2-3.4.1'], resolvedAt: string | null = null): (string | number | null)[] =>
+        [TENANT_X, program, lifecycleId, 'rls-verify', '2000-01-01', 2, '{' + controlIds.join(',') + '}', status, 'rls_verify_actor', resolvedAt]; // the array goes in as a Postgres array literal
+      const old1 = await queryWithProgram(scopeA, insertOld, oldArgs(programA));
+      check(old1.rows.length === 1, '8ai. program_os_lifecycle_drafts: under program A a PROPOSED draft is inserted (the id defaults to a uuid)');
+      const oldBSeesA = await queryWithProgram(scopeB, 'SELECT 1 FROM program_os_lifecycle_drafts WHERE program_id = $1', [programA]);
+      const oldBSeesAny = await queryWithProgram(scopeB, 'SELECT 1 FROM program_os_lifecycle_drafts WHERE tenant_id = $1', [TENANT_X]);
+      const oldBUpdates = await queryWithProgram(scopeB, "UPDATE program_os_lifecycle_drafts SET staged_by = 'rls_verify_changed' WHERE program_id = $1", [programA]);
+      const oldBDeletes = await queryWithProgram(scopeB, 'DELETE FROM program_os_lifecycle_drafts WHERE program_id = $1', [programA]);
+      const oldNoCtx = await queryWithTenant(TENANT_X, 'SELECT 1 FROM program_os_lifecycle_drafts WHERE tenant_id = $1', [TENANT_X]);
+      check(oldBSeesA.rows.length === 0 && oldBSeesAny.rows.length === 0 && (oldBUpdates.rowCount ?? 0) === 0 && (oldBDeletes.rowCount ?? 0) === 0 && oldNoCtx.rows.length === 0, "8ai. program_os_lifecycle_drafts: program B can neither read, update nor delete program A's rows, and a tenant context with no program sees zero rows", 'saw ' + oldBSeesA.rows.length + ' / ' + oldBSeesAny.rows.length + ' / ' + oldNoCtx.rows.length + ', updated ' + oldBUpdates.rowCount + ', deleted ' + oldBDeletes.rowCount);
+      const oldBInserts = await rejectsIn(scopeB, insertOld, oldArgs(programA, 'rls-verify-row-2'), { code: '42501' });
+      let oldNoCtxInsert = 'no error';
+      try {
+        await queryWithTenant(TENANT_X, insertOld, oldArgs(programA, 'rls-verify-row-2'));
+      } catch (err) {
+        oldNoCtxInsert = String((err as { code?: string }).code);
+      }
+      check(oldBInserts.ok && oldNoCtxInsert === '42501', '8ai. program_os_lifecycle_drafts: program B, and a context with no program, cannot insert a draft into program A (WITH CHECK, 42501)', oldBInserts.detail + ' | ' + oldNoCtxInsert);
+      const oldDuplicate = await rejectsIn(scopeA, insertOld, oldArgs(programA), { code: '23505', constraint: 'unq_program_os_lifecycle_drafts_row' });
+      check(oldDuplicate.ok, '8ai. program_os_lifecycle_drafts: a second draft for the same lifecycle row and program is refused whatever its status (23505, unq_program_os_lifecycle_drafts_row)', oldDuplicate.detail);
+      const oldCheck = { code: '23514', constraint: 'program_os_lifecycle_drafts_check' };
+      const oldBadStatus = await rejectsIn(scopeA, insertOld, oldArgs(programA, 'rls-verify-row-3', 'DONE'), oldCheck);
+      const oldNoControls = await rejectsIn(scopeA, insertOld, oldArgs(programA, 'rls-verify-row-3', 'PROPOSED', []), oldCheck);
+      const oldFiveControls = await rejectsIn(scopeA, insertOld, oldArgs(programA, 'rls-verify-row-3', 'PROPOSED', ['a', 'b', 'c', 'd', 'e']), oldCheck);
+      const oldAcceptedNoStamp = await rejectsIn(scopeA, insertOld, oldArgs(programA, 'rls-verify-row-3', 'ACCEPTED'), oldCheck);
+      const oldProposedStamped = await rejectsIn(scopeA, insertOld, oldArgs(programA, 'rls-verify-row-3', 'PROPOSED', ['CM.L2-3.4.1'], '2000-01-02T00:00:00Z'), oldCheck);
+      const oldBadId = await rejectsIn(scopeA, insertOld, oldArgs(programA, 'Bad Id!'), oldCheck);
+      check(oldBadStatus.ok && oldNoControls.ok && oldFiveControls.ok && oldAcceptedNoStamp.ok && oldProposedStamped.ok && oldBadId.ok, "8ai. program_os_lifecycle_drafts: status 'DONE', no controls, five controls, an ACCEPTED draft without a resolution time, a PROPOSED draft with one and the id 'Bad Id!' are each refused (23514, program_os_lifecycle_drafts_check)", [oldBadStatus.detail, oldNoControls.detail, oldFiveControls.detail, oldAcceptedNoStamp.detail, oldProposedStamped.detail, oldBadId.detail].join(' | '));
+      const oldForeignProgram = await rejectsIn({ tenantId: TENANT_X, programId: defaultY }, insertOld, oldArgs(defaultY), { code: '23503', constraint: 'fk_program_os_lifecycle_drafts_program' });
+      check(oldForeignProgram.ok, "8ai. program_os_lifecycle_drafts: tenant X cannot attach a draft to tenant Y's program (composite foreign key, 23503)", oldForeignProgram.detail);
+      const oldProgram = await createSmProgram(TENANT_X, { name: 'rls_verify_lifecycle_drafts_cascade', frameworkId: 'CMMC_L2' }, null);
+      const oldScope = { tenantId: TENANT_X, programId: oldProgram.id };
+      await queryWithProgram(oldScope, insertOld, oldArgs(oldProgram.id));
+      await queryWithTenant(TENANT_X, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_X, oldProgram.id]);
+      const oldCascade = await queryWithProgram(oldScope, 'SELECT COUNT(*)::int AS n FROM program_os_lifecycle_drafts WHERE program_id = $1', [oldProgram.id]);
+      check(oldCascade.rows[0].n === 0, '8ai. program_os_lifecycle_drafts: deleting a program removes its drafts through the cascade', JSON.stringify(oldCascade.rows[0]));
+      await queryWithProgram(scopeA, "DELETE FROM program_os_lifecycle_drafts WHERE staged_by = 'rls_verify_actor'", []);
+
+      // 8aj. program_device_lifecycle_events (#245): the 8z pattern (program isolation, no foreign key), the CHECK, and the append-only guard (UPDATE refused)
+      const insertDle = 'INSERT INTO program_device_lifecycle_events (tenant_id, program_id, action, lifecycle_id, note_sha256, actor) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id';
+      const dleArgs = (program: string, action = 'unmanaged_set', sha: string | null = 'a'.repeat(64)): (string | null)[] => [TENANT_X, program, action, 'rls-verify-row', sha, 'rls_verify_actor'];
+      const dle1 = await queryWithProgram(scopeA, insertDle, dleArgs(programA));
+      check(dle1.rows.length === 1, '8aj. program_device_lifecycle_events: under program A an event is inserted (the id defaults to a uuid)');
+      const dleBSeesA = await queryWithProgram(scopeB, 'SELECT 1 FROM program_device_lifecycle_events WHERE program_id = $1', [programA]);
+      const dleBSeesAny = await queryWithProgram(scopeB, 'SELECT 1 FROM program_device_lifecycle_events WHERE tenant_id = $1', [TENANT_X]);
+      const dleBDeletes = await queryWithProgram(scopeB, 'DELETE FROM program_device_lifecycle_events WHERE program_id = $1', [programA]);
+      const dleNoCtx = await queryWithTenant(TENANT_X, 'SELECT 1 FROM program_device_lifecycle_events WHERE tenant_id = $1', [TENANT_X]);
+      check(dleBSeesA.rows.length === 0 && dleBSeesAny.rows.length === 0 && (dleBDeletes.rowCount ?? 0) === 0 && dleNoCtx.rows.length === 0, "8aj. program_device_lifecycle_events: program B can neither read nor delete program A's events, and a tenant context with no program sees zero rows", 'saw ' + dleBSeesA.rows.length + ' / ' + dleBSeesAny.rows.length + ' / ' + dleNoCtx.rows.length + ', deleted ' + dleBDeletes.rowCount);
+      const dleBInserts = await rejectsIn(scopeB, insertDle, dleArgs(programA), { code: '42501' });
+      check(dleBInserts.ok, '8aj. program_device_lifecycle_events: program B cannot insert an event into program A (WITH CHECK, 42501)', dleBInserts.detail);
+      const dleCheck = { code: '23514', constraint: 'program_device_lifecycle_events_check' };
+      const dleBadAction = await rejectsIn(scopeA, insertDle, dleArgs(programA, 'deleted'), dleCheck);
+      const dleBadSha = await rejectsIn(scopeA, insertDle, dleArgs(programA, 'unmanaged_set', 'not-a-sha'), dleCheck);
+      check(dleBadAction.ok && dleBadSha.ok, "8aj. program_device_lifecycle_events: action = 'deleted' and note_sha256 = 'not-a-sha' are each refused (23514, program_device_lifecycle_events_check)", [dleBadAction.detail, dleBadSha.detail].join(' | '));
+      const dleUpdate = await rejectsIn(scopeA, "UPDATE program_device_lifecycle_events SET actor = 'rls_verify_changed' WHERE program_id = $1", [programA], { code: '42501' });
+      check(dleUpdate.ok, '8aj. program_device_lifecycle_events: an UPDATE of an event is refused by the append-only guard (42501)', dleUpdate.detail);
+      const dleEventsPersist = await queryWithProgram(scopeA, "SELECT 1 FROM program_device_lifecycle_events WHERE actor = 'rls_verify_actor'", []);
+      check(dleEventsPersist.rows.length === 1, '8aj. program_device_lifecycle_events: the refused UPDATE left the event as it was (the history has no foreign key, so a program delete does not remove it)', 'saw ' + dleEventsPersist.rows.length);
     }
 
     await verifyUpgrade();
@@ -2369,6 +2468,7 @@ async function verifyProgramIsolation() {
       if (id) await queryWithProgram({ tenantId: TENANT_X, programId: id }, "DELETE FROM vm_poam_item_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
       if (id) await queryWithProgram({ tenantId: TENANT_X, programId: id }, "DELETE FROM control_poam_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
       if (id) await queryWithProgram({ tenantId: TENANT_X, programId: id }, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
+      if (id) await queryWithProgram({ tenantId: TENANT_X, programId: id }, "DELETE FROM program_device_lifecycle_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
     }
     for (const t of [TENANT_X, TENANT_Y]) {
       await queryWithTenant(t, "DELETE FROM programs WHERE name LIKE 'rls_verify_%'", []).catch(() => undefined); // the rows cascade with their program

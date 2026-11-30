@@ -309,7 +309,7 @@ assert(!rls.includes('program_isolation') && (rls.match(/WITH CHECK/g) || []).le
 console.log('\n--- Programs: database-enforced isolation (P5) ---');
 const programRls = buildProgramRlsSql();
 const OBJECTIVE_TABLES = ['control_objectives', 'control_objective_events'];
-assert(JSON.stringify(RLS_PROGRAM_TABLES) === JSON.stringify([...PROGRAM_SCOPED, ...OBJECTIVE_TABLES, 'program_events', 'program_assets', 'program_ssp_metadata', 'vm_poam_item_events', 'program_ssp_profile', 'program_ssp_section_reviews', 'control_poam_entries', 'control_poam_events', 'program_tools', 'program_tool_controls', 'program_data_inventory', 'program_cui_categories', 'program_cui_category_tools', 'program_vendor_documents', 'program_inventory_events', 'program_governance_documents', 'program_document_controls', 'program_document_attachments', 'program_document_expectations', 'program_assignments', 'program_framework_copy_items', 'program_framework_copy_runs']), 'P5: RLS_PROGRAM_TABLES is the six program-scoped tables plus the two objective tables, program_events, program_assets, program_ssp_metadata, vm_poam_item_events, program_ssp_profile, program_ssp_section_reviews, control_poam_entries, control_poam_events, the seven inventory program tables (program_tools, program_tool_controls, program_data_inventory, program_cui_categories, program_cui_category_tools, program_vendor_documents, program_inventory_events) the four document register program tables (program_governance_documents, program_document_controls, program_document_attachments, program_document_expectations) and program_assignments', RLS_PROGRAM_TABLES);
+assert(JSON.stringify(RLS_PROGRAM_TABLES) === JSON.stringify([...PROGRAM_SCOPED, ...OBJECTIVE_TABLES, 'program_events', 'program_assets', 'program_ssp_metadata', 'vm_poam_item_events', 'program_ssp_profile', 'program_ssp_section_reviews', 'control_poam_entries', 'control_poam_events', 'program_tools', 'program_tool_controls', 'program_data_inventory', 'program_cui_categories', 'program_cui_category_tools', 'program_vendor_documents', 'program_inventory_events', 'program_governance_documents', 'program_document_controls', 'program_document_attachments', 'program_document_expectations', 'program_assignments', 'program_framework_copy_items', 'program_framework_copy_runs', 'program_unmanaged_device_counts', 'program_os_lifecycle_drafts', 'program_device_lifecycle_events']), 'P5: RLS_PROGRAM_TABLES is the six program-scoped tables plus the two objective tables, program_events, program_assets, program_ssp_metadata, vm_poam_item_events, program_ssp_profile, program_ssp_section_reviews, control_poam_entries, control_poam_events, the seven inventory program tables (program_tools, program_tool_controls, program_data_inventory, program_cui_categories, program_cui_category_tools, program_vendor_documents, program_inventory_events) the four document register program tables (program_governance_documents, program_document_controls, program_document_attachments, program_document_expectations) and program_assignments', RLS_PROGRAM_TABLES);
 assert(RLS_PROGRAM_TABLES.every((t) => RLS_TENANT_TABLES.some((r) => r.table === t && r.tenantColumn === 'tenant_id')), 'P5: every program table is also a tenant table (the program policy only narrows the tenant policy)');
 assert(schema.includes(programRls) && schema.indexOf(programRls) > schema.indexOf(rls), 'P5: buildSchemaSql() runs the program policies after the tenant policies');
 assert(
@@ -777,7 +777,7 @@ console.log('\n--- control POA&M entries, milestones and stable item numbers (#3
       `CP-D5: ${t} is a tenant table and a program table (FORCE row security, tenant and program policies), not backfilled`
     );
   }
-  assert(RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 16] === 'control_poam_entries' && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 15] === 'control_poam_events', 'CP-D6: both tables were appended after the SSP tables (only the seven inventory program tables, the four document register program tables, program_assignments and the two framework copy tables come after them in RLS_PROGRAM_TABLES)');
+  assert(RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 19] === 'control_poam_entries' && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 18] === 'control_poam_events', 'CP-D6: both tables were appended after the SSP tables (only the seven inventory program tables, the four document register program tables, program_assignments, the two framework copy tables and the three device lifecycle tables come after them in RLS_PROGRAM_TABLES)');
 
   for (const col of ["milestones JSONB NOT NULL DEFAULT '[]'::jsonb", 'item_number INTEGER']) {
     assert(TABLES_SQL.includes('ALTER TABLE vm_poam_items ADD COLUMN IF NOT EXISTS ' + col + ';'), 'VM-D1: vm_poam_items gets ' + col + ' idempotently (nullable or defaulted: an older image still starts)');
@@ -922,7 +922,7 @@ console.log('\n--- Tools and Services register (inventory_*, program_tools and f
     );
   }
   assert(
-    JSON.stringify(RLS_PROGRAM_TABLES.slice(-14, -7)) === JSON.stringify(INVENTORY_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-24, -14).map((r) => r.table)) === JSON.stringify(INVENTORY_TENANT_TABLES),
+    JSON.stringify(RLS_PROGRAM_TABLES.slice(-17, -10)) === JSON.stringify(INVENTORY_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-27, -17).map((r) => r.table)) === JSON.stringify(INVENTORY_TENANT_TABLES),
     'INV-D7: the register tables sit after the SSP tables in both row-security lists, in creation order (the four remediation tables, the five document register tables and the three teams and assignments tables come after them in RLS_TENANT_TABLES, the four document register program tables and program_assignments in RLS_PROGRAM_TABLES)'
   );
 }
@@ -977,7 +977,7 @@ console.log('\n--- Document register and expected documents checklist (governanc
     );
   }
   assert(
-    JSON.stringify(RLS_PROGRAM_TABLES.slice(-7, -3)) === JSON.stringify(DOC_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-10, -5).map((r) => r.table)) === JSON.stringify(DOC_TENANT_TABLES),
+    JSON.stringify(RLS_PROGRAM_TABLES.slice(-10, -6)) === JSON.stringify(DOC_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-13, -8).map((r) => r.table)) === JSON.stringify(DOC_TENANT_TABLES),
     'DOC-D7: the document register tables sit in both row-security lists in creation order, followed only by the teams and assignments tables (tenant_teams, tenant_team_members, program_assignments)'
   );
 }
@@ -1032,8 +1032,8 @@ console.log('\n--- SPRS goal, teams and assignments (programs.sprs_goal, tenant_
     );
   }
   assert(
-    JSON.stringify(RLS_TENANT_TABLES.slice(-5, -2).map((r) => r.table)) === JSON.stringify(TEAM_TENANT_TABLES) && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 3] === 'program_assignments',
-    'TEAM-D7: the three tables sit in creation order in RLS_TENANT_TABLES and program_assignments in RLS_PROGRAM_TABLES, followed only by the two framework copy tables of #255'
+    JSON.stringify(RLS_TENANT_TABLES.slice(-8, -5).map((r) => r.table)) === JSON.stringify(TEAM_TENANT_TABLES) && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 6] === 'program_assignments',
+    'TEAM-D7: the three tables sit in creation order in RLS_TENANT_TABLES and program_assignments in RLS_PROGRAM_TABLES, followed only by the two framework copy tables of #255 and the three device lifecycle tables of #245'
   );
 }
 
@@ -1072,12 +1072,62 @@ console.log('\n--- Copy from Rev. 2 (program_framework_copy_items, program_frame
     );
   }
   assert(
-    JSON.stringify(RLS_TENANT_TABLES.slice(-2).map((r) => r.table)) === JSON.stringify(COPY_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-2)) === JSON.stringify(COPY_TABLES),
-    'COPY-D6: the two tables are appended at the end of both row-security lists, in creation order'
+    JSON.stringify(RLS_TENANT_TABLES.slice(-5, -3).map((r) => r.table)) === JSON.stringify(COPY_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-5, -3)) === JSON.stringify(COPY_TABLES),
+    'COPY-D6: the two tables are appended after the teams and assignments tables in both row-security lists, in creation order (only the three device lifecycle tables come after them)'
   );
   const programKind = TABLES_SQL.indexOf('ADD CONSTRAINT program_events_kind_check');
   const kindLine = TABLES_SQL.slice(programKind, TABLES_SQL.indexOf('\n', programKind));
   assert(!/copy/i.test(kindLine) && !TABLES_SQL.slice(TABLES_SQL.indexOf('ADD CONSTRAINT control_assessment_events_source_check')).split('\n')[0].includes('copy'), 'COPY-D7: the program_events kind CHECK and the control history source CHECK are not widened (the copy writes source clone)');
+}
+
+console.log('\n--- User devices by operating system (program_unmanaged_device_counts, program_os_lifecycle_drafts, program_device_lifecycle_events; #245) ---');
+{
+  const LC_TABLES = ['program_unmanaged_device_counts', 'program_os_lifecycle_drafts', 'program_device_lifecycle_events'];
+  const blockOf = (table: string): string => {
+    const at = TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS ' + table + ' (');
+    return at < 0 ? '' : TABLES_SQL.slice(at, TABLES_SQL.indexOf('\n  );', at));
+  };
+  const counts = blockOf('program_unmanaged_device_counts');
+  const drafts = blockOf('program_os_lifecycle_drafts');
+  const events = blockOf('program_device_lifecycle_events');
+  const lastTable = TABLES_SQL.lastIndexOf('CREATE TABLE IF NOT EXISTS ');
+  assert(counts !== '' && drafts !== '' && events !== '' && TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_unmanaged_device_counts (') > TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_framework_copy_runs (') && lastTable === TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_device_lifecycle_events ('), 'LC-D1: the three tables are the last tables of the tables SQL');
+  assert(
+    counts.includes('CONSTRAINT pk_program_unmanaged_device_counts PRIMARY KEY (tenant_id, program_id, lifecycle_id)') &&
+      counts.includes('FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE') &&
+      counts.includes("lifecycle_id ~ '^[a-z0-9][a-z0-9._-]{0,63}$'") && counts.includes('device_count BETWEEN 1 AND 100000') && counts.includes('char_length(note) <= 1000'),
+    'LC-D2: one count per program and lifecycle row, 1 to 100000 (0 deletes the row), note at most 1000 characters, cascade with the program'
+  );
+  assert(
+    drafts.includes('CONSTRAINT unq_program_os_lifecycle_drafts_row UNIQUE (tenant_id, program_id, lifecycle_id)') &&
+      drafts.includes('FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE') &&
+      drafts.includes("status IN ('PROPOSED', 'ACCEPTED', 'DISMISSED')") && drafts.includes('cardinality(control_ids) BETWEEN 1 AND 4') && drafts.includes("((status = 'PROPOSED') = (resolved_at IS NULL))"),
+    'LC-D3: one draft per program and lifecycle row (a dismissed draft is never recreated), the status is a closed inline list, a draft is resolved exactly when its status is not PROPOSED'
+  );
+  assert(
+    !events.includes('REFERENCES') && events.includes("action IN ('unmanaged_set', 'unmanaged_cleared', 'draft_staged', 'draft_accepted', 'draft_dismissed')") && events.includes("note_sha256 ~ '^[0-9a-f]{64}$'") && !/\bnote\s+TEXT/.test(events),
+    'LC-D4: the history has no foreign key (it outlives the program) and holds the note as a digest and a length, never as text'
+  );
+  const guardAt = TABLES_SQL.indexOf('CREATE OR REPLACE FUNCTION vm_append_only_guard()');
+  const dropU = TABLES_SQL.indexOf('DROP TRIGGER IF EXISTS trg_program_device_lifecycle_events_guard ON program_device_lifecycle_events;');
+  const makeU = TABLES_SQL.indexOf('CREATE TRIGGER trg_program_device_lifecycle_events_guard BEFORE UPDATE ON program_device_lifecycle_events');
+  const dropT = TABLES_SQL.indexOf('DROP TRIGGER IF EXISTS trg_program_device_lifecycle_events_no_truncate ON program_device_lifecycle_events;');
+  const makeT = TABLES_SQL.indexOf('CREATE TRIGGER trg_program_device_lifecycle_events_no_truncate BEFORE TRUNCATE ON program_device_lifecycle_events');
+  assert(guardAt > 0 && dropU > guardAt && makeU > dropU && dropT > makeU && makeT > dropT && !/BEFORE (UPDATE OR )?DELETE ON program_device_lifecycle_events/.test(TABLES_SQL), 'LC-D5: the history is append-only (UPDATE and TRUNCATE refused by the existing guard, each trigger dropped before it is created; DELETE stays allowed)');
+  const addedAfter = TABLES_SQL.slice(TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_unmanaged_device_counts ('));
+  assert(!/ALTER TABLE/.test(addedAfter) && !/DROP CONSTRAINT/.test(addedAfter), 'LC-D6: nothing after the first of the three tables alters an existing table or drops a CHECK (every CHECK is inline: no one-way upgrade)');
+  for (const t of LC_TABLES) {
+    assert(
+      RLS_TENANT_TABLES.some((r) => r.table === t && r.tenantColumn === 'tenant_id') && (RLS_PROGRAM_TABLES as readonly string[]).includes(t) &&
+        !(PROGRAM_BACKFILL_TABLES as readonly string[]).includes(t) && blockOf(t).includes('program_id VARCHAR(64) NOT NULL') &&
+        buildRlsSql().includes(`ALTER TABLE ${t} FORCE ROW LEVEL SECURITY;`) && buildProgramRlsSql().includes(rlsProgramPolicyName(t)),
+      `LC-D7: ${t} is a tenant and a program table, FORCE row security, program_id NOT NULL from creation, not backfilled`
+    );
+  }
+  assert(
+    JSON.stringify(RLS_TENANT_TABLES.slice(-3).map((r) => r.table)) === JSON.stringify(LC_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-3)) === JSON.stringify(LC_TABLES),
+    'LC-D8: the three tables are appended at the end of both row-security lists, in creation order'
+  );
 }
 
 const initAt = dbSrc.indexOf('export async function initDb(');
