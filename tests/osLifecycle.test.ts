@@ -54,10 +54,10 @@ const row = (id: string) => FIXTURE.rows.find((r) => r.id === id)!;
 // ---- the shipped table and its checklist
 assert(checkLifecycleTable(OS_LIFECYCLE_TABLE).length === 0, 'L1: the shipped table passes checkLifecycleTable', checkLifecycleTable(OS_LIFECYCLE_TABLE));
 assert(OS_LIFECYCLE_TABLE.meta.verified === true && OS_LIFECYCLE_TABLE.meta.verifiedBy.trim() !== '' && /^\d{4}-\d{2}-\d{2}$/.test(OS_LIFECYCLE_TABLE.meta.verifiedOn) && usableRows().length === OS_LIFECYCLE_TABLE.rows.filter((r) => r.verified).length, 'L2: the shipped table is verified, names who verified it and when, and only its verified rows are usable');
-// The owner checked the rows against Microsoft's pages on 2026-11-30 and confirmed all but one, which was a day off: it is corrected and stays a draft
-// until it is ticked. This assertion is the guard: it changes in the commit that ticks that row.
+// The owner checked the rows against Microsoft's pages on 2026-11-30: 39 as transcribed, and the Windows 11 26H2 Home and Pro row after it was corrected by a day.
+// This assertion is the guard: a row added or changed later goes in with draft(...) and this list must then name it.
 const draftIds = OS_LIFECYCLE_TABLE.rows.filter((r) => !r.verified).map((r) => r.id);
-assert(OS_LIFECYCLE_TABLE.rows.length === 40 && draftIds.join() === 'win11-26h2-home-pro' && OS_LIFECYCLE_TABLE.meta.transcribedBy !== '', 'L2a: 39 of the 40 shipped rows are verified; the corrected Windows 11 26H2 Home and Pro row is the one draft', draftIds);
+assert(OS_LIFECYCLE_TABLE.rows.length === 40 && draftIds.length === 0 && OS_LIFECYCLE_TABLE.meta.transcribedBy !== '', 'L2a: all 40 shipped rows are verified; no draft row is left', draftIds);
 const odd = OS_LIFECYCLE_TABLE.rows.find((r) => r.id === 'win11-26h2-home-pro')!;
 assert(odd.endOfLife === '2028-10-10' && /release-health\/windows11-release-information$/.test(odd.source.url), 'L2a2: the corrected row takes its date from the release information page', odd.endOfLife);
 // every end-of-life date falls on a Tuesday, the vendor's monthly update day: this is the check that caught the row above
@@ -75,7 +75,10 @@ assert(matchObservedOs({ name: 'Microsoft Windows 11 Enterprise', version: '10.0
 const row23h2 = OS_LIFECYCLE_TABLE.rows.find((r) => r.id === 'win11-23h2-home-pro')!;
 const dayAfter = new Date(new Date(`${row23h2.endOfLife}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
 assert(evaluateLifecycle(wazuh, row23h2.endOfLife!) === 'ends_today' && evaluateLifecycle(wazuh, dayAfter) === 'past_eol' && evaluateLifecycle(wazuh, '2000-01-01') === 'supported', 'L2h: a verified row gives a verdict from its own date: supported before it, ends today on it, past end of life the day after');
-assert(evaluateLifecycle({ kind: 'row', rowId: 'win11-26h2-home-pro' }, '2099-01-01') === 'unverified' && matchRecordedOs('win11').kind === 'product', 'L2h2: the draft row gives no verdict, and the recorded profile win11 names the product only');
+assert(evaluateLifecycle({ kind: 'row', rowId: 'win11-26h2-home-pro' }, '2028-10-10') === 'ends_today' && evaluateLifecycle({ kind: 'row', rowId: 'win11-26h2-home-pro' }, '2028-10-11') === 'past_eol' && matchRecordedOs('win11').kind === 'product', 'L2h2: the corrected 26H2 Home and Pro row is in use with its confirmed date, and the recorded profile win11 names the product only');
+// a row put back to draft drops out of use on its own, and the rest of the table stays in use
+const oneDraft: OsLifecycleTable = { ...OS_LIFECYCLE_TABLE, rows: OS_LIFECYCLE_TABLE.rows.map((r) => (r.id === 'win11-26h2-home-pro' ? { ...r, verified: false } : r)) };
+assert(evaluateLifecycle({ kind: 'row', rowId: 'win11-26h2-home-pro' }, '2099-01-01', oneDraft) === 'unverified' && evaluateLifecycle({ kind: 'row', rowId: 'win11-25h2-home-pro' }, '2099-01-01', oneDraft) === 'past_eol', 'L2h3: a single draft row gives no verdict while verified rows still do');
 assert(matchObservedOs({ name: 'Microsoft Windows Server 2019', version: '10.0.17763' }).kind !== 'row', 'L2i: Windows Server 2019 shares build 17763 with a Windows 10 release and is not matched to it');
 assert(OS_LIFECYCLE_TABLE.products.filter((p) => ['macos', 'ios', 'ipados', 'android'].includes(p.id)).length === 4 && OS_LIFECYCLE_TABLE.products.filter((p) => ['macos', 'ios', 'ipados', 'android'].includes(p.id)).every((p) => !p.vendorPublishesDates), 'L2b: macOS, iOS, iPadOS and Android are products whose vendor publishes no end-of-life date');
 

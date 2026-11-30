@@ -1,6 +1,6 @@
 # Operating system lifecycle table: verification checklist
 
-**Status: verified, 39 of 40 rows.** Devin Erickson checked the rows against Microsoft's pages on 2026-11-30 and confirmed 39. The remaining row, `win11-26h2-home-pro`, was one day off, has been corrected and stays a draft until it is ticked. Until a person has checked rows against the vendors' own pages and ticked them below, the app counts user devices by operating system but shows no end-of-life status and stages no POA&M drafts.
+**Status: verified, all 40 rows.** Devin Erickson checked the rows against Microsoft's pages on 2026-11-30. One row, `win11-26h2-home-pro`, was a day off in the first transcription; it was corrected to 2028-10-10 and confirmed the same day.
 
 The table is `src/data/lifecycle/osLifecycleTable.ts`. It lists the operating system products and, once rows are transcribed, the vendor end-of-life date of each release. A date is shown in the app only after a person has checked it. This file is the record of that check. A test compares it with the table, so a row cannot change in one without the other.
 
@@ -41,7 +41,7 @@ The table is `src/data/lifecycle/osLifecycleTable.ts`. It lists the operating sy
 | win10-1703-ent-edu | Windows 10 | 1703 | Enterprise and Education | 2019-10-08 | - | Microsoft Lifecycle: Windows 10 Enterprise and Education | https://learn.microsoft.com/en-us/lifecycle/products/windows-10-enterprise-and-education | [x] |
 | win10-1607-ent-edu | Windows 10 | 1607 | Enterprise and Education | 2019-04-09 | - | Microsoft Lifecycle: Windows 10 Enterprise and Education | https://learn.microsoft.com/en-us/lifecycle/products/windows-10-enterprise-and-education | [x] |
 | win10-1511-ent-edu | Windows 10 | 1511 | Enterprise and Education | 2017-10-10 | - | Microsoft Lifecycle: Windows 10 Enterprise and Education | https://learn.microsoft.com/en-us/lifecycle/products/windows-10-enterprise-and-education | [x] |
-| win11-26h2-home-pro | Windows 11 | 26H2 | Home and Pro | 2028-10-10 | - | Microsoft Windows 11 release information | https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information | [ ] |
+| win11-26h2-home-pro | Windows 11 | 26H2 | Home and Pro | 2028-10-10 | - | Microsoft Windows 11 release information | https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information | [x] |
 | win11-26h1-home-pro | Windows 11 | 26H1 | Home and Pro | 2028-03-14 | - | Microsoft Lifecycle: Windows 11 Home and Pro | https://learn.microsoft.com/en-us/lifecycle/products/windows-11-home-and-pro | [x] |
 | win11-25h2-home-pro | Windows 11 | 25H2 | Home and Pro | 2027-10-12 | - | Microsoft Lifecycle: Windows 11 Home and Pro | https://learn.microsoft.com/en-us/lifecycle/products/windows-11-home-and-pro | [x] |
 | win11-24h2-home-pro | Windows 11 | 24H2 | Home and Pro | 2026-10-13 | - | Microsoft Lifecycle: Windows 11 Home and Pro | https://learn.microsoft.com/en-us/lifecycle/products/windows-11-home-and-pro | [x] |
