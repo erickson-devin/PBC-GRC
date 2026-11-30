@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useTenant } from '../../context/TenantContext';
@@ -7,10 +7,14 @@ import type { POAMEntry } from '../../types/report';
 import type { Program } from '../../types/program';
 import type { UseVmPoam } from '../../hooks/useVmPoam';
 import type { UseControlPoam } from '../../hooks/useControlPoam';
+import type { UseDeviceLifecycle } from '../../hooks/useDeviceLifecycle';
+import { eolPoamControlIds } from '../../data/lifecycle/osLifecycle';
+import { osPoamNavText } from '../../data/reports/osLifecyclePoamView';
 import { poamExportNote, poamHeaderText } from '../../data/reports/vmPoamView';
 import { CONTROL_POAM_COPY, controlPoamExportNotice } from '../../data/reports/controlPoamForm';
 import { PoamControlsSection } from './PoamControlsSection';
 import { PoamVulnerabilitiesSection } from './PoamVulnerabilitiesSection';
+import { PoamOsLifecycleSection } from './PoamOsLifecycleSection';
 import { SMALL_BUTTON } from './PoamGroupPanel';
 
 export interface PoamWorkspaceProps {
@@ -20,6 +24,10 @@ export interface PoamWorkspaceProps {
   vm: UseVmPoam;
   /** The recorded POA&M fields of the control entries (#304); without it the control rows are read-only. */
   controlPoam?: UseControlPoam;
+  /** The program's end-of-life drafts (#245); without it the section is not shown. */
+  osLifecycle?: UseDeviceLifecycle;
+  /** How many accepted end-of-life items the CSV adds. */
+  osExportCount?: number;
   /** The open vulnerability items as the exports carry them (for the CSV button). */
   vmEntries: POAMEntry[];
   programs: Program[];
@@ -32,15 +40,17 @@ export interface PoamWorkspaceProps {
  * The POA&M tab: the control entries (#278) and the vulnerability items (#274). A write role (Tenant Owner, Admin or MSP Admin) can edit a
  * vulnerability item (#297) and a control entry's owner, date, resources, plan and milestones (#304); other roles can view them. The exports always hold every open entry.
  */
-export const PoamWorkspace: React.FC<PoamWorkspaceProps> = ({ entries, framework, frameworkControls, vm, controlPoam, vmEntries, programs, onExportCsv, onNavigateAway }) => {
+export const PoamWorkspace: React.FC<PoamWorkspaceProps> = ({ entries, framework, frameworkControls, vm, controlPoam, osLifecycle, osExportCount, vmEntries, programs, onExportCsv, onNavigateAway }) => {
   const { setSelectedControlId, setActiveTab } = useAssessment();
-  const { canEdit } = useTenant();
+  const { canEdit, activeProgram } = useTenant();
   const openPrograms = () => {
     onNavigateAway?.();
     setActiveTab('programs');
   };
   const controlsHeadingRef = useRef<HTMLHeadingElement>(null);
   const vulnHeadingRef = useRef<HTMLHeadingElement>(null);
+  const osHeadingRef = useRef<HTMLHeadingElement>(null);
+  const osControlIds = useMemo(() => eolPoamControlIds(framework, new Set(frameworkControls.map((c) => c.id))), [framework, frameworkControls]);
   const jump = (r: React.RefObject<HTMLHeadingElement | null>) => {
     r.current?.scrollIntoView({ block: 'start' });
     r.current?.focus();
@@ -73,12 +83,13 @@ export const PoamWorkspace: React.FC<PoamWorkspaceProps> = ({ entries, framework
                 Vulnerabilities{load.status === 'ready' ? ` (${load.data.openItemsTotal})` : ''}
               </button>
             )}
+            {osLifecycle && <button type="button" onClick={() => jump(osHeadingRef)} className={SMALL_BUTTON}>{osPoamNavText(osLifecycle.status, osLifecycle.data)}</button>}
           </nav>
         </div>
         <button
           type="button"
           onClick={onExportCsv}
-          disabled={entries.length + vmEntries.length === 0}
+          disabled={entries.length + vmEntries.length + (osExportCount ?? 0) === 0}
           className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
         >
           <FileSpreadsheet className="w-4 h-4 text-emerald-400" aria-hidden="true" />
@@ -111,6 +122,23 @@ export const PoamWorkspace: React.FC<PoamWorkspaceProps> = ({ entries, framework
         onItemSaved={vm.applySaved}
         onOpenPrograms={openPrograms}
       />
+      {osLifecycle && (
+        <PoamOsLifecycleSection
+          status={osLifecycle.status}
+          errorKind={osLifecycle.errorKind}
+          data={osLifecycle.data}
+          framework={framework}
+          controlIds={osControlIds}
+          canEdit={canEdit}
+          archived={Boolean(activeProgram?.archived)}
+          headingRef={osHeadingRef}
+          onRetry={() => { void osLifecycle.reload(); }}
+          onReloadQuiet={() => { void osLifecycle.reload(true); }}
+          onStage={osLifecycle.stage}
+          onAccept={osLifecycle.accept}
+          onDismiss={osLifecycle.dismiss}
+        />
+      )}
     </div>
   );
 };

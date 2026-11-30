@@ -4,6 +4,7 @@ import { computeSha256 } from '../audit/cryptoUtils';
 import { NOT_RECORDED, SIGNATURE_BLANK } from './documentDefaults';
 import { csvCell } from './csv';
 import { generateInventoryCsv, isInventoryDocumentType } from './inventoryDocuments';
+import { osLifecyclePoamEntries } from '../ssp/sspUserDevices';
 
 export { computeSha256 };
 
@@ -728,6 +729,8 @@ export async function generateMachineReadablePackage(
     gcsPath: e.gcsPath,
   }));
 
+  const osEntries = osLifecyclePoamEntries(doc.metadata.osLifecyclePoam, doc.framework);
+
   const rawPayload = {
     schemaVersion: '2.0.0',
     packageId: `pkg_${state.tenantId}_${Date.now()}`,
@@ -749,6 +752,7 @@ export async function generateMachineReadablePackage(
     evidenceIndex: evidenceList,
     poamEntries: doc.poamEntries || [],
     ...(doc.vmPoamEntries && doc.vmPoamEntries.length > 0 ? { vmPoamEntries: doc.vmPoamEntries } : {}),
+    ...(osEntries.length > 0 ? { osLifecyclePoamEntries: osEntries } : {}),
     ...(doc.inventory ? { inventory: doc.inventory } : {}),
   };
 

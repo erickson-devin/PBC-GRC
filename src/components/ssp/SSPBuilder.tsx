@@ -70,6 +70,7 @@ import { SspDocumentsSection } from './SspDocumentsSection';
 import { SspIdentificationSection } from './SspIdentificationSection';
 import { SspRolesSection } from './SspRolesSection';
 import { SspEnvironmentSection } from './SspEnvironmentSection';
+import { SspUserDevicesPanel } from './SspUserDevicesPanel';
 import { SspMaintenanceSection } from './SspMaintenanceSection';
 
 export const SSPBuilder: React.FC = () => {
@@ -510,15 +511,18 @@ export const SSPBuilder: React.FC = () => {
                 />
               )}
               {activeSection === 'environment' && (
-                <SspEnvironmentSection
-                  key={sectionKey}
-                  meta={meta}
-                  canEdit={canEdit}
-                  sspMetadataEditable={sspMetadataEditable}
-                  updateSSPMetadata={updateSSPMetadata}
-                  section={sectionStatus}
-                  boundaryFallback={activeProgram?.boundarySummary ?? ''}
-                />
+                <>
+                  <SspEnvironmentSection
+                    key={sectionKey}
+                    meta={meta}
+                    canEdit={canEdit}
+                    sspMetadataEditable={sspMetadataEditable}
+                    updateSSPMetadata={updateSSPMetadata}
+                    section={sectionStatus}
+                    boundaryFallback={activeProgram?.boundarySummary ?? ''}
+                  />
+                  <SspUserDevicesPanel key={`devices-${sectionKey}`} onOpenPoam={() => setActiveTab('poam')} />
+                </>
               )}
               {activeSection === 'maintenance' && (
                 <SspMaintenanceSection
