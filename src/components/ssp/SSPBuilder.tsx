@@ -71,6 +71,10 @@ import { SspIdentificationSection } from './SspIdentificationSection';
 import { SspRolesSection } from './SspRolesSection';
 import { SspEnvironmentSection } from './SspEnvironmentSection';
 import { SspUserDevicesPanel } from './SspUserDevicesPanel';
+import { SspDiagramsDocumentBlock, SspDiagramsPanel } from './SspDiagramsPanel';
+import { useSspDiagramImages } from '../../hooks/useSspDiagramImages';
+import { sspDiagramSubsections } from '../../data/ssp/sspDiagrams';
+import { SSP_DIAGRAMS_COPY, diagramChecklistApplies, sspDiagramFilesOf } from '../../data/ssp/sspDiagramsPanelView';
 import { SspMaintenanceSection } from './SspMaintenanceSection';
 
 export const SSPBuilder: React.FC = () => {
@@ -89,6 +93,7 @@ export const SSPBuilder: React.FC = () => {
     clearSspFocusSection,
     setSelectedControlId,
     setActiveTab,
+    setPreviewEvidence,
   } = useAssessment();
 
   const { currentTenant, canEdit, activeFramework, activeProgram, teamMembers, teamError } = useTenant();
@@ -102,6 +107,9 @@ export const SSPBuilder: React.FC = () => {
   // Service providers named in the objectives' responsibility lines (#252)
   const vendorReg = useVendorRegister();
   const providerNames = useMemo(() => providerNameMap(vendorReg.vendors), [vendorReg.vendors]);
+  // 2.1.4 / 2.1.5 (#244): the approved diagrams of the register; the images are fetched once for the panel and the document view, React state only
+  const diagramFiles = useMemo(() => sspDiagramFilesOf(docs.snapshot.diagrams), [docs.snapshot.diagrams]);
+  const diagramImages = useSspDiagramImages(diagramFiles, docs.status === 'ready');
   const profile = profileHook.profile;
 
   // Another screen (the export modal's gap list) can ask for a section: then the builder opens on the edit view
@@ -217,6 +225,11 @@ export const SSPBuilder: React.FC = () => {
   const roleRows = sspRoleRows({ profile, legacySystemOwner: meta.systemOwner, framework: activeFramework });
   const maintenanceItems = sspMaintenanceItems(profile);
   const docsSubsection = documentsSubsection(docs.snapshot);
+  const diagramSubs = useMemo(() => (docs.snapshot.diagrams ? sspDiagramSubsections(docs.snapshot.diagrams) : []), [docs.snapshot.diagrams]);
+  const viewDiagram = (evidenceId: string) => {
+    const item = state.evidenceIndex.find((e) => e.id === evidenceId);
+    if (item) setPreviewEvidence(item);
+  };
 
   const handleCopyText = () => {
     let text = `SYSTEM SECURITY PLAN (SSP) - ${frameworkTitle.toUpperCase()} / ${guidance.authority.toUpperCase()}\n\n`;
@@ -522,6 +535,20 @@ export const SSPBuilder: React.FC = () => {
                     boundaryFallback={activeProgram?.boundarySummary ?? ''}
                   />
                   <SspUserDevicesPanel key={`devices-${sectionKey}`} onOpenPoam={() => setActiveTab('poam')} />
+                  <SspDiagramsPanel
+                    key={`diagrams-${sectionKey}`}
+                    docsStatus={docs.status}
+                    diagrams={docs.snapshot.diagrams}
+                    browserOnly={!serverBacked}
+                    checklistApplies={diagramChecklistApplies(activeFramework)}
+                    frameworkTitle={frameworkTitle}
+                    readOnlyReason={!serverBacked ? null : archived ? 'archived' : !canEdit ? 'role' : null}
+                    images={diagramImages.images}
+                    imagesStatus={diagramImages.status}
+                    onView={viewDiagram}
+                    onOpenDocuments={() => setActiveTab('documents')}
+                    onRetry={() => void docs.reload()}
+                  />
                 </>
               )}
               {activeSection === 'maintenance' && (
@@ -820,6 +847,14 @@ export const SSPBuilder: React.FC = () => {
               <span className="text-slate-500 block font-medium">System Architecture & Hosting Environment</span>
               <span className="text-slate-900">{meta.systemEnvironment}</span>
             </div>
+
+            {/* 2.1.4 / 2.1.5 (#244): the approved diagrams in the words of the compiled SSP (sspDiagramSubsections); the only 2.1.x subsections shown here, because a reader expects to see them */}
+            {docs.status === 'loading' && diagramChecklistApplies(activeFramework) && (
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-800">{SSP_DIAGRAMS_COPY.loading}</div>
+            )}
+            {diagramSubs.map((sub) => (
+              <SspDiagramsDocumentBlock key={sub.title} sub={sub} images={diagramImages.images} imagesStatus={diagramImages.status} />
+            ))}
 
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 pt-2">2.2 Cloud Service Providers</h3>
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-800">

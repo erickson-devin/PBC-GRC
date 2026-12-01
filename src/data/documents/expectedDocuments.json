@@ -285,6 +285,20 @@
         ]
       },
       {
+        "id": "cmmc-l2-data-flow-diagram",
+        "name": "Data flow diagram",
+        "kind": "ARTIFACT",
+        "requirement": "RECOMMENDED",
+        "description": "A diagram of how data moves between the systems, services and people of the system in scope.",
+        "controls": [
+          "AC.L2-3.1.3"
+        ],
+        "keywords": [
+          "data flow",
+          "flow"
+        ]
+      },
+      {
         "id": "cmmc-l2-access-control-policy",
         "name": "Access control policy",
         "kind": "POLICY",
@@ -481,6 +495,37 @@
       }
     ],
     "NIST_800_53_REV5": [
+      {
+        "id": "nist-80053-network-diagram",
+        "name": "Network and boundary diagram",
+        "kind": "ARTIFACT",
+        "requirement": "RECOMMENDED",
+        "description": "A diagram of the networks, connections and boundary of the system in scope.",
+        "controls": [
+          "SC-7",
+          "PL-2"
+        ],
+        "keywords": [
+          "network",
+          "boundary",
+          "diagram"
+        ]
+      },
+      {
+        "id": "nist-80053-data-flow-diagram",
+        "name": "Data flow diagram",
+        "kind": "ARTIFACT",
+        "requirement": "RECOMMENDED",
+        "description": "A diagram of how data moves between the systems, services and people of the system in scope.",
+        "controls": [
+          "AC-4",
+          "PL-2"
+        ],
+        "keywords": [
+          "data flow",
+          "flow"
+        ]
+      },
       {
         "id": "nist-80053-ac-policy",
         "name": "Access control policy and procedures",
