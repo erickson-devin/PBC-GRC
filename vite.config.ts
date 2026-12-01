@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { entryChunkBudget } from './scripts/entryChunkBudget';
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), entryChunkBudget()],
   // Build identity: the git commit (BUILD_COMMIT, set by the Docker build) and build time, shown in the UI
   define: {
     __BUILD_COMMIT__: JSON.stringify(process.env.BUILD_COMMIT || 'dev'),
@@ -71,11 +72,8 @@ export default defineConfig({
           if (id.includes('/src/data/releaseNotes/') && id.endsWith('.json')) return 'release-notes';
           if (id.includes('/src/data/documents/') && id.endsWith('.json')) return 'expected-documents';
 
-          // ── Photon SCAP telemetry engine ────────────────────────────────
-          if (
-            id.includes('/src/data/telemetry/') ||
-            id.includes('/src/components/telemetry/')
-          ) {
+          // ── Photon SCAP telemetry engine (data only: the telemetry screens are loaded on demand, in their own files) ──
+          if (id.includes('/src/data/telemetry/')) {
             return 'telemetry-engine';
           }
 

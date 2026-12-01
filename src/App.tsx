@@ -6,10 +6,6 @@ import { Header } from './components/layout/Header';
 import { MembershipNotices } from './components/layout/MembershipNotices';
 import { Sidebar } from './components/layout/Sidebar';
 import { ComplianceOverview } from './components/dashboard/ComplianceOverview';
-import { ControlsList } from './components/controls/ControlsList';
-import { SSPBuilder } from './components/ssp/SSPBuilder';
-import { EvidenceVaultView } from './components/vault/EvidenceVaultView';
-import { AssessmentGuidanceView } from './components/guidance/AssessmentGuidanceView';
 import { InspectDocumentModal } from './components/matrix/InspectDocumentModal';
 import { EvidencePreviewModal } from './components/common/EvidencePreviewModal';
 import { LoginPage } from './components/auth/LoginPage';
@@ -18,26 +14,12 @@ import { PasswordChangeScreen } from './components/auth/PasswordChangeForm';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { LegalModal, LegalTab } from './components/common/LegalModal';
 import { OnboardingModal } from './components/onboarding/OnboardingModal';
-import { SuperAdminDashboard } from './components/admin/SuperAdminDashboard';
-import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { SetupPage } from './pages/SetupPage';
 import { ApiClient } from './services/apiClient';
-import { TeamSettingsModal } from './components/settings/TeamSettingsModal';
-import { StigAutomationModal } from './components/stigs/StigAutomationModal';
-import { ArtifactExportModal } from './components/reports/ArtifactExportModal';
 import { ProgramJourneyBar } from './components/journey/ProgramJourneyBar';
-import { AuditTrailViewer } from './components/audit/AuditTrailViewer';
-import { AssetInventoryManager } from './components/telemetry/AssetInventoryManager';
-import { SoftwareInventoryPanel } from './components/telemetry/SoftwareInventoryPanel';
-import { ToolsServicesPage } from './components/inventory/ToolsServicesPage';
-import { ConfigurationResultsView } from './components/telemetry/ConfigurationResultsView';
 import { EnclaveStackSurveyModal } from './components/admin/EnclaveStackSurveyModal';
-import { EnclaveSettings } from './components/settings/EnclaveSettings';
-import { PolicyLibraryView } from './views/PolicyLibraryView';
-import { DocumentsPage } from './components/documents/DocumentsPage';
-import { SspImportView } from './components/sspImport/SspImportView';
-import { ProgramsPage } from './components/programs/ProgramsPage';
-import { ResponsibilitiesView } from './components/assignments/ResponsibilitiesView';
+import { DeferredMount, lazyScreen, preloadScreens } from './components/common/LazyScreen';
+import { SCREEN_PRELOAD_DELAY_MS } from './utils/chunkLoad';
 import { FirstProgramPrompt } from './components/programs/FirstProgramPrompt';
 import { NoProgramNotice } from './components/programs/NoProgramNotice';
 import { PROGRAM_SCOPED_TABS, programGate } from './data/programDefaultChoice';
@@ -49,6 +31,29 @@ import { shouldHoldForVerification } from './data/sessionVerification';
 
 
 import { AppRoute, SIGNED_IN_DEFAULT, initialTabFromUrl, loginHref, resolveRoot, routeAfterSessionEnd, routeFromUrl, safeRedirectTarget } from './utils/appRoute';
+
+// Screens fetched the first time they are shown (and in the background shortly after sign-in): the sign-in page does not download them (#340)
+const ControlsList = lazyScreen(() => import('./components/controls/ControlsList').then((m) => m.ControlsList), { name: 'Controls', kind: 'page' });
+const SSPBuilder = lazyScreen(() => import('./components/ssp/SSPBuilder').then((m) => m.SSPBuilder), { name: 'SSP Builder', kind: 'page' });
+const EvidenceVaultView = lazyScreen(() => import('./components/vault/EvidenceVaultView').then((m) => m.EvidenceVaultView), { name: 'Evidence Vault', kind: 'page' });
+const AssessmentGuidanceView = lazyScreen(() => import('./components/guidance/AssessmentGuidanceView').then((m) => m.AssessmentGuidanceView), { name: 'Assessment Guidance', kind: 'page' });
+const AuditTrailViewer = lazyScreen(() => import('./components/audit/AuditTrailViewer').then((m) => m.AuditTrailViewer), { name: 'Audit Trail', kind: 'page' });
+const AssetInventoryManager = lazyScreen(() => import('./components/telemetry/AssetInventoryManager').then((m) => m.AssetInventoryManager), { name: 'Asset Inventory', kind: 'page' });
+const SoftwareInventoryPanel = lazyScreen(() => import('./components/telemetry/SoftwareInventoryPanel').then((m) => m.SoftwareInventoryPanel), { name: 'Software Inventory', kind: 'page' });
+const ToolsServicesPage = lazyScreen(() => import('./components/inventory/ToolsServicesPage').then((m) => m.ToolsServicesPage), { name: 'Tools and Services', kind: 'page' });
+const ConfigurationResultsView = lazyScreen(() => import('./components/telemetry/ConfigurationResultsView').then((m) => m.ConfigurationResultsView), { name: 'Configuration Results', kind: 'page' });
+const EnclaveSettings = lazyScreen(() => import('./components/settings/EnclaveSettings').then((m) => m.EnclaveSettings), { name: 'Settings', kind: 'page' });
+const PolicyLibraryView = lazyScreen(() => import('./views/PolicyLibraryView').then((m) => m.PolicyLibraryView), { name: 'Policy Library', kind: 'page' });
+const DocumentsPage = lazyScreen(() => import('./components/documents/DocumentsPage').then((m) => m.DocumentsPage), { name: 'Documents', kind: 'page' });
+const SspImportView = lazyScreen(() => import('./components/sspImport/SspImportView').then((m) => m.SspImportView), { name: 'SSP Import', kind: 'page' });
+const ProgramsPage = lazyScreen(() => import('./components/programs/ProgramsPage').then((m) => m.ProgramsPage), { name: 'Programs', kind: 'page' });
+const ResponsibilitiesView = lazyScreen(() => import('./components/assignments/ResponsibilitiesView').then((m) => m.ResponsibilitiesView), { name: 'Responsibilities', kind: 'page' });
+const ArtifactExportModal = lazyScreen(() => import('./components/reports/ArtifactExportModal').then((m) => m.ArtifactExportModal), { name: 'Reports and export', kind: 'dialog' });
+const TeamSettingsModal = lazyScreen(() => import('./components/settings/TeamSettingsModal').then((m) => m.TeamSettingsModal), { name: 'Team settings', kind: 'dialog' });
+const StigAutomationModal = lazyScreen(() => import('./components/stigs/StigAutomationModal').then((m) => m.StigAutomationModal), { name: 'STIG automation', kind: 'dialog' });
+const SuperAdminDashboard = lazyScreen(() => import('./components/admin/SuperAdminDashboard').then((m) => m.SuperAdminDashboard), { name: 'Platform administration', kind: 'route' });
+const AcceptInvitePage = lazyScreen(() => import('./pages/AcceptInvitePage').then((m) => m.AcceptInvitePage), { name: 'Invitation', kind: 'route' });
+
 const AppContent: React.FC = () => {
   const { activeTab, setActiveTab, isExportModalOpen, setIsExportModalOpen } = useAssessment();
   const { isAuthenticated, mustChangePassword, loading: authLoading, sessionCheck, lock, idleWarning, stayActive } = useAuth();
@@ -228,6 +233,13 @@ const AppContent: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [setActiveTab]);
 
+  // Once the signed-in shell is up, fetch every on-demand screen in the background: the app then keeps working if the server is unreachable later
+  useEffect(() => {
+    if (currentRoute !== 'app' || !isAuthenticated) return;
+    const t = window.setTimeout(preloadScreens, SCREEN_PRELOAD_DELAY_MS);
+    return () => window.clearTimeout(t);
+  }, [currentRoute, isAuthenticated]);
+
   // Session lock (#163): the opaque overlay hides every route while locked; the warning shows in the last minute before it
   const sessionGuard = isAuthenticated ? (lock ? <SessionLockScreen /> : <IdleWarningBanner secondsLeft={idleWarning} onStay={stayActive} />) : null;
 
@@ -369,18 +381,24 @@ const AppContent: React.FC = () => {
       />
       {/* An organization with no program yet: a write role (Tenant Owner, Admin or MSP Admin) is asked to create the first one (after onboarding) */}
       {currentRoute === 'app' && <FirstProgramPrompt />}
-      <TeamSettingsModal
-        isOpen={isTeamModalOpen}
-        onClose={() => setIsTeamModalOpen(false)}
-      />
-      <StigAutomationModal
-        isOpen={isStigModalOpen}
-        onClose={() => setIsStigModalOpen(false)}
-      />
-      <ArtifactExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-      />
+      <DeferredMount when={isTeamModalOpen}>
+        <TeamSettingsModal
+          isOpen={isTeamModalOpen}
+          onClose={() => setIsTeamModalOpen(false)}
+        />
+      </DeferredMount>
+      <DeferredMount when={isStigModalOpen}>
+        <StigAutomationModal
+          isOpen={isStigModalOpen}
+          onClose={() => setIsStigModalOpen(false)}
+        />
+      </DeferredMount>
+      <DeferredMount when={isExportModalOpen}>
+        <ArtifactExportModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+        />
+      </DeferredMount>
       <EnclaveStackSurveyModal
         isOpen={isStackSurveyModalOpen}
         onClose={() => setIsStackSurveyModalOpen(false)}

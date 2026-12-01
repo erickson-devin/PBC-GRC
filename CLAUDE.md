@@ -9,8 +9,8 @@ Node is on PATH (v24 locally; CI and the Dockerfile use Node 22, `engines` is `>
 | Gate | Command | Baseline (2026-11-30, release 0.6.0, branch `release/0.6.0`) |
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) | exit 0 |
-| Build | `npm run build` (`tsc && vite build`) | exit 0 (Vite warns that the entry chunk, about 1520 kB, is over the 1500 kB limit) |
-| Tests | `npm run test:all` (about 3m) | exit 0: 193 suites, 189 `TEST RESULTS` lines, 13669 of 13669 assertions |
+| Build | `npm run build` (`tsc && vite build`) | exit 0; the entry chunk is about 857 kB and the build fails when it goes over 1000 kB (`scripts/entryChunkBudget.ts`): load a new screen on demand with `lazyScreen` in `src/App.tsx` instead of raising the budget |
+| Tests | `npm run test:all` (about 3m) | exit 0: 194 suites, 190 `TEST RESULTS` lines, 13688 of 13688 assertions |
 | One suite | `npx tsx tests/<name>.test.ts` (or `npm run test:<name>`) | each prints a final `📊 TEST RESULTS: n / n` line |
 | Node 22 (what CI runs) | `npx -y -p node@22 -- npm run test:all` | passes |
 | Exporter (Python) | `cd exporters/pbc-vm-exporter && python -m pytest -q` (venv: `python -m venv .venv`, then `pip install -e ".[dev]"`) | 475 passed, 2 skipped; CI job "exporter" |
