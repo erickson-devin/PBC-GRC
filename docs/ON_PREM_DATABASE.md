@@ -530,6 +530,59 @@ One environment variable is added: `ACCOUNT_DORMANT_DAYS` (empty means the defau
 Two environment variables are added: `VM_WARN_ONLY_SEVERITIES` (empty means the default, `MEDIUM,LOW`; `none` means no severity is warn-only) and
 `VM_GRACE_DAYS` (empty means 0). They are only the defaults of an organization that has not saved a policy; `docker-compose.yml` passes both through.
 
+* **SSP details and section sign-off (issues #238, #241, #242, #246).** Two new tables, both following the program row-level-security pattern:
+  `program_ssp_profile` (the structured SSP fields of a program: categorization, system identifier, roles, maintenance) and `program_ssp_section_reviews`
+  (who reviewed and signed off a section; append-only). The profile may be CUI: it is never logged and its history holds digests only. An older image
+  ignores both tables. **Nothing in this change is one-way.**
+* **Tools, vendors and data registers (issues #239, #247, #248, #249).** Ten new tables: `inventory_vendors`, `inventory_tools` and `inventory_events`
+  (per organization), and `program_tools`, `program_tool_controls`, `program_data_inventory`, `program_cui_categories`, `program_cui_category_tools`,
+  `program_vendor_documents` and `program_inventory_events` (per program). Every check is inline with its table, so nothing is dropped and re-added at
+  start. Names, missions, services and notes may be CUI: they are never logged and the two history tables hold digests. An older image ignores all ten.
+  **Nothing in this change is one-way.**
+* **Document register and expected documents (issues #240, #250).** Five new tables: `governance_documents` (per organization: one policy serves every
+  program and is approved once) and `program_governance_documents`, `program_document_controls`, `program_document_attachments` and
+  `program_document_expectations` (per program). No existing table, check or list is changed, and an older image ignores them. **Nothing in this change
+  is one-way.**
+* **NIST SP 800-171 Rev. 3 (issue #255). This part is one-way once it is used.** The check `programs_framework_check` is re-created at every start from
+  the list the image ships, and from this release that list includes `NIST_800_171_R3`. As soon as one program uses Rev. 3, an older image fails to
+  re-create its narrower check and does not start on that database. Roll back as in step 4 (restore the dump, then set `IMAGE_TAG` back), or delete every
+  Rev. 3 program before rolling back. An install with no Rev. 3 program is not affected. The framework is offered to an organization only after a platform
+  administrator enables it there. Two new tables record a "Copy from Rev. 2" run, `program_framework_copy_items` and `program_framework_copy_runs` (ids and
+  digests only, never narrative text or file names); an older image ignores them. The copy appends to the Rev. 3 program and never overwrites what is
+  there, and it changes nothing in the Rev. 2 program. CMMC programs stay on Rev. 2.
+* **Reference data that ships in the image.** The DoD values for the Rev. 3 organization-defined parameters (from the DoD CIO memorandum of 2025-04-10)
+  and the operating system end-of-life dates (Windows 10 and Windows 11, from Microsoft's lifecycle pages as of 2026-11-30) are part of the image and are
+  read without any network call. Both were checked by a person against the source before release (`docs/DOD_ODP_VERIFICATION.md`,
+  `docs/OS_LIFECYCLE_VERIFICATION.md`). In an air-gapped install they do not update themselves: a newer release brings newer dates. The SSP prints the
+  version of the lifecycle table and the date it was evaluated on.
+* **Responsibility per objective (issues #252, #96).** `control_objectives` gains `responsibility` (`OWN` by default, `SHARED` or `INHERITED`) and
+  `provider_vendor_id` (a vendor of the organization's register; cleared automatically when that vendor is deleted), and `control_objective_events` gains
+  `old_responsibility`, `new_responsibility` and `provider_changed`. No row is changed: every existing objective reads as Own. It is a label only and no
+  status, roll-up, score or POA&M item reads it. An older image still starts, ignores the columns and leaves them as they are when it saves an objective.
+  **Nothing in this change is one-way.**
+* **User devices by operating system (issue #245).** Three new tables, all following the program row-level-security pattern:
+  `program_unmanaged_device_counts` (how many devices of an operating system release no inventory covers, with a note that may be CUI),
+  `program_os_lifecycle_drafts` (draft POA&M items for operating systems past end of life: a draft is part of the POA&M exports only after a person
+  accepts it) and `program_device_lifecycle_events` (the history: counts, ids and the note's digest and length, never the note; append-only). Nothing here
+  writes an asset, an existing POA&M item or a control. An older image ignores the three tables. **Nothing in this change is one-way.**
+* **Network and data flow diagrams in the SSP (issue #244) add no table.** A diagram is an approved document of the register linked to its checklist
+  entry. The checklist gains three recommended entries (a data flow diagram for CMMC Level 2, and a network diagram and a data flow diagram for NIST SP
+  800-53), so the "expected documents" count of those programs rises after the upgrade. The printed or downloaded SSP now contains the diagram images,
+  so treat that file like the diagram itself.
+* **Retired asset scan columns (issue #216).** `enclave_assets.compliance_score` and `enclave_assets.last_scanned_at` held values from the early
+  simulator and are no longer written or shown. At the first start they are set to empty once, for every asset (this briefly lifts and restores row
+  security on `enclave_assets` inside one statement, like the other one-time data fixes). The columns stay, so an older image still starts.
+* **What people will see in the SSP and the POA&M after the upgrade.** An SSP exported after the upgrade differs from one exported before it from the
+  same answers: for a CMMC control it prints the requirement text of the assessment guide where it printed a summary, an objective marked Not applicable
+  prints its reason (or "no reason is recorded" for an older answer), section 2.1 gains the subsections 2.1.3 to 2.1.5, and six Level 2 control summaries
+  that described a different requirement are corrected (3.1.10, 3.1.11, 3.3.3, 3.4.8, 3.7.6, 3.10.6). The evidence storage path of the host is shown to
+  platform administrators only.
+
+**Rolling back from 0.6.0, in short.** Restore the dump taken before the upgrade, then set `IMAGE_TAG` back (step 4). Without the dump an older image
+starts only while none of these has happened: a member holds the Admin role or an Admin invitation is pending, a control history event with the source
+`objective-rollup` exists, or a NIST SP 800-171 Rev. 3 program exists. The new account event codes cannot be narrowed again, but an older image still
+starts with them. Everything else in this release is ignored by an older image.
+
 What makes an upgrade safe is the release routine around it:
 
 1. **Back up first.** Create the backup folder once, then before every deploy, and on a schedule in between (nightly is the
