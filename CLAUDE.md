@@ -6,16 +6,16 @@ On-prem CMMC / NIST compliance platform: React + Vite client (`src/`), Express 5
 
 Node is on PATH (v24 locally; CI and the Dockerfile use Node 22, `engines` is `>=22.13`). Run from the repo root.
 
-| Gate | Command | Baseline (2026-11-01, branch `feature/offline-bundle`) |
+| Gate | Command | Baseline (2026-11-30, release 0.6.0, branch `release/0.6.0`) |
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) | exit 0 |
-| Build | `npm run build` (`tsc && vite build`) | exit 0 |
-| Tests | `npm run test:all` (about 2m) | exit 0: 82 suites, 6141 of 6141 assertions |
+| Build | `npm run build` (`tsc && vite build`) | exit 0 (Vite warns that the entry chunk, about 1520 kB, is over the 1500 kB limit) |
+| Tests | `npm run test:all` (about 3m) | exit 0: 193 suites, 189 `TEST RESULTS` lines, 13669 of 13669 assertions |
 | One suite | `npx tsx tests/<name>.test.ts` (or `npm run test:<name>`) | each prints a final `📊 TEST RESULTS: n / n` line |
 | Node 22 (what CI runs) | `npx -y -p node@22 -- npm run test:all` | passes |
-| Exporter (Python) | `cd exporters/pbc-vm-exporter && python -m pytest -q` (venv: `python -m venv .venv`, then `pip install -e ".[dev]"`) | 346 passed, 1 skipped (POSIX-only); CI job "exporter" |
+| Exporter (Python) | `cd exporters/pbc-vm-exporter && python -m pytest -q` (venv: `python -m venv .venv`, then `pip install -e ".[dev]"`) | 475 passed, 2 skipped; CI job "exporter" |
 
-* CI (`.github/workflows/ci.yml`) runs two jobs on every PR to `main`: `test` (the three gates: typecheck, build, tests) and `exporter` (pytest plus the offline dry run); `docker-publish.yml` repeats them on `main` before publishing an image. There is no lint, format, locale or spec-parity gate, and no linter or formatter is configured: **match the surrounding style by hand**. `/test` runs all of the above.
+* CI (`.github/workflows/ci.yml`) runs three jobs on every PR to `main`: `test` (the three gates: typecheck, build, tests), `exporter` (pytest plus the offline dry run) and `live-postgres` (row-level security and the other checks that need a real PostgreSQL, which cannot run locally); `docker-publish.yml` repeats them on `main` before publishing an image. There is no lint, format, locale or spec-parity gate, and no linter or formatter is configured: **match the surrounding style by hand**. `/test` runs all of the above.
 * Suites run against the in-memory store (`DB_MODE=memory`, set by `tests/testEnv.ts`): no database or secrets. Suites that boot the server share **port 8080**, so **never run two of them at the same time**.
 * `npx tsx scripts/generateNist80053.ts --check` verifies the generated NIST data (`src/data/frameworks/nist80053/*.generated.json`) against NIST's sources (needs network the first time).
 * `git remote`: only `origin` (https://github.com/erickson-devin/PBC-GRC.git). The GitHub CLI (`gh`) is **not installed** on this machine; if it is installed later, pass `--repo erickson-devin/PBC-GRC` to every `gh` command.
