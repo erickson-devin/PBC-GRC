@@ -234,7 +234,7 @@
     "framer-motion": "^13.4.0",
     "idb-keyval": "^6.2.1",
     "jszip": "^3.10.2",
-    "lucide-react": "^0.475.0",
+    "lucide-react": "^0.577.0",
     "mammoth": "^1.13.0",
     "multer": "^2.4.0",
     "pdfjs-dist": "^4.10.38",
