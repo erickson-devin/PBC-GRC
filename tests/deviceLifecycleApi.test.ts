@@ -2,7 +2,7 @@ import './testEnv';
 import fs from 'fs';
 import { createHash } from 'crypto';
 import { server } from '../server/index';
-import { __resetDeviceLifecycleForTests, __setLifecycleTableForTests, __setTodayForTests } from '../server/deviceLifecycle';
+import { __resetDeviceLifecycleForTests, __seedProposedDraftForTests, __setLifecycleTableForTests, __setTodayForTests } from '../server/deviceLifecycle';
 import { replaceHostInventory } from '../server/vm/inventoryStore';
 import { OS_LIFECYCLE_TABLE, v } from '../src/data/lifecycle/osLifecycleTable';
 import { checkLifecycleTable } from '../src/data/lifecycle/osLifecycle';
@@ -86,7 +86,7 @@ async function run() {
   console.log('--- Setup: a tenant with a viewer and an assessor, programs A, B, a SOC 2 program and one to archive; a rival tenant ---');
   const mk = async (token: string, name: string, frameworks: string[]) =>
     (await call('POST', '/tenants', token, undefined, { name, primaryFramework: frameworks[0], enabledFrameworks: frameworks })).body?.tenant?.id as string;
-  const T = await mk(owner, 'Device Lifecycle T', ['CMMC_L2', 'SOC_2_TYPE_II']);
+  const T = await mk(owner, 'Device Lifecycle T', ['CMMC_L2', 'SOC_2_TYPE_II', 'CMMC_L1']);
   const R = await mk(rival, 'Device Lifecycle R', ['CMMC_L1']);
   await call('POST', `/tenants/${T}/members`, owner, T, { userId: 'u_dl_viewer', email: 'u_dl_viewer@test.mil', role: 'VIEWER' });
   await call('POST', `/tenants/${T}/members`, owner, T, { userId: 'u_dl_assessor', email: 'u_dl_assessor@test.mil', role: 'ASSESSOR' });
@@ -292,6 +292,30 @@ async function run() {
 
   const socStage = await stage(SOC);
   assert(socStage.status === 409 && socStage.body?.code === 'no_mapped_controls', 'DL30 a SOC 2 program has no controls an end-of-life item maps to -> 409 no_mapped_controls', socStage.body);
+
+  console.log('--- A framework that permits no POA&M (CMMC Level 1): nothing is staged or accepted ---');
+  const L1 = await newProgram('Lifecycle L1', 'CMMC_L1');
+  assert(Boolean(L1), 'DL41 setup: a CMMC Level 1 program exists', L1);
+  await put('tc-past', { count: 2, expectedUpdatedAt: null }, L1);
+  const snapL1 = await snap(L1);
+  __setLifecycleTableForTests({ ...FIXTURE, meta: { ...FIXTURE.meta, version: 'unverified-test', verified: false, verifiedBy: '', verifiedOn: '' } });
+  const l1Unverified = await stage(L1);
+  assert(l1Unverified.status === 409 && l1Unverified.body?.code === 'lifecycle_unverified', 'DL42 Level 1 with an unverified table: stage -> 409 lifecycle_unverified (checked before poam_not_permitted)', l1Unverified.body);
+  __setLifecycleTableForTests(FIXTURE);
+  const l1Past = await get(owner, L1);
+  assert(rowOf(l1Past, 'tc-past')?.verdict === 'past_eol' && (rowOf(l1Past, 'tc-past')?.inventoryCount ?? 0) + (rowOf(l1Past, 'tc-past')?.unmanagedCount ?? 0) > 0, 'DL43 the Level 1 program has a past-end-of-life user device row', rowOf(l1Past, 'tc-past'));
+  const l1Stage = await stage(L1);
+  assert(l1Stage.status === 409 && l1Stage.body?.code === 'poam_not_permitted' && typeof l1Stage.body.error === 'string' && !('staged' in l1Stage.body), 'DL44 Level 1: stage -> 409 poam_not_permitted', l1Stage.body);
+  const l1Get = await get(owner, L1);
+  assert(l1Get.status === 200 && l1Get.body?.drafts.length === 0, 'DL45 nothing was staged: GET lists no drafts', l1Get.body?.drafts);
+  assert((await snap(L1)) === snapL1, 'DL46 the VM POA&M items, control POA&M entries and control statuses of the Level 1 program are unchanged');
+  const l1Seed = await __seedProposedDraftForTests({ tenantId: T, programId: L1 }, { lifecycleId: 'tc-past', endOfLife: '2030-01-01', deviceCount: 5, controlIds: ['SI.L1-3.14.1'] }, { actor: 'seed', userId: null });
+  const l1Accept = await resolve('accept', l1Seed as string, L1);
+  const l1AfterAccept = await get(owner, L1);
+  assert(Boolean(l1Seed) && l1Accept.status === 409 && l1Accept.body?.code === 'poam_not_permitted' && l1AfterAccept.body?.drafts.length === 1 && l1AfterAccept.body.drafts[0].status === 'PROPOSED', 'DL47 Level 1: accept on an existing PROPOSED draft -> 409 poam_not_permitted and the draft stays PROPOSED', [l1Accept.body, l1AfterAccept.body?.drafts]);
+  const l1Dismiss = await resolve('dismiss', l1Seed as string, L1);
+  assert(l1Dismiss.status === 200 && l1Dismiss.body?.draft.status === 'DISMISSED', 'DL48 Level 1: dismiss stays allowed -> 200', l1Dismiss.body);
+  assert((await snap(L1)) === snapL1, 'DL49 still unchanged after the dismiss');
 
   console.log('--- Observed data never overwrites recorded data ---');
   const osAfter = JSON.stringify(((await call('GET', `/tenants/${T}/assets`, owner, T)).body?.assets ?? []).map((a: Json) => [a.id, a.osProfile]).sort());
