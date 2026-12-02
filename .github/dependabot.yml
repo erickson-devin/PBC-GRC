@@ -23,3 +23,15 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+  # npm packages: one grouped pull request a week for the updates inside the ranges package.json already allows.
+  # A new major version is planned work (it can change the build, the styling or a licence), never a bot PR.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-in-range:
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
