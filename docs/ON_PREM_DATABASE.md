@@ -585,6 +585,21 @@ starts only while none of these has happened: a member holds the Admin role or a
 `objective-rollup` exists, or a NIST SP 800-171 Rev. 3 program exists. The new account event codes cannot be narrowed again, but an older image still
 starts with them. Everything else in this release is ignored by an older image.
 
+### Upgrading from 0.6.0 to 0.6.1
+
+A small release: no table, column, index or environment variable is added or changed, and the image and database versions are the same as in 0.6.0.
+Take the backup in step 1 below as for every deploy; rolling back is only setting `IMAGE_TAG` back to `v0.6.0`, with no restore.
+
+* **Pages and dialogs load on demand.** The browser downloads the first page only (about 857 kB of script, was about 1520 kB) and fetches the
+  other pages in the background after sign-in. A browser tab left open across the upgrade still holds the old file names: when it asks for a page
+  it has not opened yet, it shows "... could not be loaded" with a **Reload application** button. Ask people to reload after the upgrade.
+* **CMMC Level 1: no end-of-life POA&M drafts.** A framework that permits no POA&M no longer stages or accepts draft items for operating
+  systems past end of life: the two requests answer 409 `poam_not_permitted`, and the POA&M page and SSP 2.1.3 say to upgrade or replace the
+  operating system. A draft staged under 0.6.0 on a Level 1 program stays as it is and can be dismissed; an item that was already accepted
+  stays in the POA&M and its exports. Nothing is deleted. Other frameworks are unchanged.
+* **Dependencies.** The npm packages were updated within their current major versions (Express 5.3.0, pg 8.23.1, React 19.3.1 among them).
+  No package was added.
+
 What makes an upgrade safe is the release routine around it:
 
 1. **Back up first.** Create the backup folder once, then before every deploy, and on a schedule in between (nightly is the

@@ -2,6 +2,42 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.6.1",
+      "date": "2026-12-01",
+      "summary": "The application opens faster, and a CMMC Level 1 program no longer offers POA&M drafts for an operating system past end of life.",
+      "sections": [
+        {
+          "heading": "Before you update",
+          "items": [
+            "Take a backup of the database and the evidence folder first, as for every update. This update changes nothing in the database, so going back to 0.6.0 needs no restore.",
+            "Reload the application in each open browser tab after the update. A tab left open from before may show that a page could not be loaded, with a Reload application button."
+          ]
+        },
+        {
+          "heading": "Faster to open",
+          "items": [
+            "The first page appears sooner: each page and dialog is now downloaded when it is first needed, and the rest are fetched in the background after sign-in.",
+            "Once that background step has finished, pages you have not opened yet still open when the server cannot be reached, with a notice for the data that is missing.",
+            "If a page or dialog cannot be downloaded, the application says so and offers Close or Reload application. Reloading loses anything not yet saved on that page."
+          ]
+        },
+        {
+          "heading": "CMMC Level 1",
+          "items": [
+            "POA&Ms are not permitted at Level 1, so a Level 1 program no longer offers to check for end-of-life operating systems on the POA&M page. The page and the SSP say to upgrade or replace the operating system.",
+            "A draft staged under 0.6.0 on a Level 1 program can be dismissed but not accepted. An item accepted earlier stays in the POA&M and in its exports: nothing is removed.",
+            "Programs on other frameworks are unchanged."
+          ]
+        },
+        {
+          "heading": "Maintenance",
+          "items": [
+            "The software components the application is built on were updated within their current major versions. Nothing changes on screen."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.6.0",
       "date": "2026-11-30",
       "summary": "A new framework, NIST SP 800-171 Rev. 3, a new Admin role, registers for tools, vendors and documents, a fuller SSP and POA&M, and a remediation policy for vulnerabilities.",

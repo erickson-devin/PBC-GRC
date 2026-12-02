@@ -2,7 +2,7 @@
   "name": "pbc-grc",
   "private": true,
   "license": "UNLICENSED",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
