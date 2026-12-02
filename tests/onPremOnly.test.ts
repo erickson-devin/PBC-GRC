@@ -631,7 +631,10 @@ assert(!!ollama && ollama.lines.some((l) => /^image: ollama\/ollama:\$\{OLLAMA_I
 assert(/^# IMAGE_TAG=v\d+\.\d+\.\d+\s*$/m.test(envExample), '.env.example documents IMAGE_TAG=v<x.y.z>');
 const dependabotPath = path.join(root, '.github', 'dependabot.yml');
 const dependabot = fs.existsSync(dependabotPath) ? fs.readFileSync(dependabotPath, 'utf8') : '';
-assert(/package-ecosystem:\s*"docker"/.test(dependabot) && /package-ecosystem:\s*"github-actions"/.test(dependabot) && !/package-ecosystem:\s*"npm"/.test(dependabot), '.github/dependabot.yml watches the docker and github-actions ecosystems, not npm');
+assert(/package-ecosystem:\s*"docker"/.test(dependabot) && /package-ecosystem:\s*"github-actions"/.test(dependabot) && /package-ecosystem:\s*"npm"/.test(dependabot), '.github/dependabot.yml watches the docker, github-actions and npm ecosystems');
+const npmBlock = (dependabot.split(/\r?\n(?=  - package-ecosystem:)/).find((b) => /package-ecosystem:\s*"npm"/.test(b)) ?? '');
+assert(/dependency-name:\s*"\*"\s*\r?\n\s*update-types:\s*\["version-update:semver-major"\]/.test(npmBlock), '.github/dependabot.yml ignores major versions of every npm package (a major is planned work, never a bot PR)');
+assert(/groups:\s*\r?\n\s+[\w-]+:\s*\r?\n\s+update-types:\s*\["minor", "patch"\]/.test(npmBlock), '.github/dependabot.yml groups the in-range npm updates into one pull request');
 for (const dep of ['node', 'postgres']) {
   assert(new RegExp(`dependency-name:\\s*"${dep}"\\s*\\r?\\n\\s*update-types:\\s*\\["version-update:semver-major"\\]`).test(dependabot), `.github/dependabot.yml ignores major versions of ${dep} (the pinned majors are tested majors)`);
 }
