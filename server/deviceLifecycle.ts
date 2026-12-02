@@ -187,6 +187,13 @@ export function __resetDeviceLifecycleForTests(): void {
   injectedToday = null;
 }
 
+/** Test only (memory store): puts a PROPOSED draft in a program the way a release that staged for every framework would have. Returns its id. */
+export async function __seedProposedDraftForTests(scope: ProgramScope, plan: EolDraftPlan, who: DeviceLifecycleActor): Promise<string | null> {
+  if (getDbMode() !== 'memory') throw new Error('__seedProposedDraftForTests is for the in-memory store only');
+  const draft = await memoryTransaction(scope, (tx) => tx.insertDraft(plan, lifecycleTable().meta.version.slice(0, 32), clean(who)));
+  return draft ? draft.id : null;
+}
+
 /** The counts and drafts of a deleted program go with it (in PostgreSQL the foreign keys cascade); the history events stay. */
 export function __deleteProgramDeviceLifecycleForMemory(scope: ProgramScope): void {
   if (!hasScope(scope)) return;

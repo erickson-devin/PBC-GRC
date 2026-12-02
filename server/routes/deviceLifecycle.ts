@@ -13,11 +13,13 @@ import {
   type DeviceLifecycleActor,
 } from '../deviceLifecycle';
 import { StaleWriteError } from '../controlAssessments';
-import { parseUnmanagedCountInput } from '../../src/data/lifecycle/osLifecycle';
+import { eolDraftsPermitted, parseUnmanagedCountInput } from '../../src/data/lifecycle/osLifecycle';
 import { requireWriteRole } from '../middleware/roleGuard';
 import { errorMessage } from '../../src/utils/errors';
 
 const router = Router();
+
+const NOT_PERMITTED_TEXT = 'The framework of this program permits no POA&M, so an end-of-life operating system must be upgraded or replaced';
 
 // Read-only roles (ASSESSOR, VIEWER) may GET but never PUT or POST: requireWriteRole lets GET through for every role.
 router.use(requireWriteRole);
@@ -97,13 +99,18 @@ router.get('/events', async (req: Request, res: Response): Promise<void> => {
 /**
  * POST /api/v1/device-lifecycle/drafts/stage (owner / admin): stages a draft POA&M item for every past-end-of-life row that has devices and no draft
  * yet (a row with a draft of ANY status is skipped, so a dismissed draft is never recreated). 200 { staged, skipped, asOf } (staged: the new drafts for
- * display), 409 lifecycle_unverified (the lifecycle table is not verified), 409 no_mapped_controls (the program's framework has no controls an
- * end-of-life item is against), 409 program_archived. Staged only: no POA&M item, control status or score changes.
+ * display), 409 lifecycle_unverified (the lifecycle table is not verified), 409 poam_not_permitted (the program's framework permits no POA&M, as
+ * CMMC Level 1: nothing is staged), 409 no_mapped_controls (the program's framework has no controls an end-of-life item is against), 409
+ * program_archived, checked in that order. Staged only: no POA&M item, control status or score changes.
  */
 router.post('/drafts/stage', async (req: Request, res: Response): Promise<void> => {
   try {
     if (!lifecycleTable().meta.verified) {
       res.status(409).json({ error: 'The operating system lifecycle table has not been verified', code: 'lifecycle_unverified' });
+      return;
+    }
+    if (!eolDraftsPermitted(req.program!.frameworkId)) {
+      res.status(409).json({ error: NOT_PERMITTED_TEXT, code: 'poam_not_permitted' });
       return;
     }
     if (programEolControlIds(req.program!).length === 0) {
@@ -118,10 +125,18 @@ router.post('/drafts/stage', async (req: Request, res: Response): Promise<void> 
   }
 });
 
-/** Accepts or dismisses one draft: 200 { draft }, 404 draft_not_found (unknown, or another program's id), 409 draft_resolved (it is not PROPOSED), 409 program_archived. */
+/**
+ * Accepts or dismisses one draft: 200 { draft }, 404 draft_not_found (unknown, or another program's id), 409 draft_resolved (it is not PROPOSED), 409
+ * program_archived. Accepting also answers 409 poam_not_permitted when the program's framework permits no POA&M (a draft staged earlier stays
+ * PROPOSED); dismissing is always allowed.
+ */
 function resolveRoute(status: 'ACCEPTED' | 'DISMISSED') {
   return async (req: Request, res: Response): Promise<void> => {
     const id = String(req.params.id);
+    if (status === 'ACCEPTED' && !eolDraftsPermitted(req.program!.frameworkId)) {
+      res.status(409).json({ error: NOT_PERMITTED_TEXT, code: 'poam_not_permitted' });
+      return;
+    }
     try {
       const draft = await resolveEolDraft(scopeOf(req), id, status, actorOf(req));
       console.log('[Device Lifecycle API] ' + req.user!.uid + ' ' + status.toLowerCase() + ' draft ' + id + ' in ' + req.tenantId);

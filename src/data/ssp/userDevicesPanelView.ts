@@ -29,6 +29,7 @@ export const USER_DEVICES_COPY = {
   readOnly: 'Only a Tenant Owner or Admin can record unmanaged devices.',
   archived: 'This program is archived, so its unmanaged-device counts are read-only.',
   pastEolPointer: 'Operating systems past end of life can be staged as draft POA&M items in the POA&M section "Operating system end of life".',
+  pastEolNotPermitted: 'Operating systems past end of life have to be upgraded or replaced: POA&Ms are not permitted for this program\'s framework.',
   openPoam: 'Open the POA&M page',
   add: 'Add unmanaged devices',
   noOptions: 'The operating system lifecycle table lists no releases without devices here, so no other count can be added.',
@@ -151,6 +152,10 @@ export function userDeviceSummaryLines(s: UserDeviceSummary, browserOnly: boolea
 
 /** How many rows are past end of life (0 while the table is unverified). */
 export const pastEolRowCount = (s: UserDeviceSummary): number => (s.tableVerified ? s.rows.filter((r) => r.verdict === 'past_eol').length : 0);
+
+/** The note under the table when a row is past end of life: a pointer to the POA&M page, or (a framework that permits no POA&M) that the system must be upgraded or replaced, with no pointer. */
+export const pastEolNote = (poamPermitted: boolean): { text: string; showOpenPoam: boolean } =>
+  poamPermitted ? { text: USER_DEVICES_COPY.pastEolPointer, showOpenPoam: true } : { text: USER_DEVICES_COPY.pastEolNotPermitted, showOpenPoam: false };
 
 /** The releases a count can be added for: client and mobile rows of the table that have no row in the summary yet. */
 export function unmanagedPickerOptions(rows: UserDeviceRow[], t: OsLifecycleTable = OS_LIFECYCLE_TABLE): { id: string; label: string }[] {

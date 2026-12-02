@@ -11,6 +11,9 @@ import type { ReportMetadata } from '../../types/report';
 export const OS_POAM_COPY = {
   heading: 'Operating system end of life',
   intro: 'Operating systems in this program that are past their vendor end-of-life date can be staged as draft POA&M items. A draft is not a POA&M item: it prints in the POA&M exports only after a person accepts it.',
+  introNotPermitted: 'This framework permits no POA&M, so operating systems in this program that are past their vendor end-of-life date are not staged as draft POA&M items: they have to be upgraded or replaced. Drafts staged earlier are shown below.',
+  stageNotPermitted: 'POA&Ms are not permitted for this program\'s framework, so an operating system past end of life cannot be put on a plan: it has to be upgraded or replaced.',
+  proposedNotPermitted: 'These drafts cannot be accepted because this program\'s framework permits no POA&M. They can only be dismissed.',
   stage: 'Check for end-of-life operating systems', staging: 'Checking…',
   stageHint: 'Stages one draft for each operating system past end of life that has devices and no draft yet. Nothing is added to the POA&M until a draft is accepted.',
   stageUnverified: 'The operating system lifecycle table has not been verified yet, so no operating system can be found past end of life.',
@@ -37,7 +40,8 @@ export const OS_POAM_COPY = {
   noProgram: 'No program is selected, so the end-of-life drafts cannot be shown.',
   retry: 'Retry',
   errUnverified: 'The operating system lifecycle table has not been verified, so nothing was staged.',
-  errNoControls: 'This program\'s framework has no control mapped to end-of-life drafts, so nothing was staged.',
+  errNotPermitted: 'This program\'s framework permits no POA&M, so nothing was staged or accepted. The operating system has to be upgraded or replaced.',
+  errNoControls:'This program\'s framework has no control mapped to end-of-life drafts, so nothing was staged.',
   errResolved: 'This draft was already accepted or dismissed by someone else. The list has been reloaded.',
   errNotFound: 'This draft is no longer in this program. The list has been reloaded.',
   errArchived: 'This program is archived, so its drafts cannot be changed. Nothing was changed.',
@@ -83,9 +87,10 @@ export function osPoamExportItems(drafts: OsLifecycleDraftView[]): NonNullable<R
 }
 
 /** Whether the Check button shows (write role, server-backed, program not archived) and why it cannot be used, for every role. */
-export function osPoamStageAvailability(i: { status: 'unsupported' | 'loading' | 'ready' | 'error'; tableVerified: boolean; controlIds: string[]; canEdit: boolean; archived: boolean }): { show: boolean; reason: string | null } {
-  const show = i.status === 'ready' && i.canEdit && !i.archived;
-  const reason = i.status !== 'ready' ? null : !i.tableVerified ? OS_POAM_COPY.stageUnverified : i.controlIds.length === 0 ? OS_POAM_COPY.stageNoControls : null;
+export function osPoamStageAvailability(i: { status: 'unsupported' | 'loading' | 'ready' | 'error'; tableVerified: boolean; controlIds: string[]; canEdit: boolean; archived: boolean; poamPermitted: boolean }): { show: boolean; reason: string | null } {
+  // a framework that permits no POA&M never offers the button, whatever the role
+  const show = i.status === 'ready' && i.canEdit && !i.archived && i.poamPermitted;
+  const reason = i.status !== 'ready' ? null : !i.poamPermitted ? OS_POAM_COPY.stageNotPermitted : !i.tableVerified ? OS_POAM_COPY.stageUnverified : i.controlIds.length === 0 ? OS_POAM_COPY.stageNoControls : null;
   return { show, reason };
 }
 
@@ -97,7 +102,7 @@ export function osPoamStageResultText(r: { staged: number; skipped: number }): s
   return s === 0 ? staged : `${staged} ${s} already had a draft.`;
 }
 
-export type OsPoamErrorKind = 'unverified' | 'no_controls' | 'resolved' | 'not_found' | 'archived' | 'forbidden' | 'session' | 'network' | 'failed';
+export type OsPoamErrorKind = 'unverified' | 'no_controls' | 'not_permitted' | 'resolved' | 'not_found' | 'archived' | 'forbidden' | 'session' | 'network' | 'failed';
 
 /** Fixed copy for a failed stage, accept or dismiss: never the server's message. `reload`: the list on screen is out of date. */
 export function osPoamActionError(err: unknown): { kind: OsPoamErrorKind; text: string | null; reload: boolean } {
@@ -105,6 +110,7 @@ export function osPoamActionError(err: unknown): { kind: OsPoamErrorKind; text: 
   if (!e || e.name !== 'ApiError') return { kind: 'failed', text: OS_POAM_COPY.errFailed, reload: false };
   if (e.status === 401) return { kind: 'session', text: null, reload: false };
   if (e.reason === 'lifecycle_unverified') return { kind: 'unverified', text: OS_POAM_COPY.errUnverified, reload: false };
+  if (e.reason === 'poam_not_permitted') return { kind: 'not_permitted', text: OS_POAM_COPY.errNotPermitted, reload: true };
   if (e.reason === 'no_mapped_controls') return { kind: 'no_controls', text: OS_POAM_COPY.errNoControls, reload: false };
   if (e.reason === 'draft_resolved') return { kind: 'resolved', text: OS_POAM_COPY.errResolved, reload: true };
   if (e.reason === 'program_archived') return { kind: 'archived', text: OS_POAM_COPY.errArchived, reload: true };

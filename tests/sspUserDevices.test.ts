@@ -6,6 +6,7 @@ import type { OsLifecyclePoamItem } from '../src/data/ssp/sspUserDevices';
 import { compileNistSSP, compilePOAM } from '../src/data/reports/documentCompilers';
 import { generateMachineReadablePackage, generatePoamCsv, generatePrintableHtml } from '../src/data/reports/reportExporters';
 import { getFrameworkControls } from '../src/data/frameworks';
+import { cmmcDisplayId } from '../src/data/cmmcGuide/displayId';
 
 /**
  * #245: SSP section 2.1.3 (user devices by operating system) and the POA&M block for accepted end-of-life drafts.
@@ -79,6 +80,12 @@ console.log('\n--- UD2 verified, past end of life ---');
   const t1 = textOf(userDevicesSubsection(summary(), 'CMMC_L1'));
   assert(!t1.includes('CM.L2-3.4.1') && !t1.includes('SI.L2-3.14.1'), 'UD2 Level 1 prints no Level 2 id');
   assert(/SI\.L1-/.test(t1), 'UD2 Level 1 prints the Level 1 display id', t1);
+  const c1 = userDevicesSubsection(summary(), 'CMMC_L1').content ?? '';
+  const l1Display = cmmcDisplayId('SI.L1-3.14.1', 'CMMC_L1');
+  assert(c1.includes(`POA&Ms are not permitted for this framework: upgrade or replace the operating system to meet ${l1Display}.`) && /SI\.L1-/.test(l1Display), 'UD2 Level 1 says no POA&M is permitted and to upgrade or replace, naming the Level 1 display id', c1);
+  assert(!c1.includes('A POA&M item belongs under') && !c1.includes('POA&M item belongs'), 'UD2 Level 1 never says a POA&M item belongs under a control');
+  const c2 = userDevicesSubsection(summary(), 'CMMC_L2').content ?? '';
+  assert(c2.includes(`is past end of life (vendor support ended on ${EOL}) on 4 devices. A POA&M item belongs under CM.L2-3.4.1 and SI.L2-3.14.1.`) && !c2.includes('not permitted'), 'UD2 Level 2 keeps its sentence exactly', c2);
   const r3 = textOf(userDevicesSubsection(summary(), 'NIST_800_171_R3'));
   assert(r3.includes('03.16.02'), 'UD2 Rev. 3 control');
   const soc = userDevicesSubsection(summary(), 'SOC_2_TYPE_II');

@@ -1,6 +1,8 @@
 import type { EnclaveAsset } from '../../types/telemetry';
 import type { VmObservedHostWithAsset } from '../../types/vm';
 import type { EolDraftPlan, LifecycleVerdict, OsLifecycleRow, OsLifecycleTable, OsMatch, OsProduct, UserDeviceRow, UserDeviceSummary } from '../../types/osLifecycle';
+import type { ComplianceFramework } from '../../types/framework';
+import { frameworkGuidance } from '../frameworkGuidance';
 import { OS_LIFECYCLE_TABLE } from './osLifecycleTable';
 
 /**
@@ -295,6 +297,11 @@ export function eolPoamControlIds(framework: string, available: ReadonlySet<stri
     NIST_800_53_REV5: ['SA-22', 'SI-2'],
   };
   return (Object.prototype.hasOwnProperty.call(ids, framework) ? ids[framework] : []).filter((id) => available.has(id));
+}
+
+/** Whether end-of-life POA&M drafts may be offered, staged or accepted: only for a framework that permits POA&Ms (CMMC Level 1 and an unknown framework do not). */
+export function eolDraftsPermitted(framework: string): boolean {
+  return frameworkGuidance(framework as ComplianceFramework).poamPermitted;
 }
 
 /** The drafts to stage: one per past-end-of-life row that has devices and no draft yet. Nothing is written here. */

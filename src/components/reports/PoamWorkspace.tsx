@@ -8,7 +8,7 @@ import type { Program } from '../../types/program';
 import type { UseVmPoam } from '../../hooks/useVmPoam';
 import type { UseControlPoam } from '../../hooks/useControlPoam';
 import type { UseDeviceLifecycle } from '../../hooks/useDeviceLifecycle';
-import { eolPoamControlIds } from '../../data/lifecycle/osLifecycle';
+import { eolDraftsPermitted, eolPoamControlIds } from '../../data/lifecycle/osLifecycle';
 import { osPoamNavText } from '../../data/reports/osLifecyclePoamView';
 import { poamExportNote, poamHeaderText } from '../../data/reports/vmPoamView';
 import { CONTROL_POAM_COPY, controlPoamExportNotice } from '../../data/reports/controlPoamForm';
@@ -50,6 +50,7 @@ export const PoamWorkspace: React.FC<PoamWorkspaceProps> = ({ entries, framework
   const controlsHeadingRef = useRef<HTMLHeadingElement>(null);
   const vulnHeadingRef = useRef<HTMLHeadingElement>(null);
   const osHeadingRef = useRef<HTMLHeadingElement>(null);
+  const osDraftsPermitted = eolDraftsPermitted(framework);
   const osControlIds = useMemo(() => eolPoamControlIds(framework, new Set(frameworkControls.map((c) => c.id))), [framework, frameworkControls]);
   const jump = (r: React.RefObject<HTMLHeadingElement | null>) => {
     r.current?.scrollIntoView({ block: 'start' });
@@ -129,6 +130,7 @@ export const PoamWorkspace: React.FC<PoamWorkspaceProps> = ({ entries, framework
           data={osLifecycle.data}
           framework={framework}
           controlIds={osControlIds}
+          poamPermitted={osDraftsPermitted}
           canEdit={canEdit}
           archived={Boolean(activeProgram?.archived)}
           headingRef={osHeadingRef}

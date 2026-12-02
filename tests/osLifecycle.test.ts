@@ -4,7 +4,7 @@ import type { EnclaveAsset } from '../src/types/telemetry';
 import type { OsLifecycleRow, OsLifecycleTable, UserDeviceSummary } from '../src/types/osLifecycle';
 import { OS_LIFECYCLE_TABLE } from '../src/data/lifecycle/osLifecycleTable';
 import {
-  buildUserDeviceSummary, checkLifecycleTable, eolDraftWeakness, eolPoamControlIds, evaluateLifecycle, lifecycleRowLabel,
+  buildUserDeviceSummary, checkLifecycleTable, eolDraftsPermitted, eolDraftWeakness, eolPoamControlIds, evaluateLifecycle, lifecycleRowLabel,
   matchObservedOs, matchRecordedOs, parseUnmanagedCountInput, planEolDrafts, usableRows, verdictLabel,
 } from '../src/data/lifecycle/osLifecycle';
 import { getFrameworkControls } from '../src/data/frameworks';
@@ -245,6 +245,8 @@ const l2 = idsOf('CMMC_L2');
 assert(eolPoamControlIds('CMMC_L2', l2).join() === 'CM.L2-3.4.1,SI.L1-3.14.1' && l2.has('CM.L2-3.4.1') && l2.has('SI.L1-3.14.1'), 'C2: CMMC Level 2 maps to CM.L2-3.4.1 and SI.L1-3.14.1, both ids of the catalog', eolPoamControlIds('CMMC_L2', l2));
 const l1 = idsOf('CMMC_L1');
 assert(eolPoamControlIds('CMMC_L1', l1).join() === 'SI.L1-3.14.1', 'C3: CMMC Level 1 maps to SI.L1-3.14.1', eolPoamControlIds('CMMC_L1', l1));
+assert(eolDraftsPermitted('CMMC_L1') === false && eolDraftsPermitted('nonsense') === false, 'C3b: end-of-life drafts are not permitted for CMMC Level 1 or an unknown framework');
+assert(['CMMC_L2', 'NIST_800_171_R3', 'NIST_800_53_REV5'].every((f) => eolDraftsPermitted(f) === true), 'C3b: they are permitted for CMMC Level 2, Rev. 3 and 800-53');
 const r3 = idsOf('NIST_800_171_R3');
 assert(eolPoamControlIds('NIST_800_171_R3', r3).join() === '03.16.02,03.14.01', 'C4: Rev. 3 maps to 03.16.02 and 03.14.01, both ids of the catalog', { mapped: eolPoamControlIds('NIST_800_171_R3', r3), has: [r3.has('03.16.02'), r3.has('03.14.01')] });
 const r5 = idsOf('NIST_800_53_REV5');
