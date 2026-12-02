@@ -2,7 +2,7 @@ import type { POAMEntry, ReportSection, ReportSubsection, ReportTable } from '..
 import type { UserDeviceRow, UserDeviceSummary } from '../../types/osLifecycle';
 import { getFrameworkControls } from '../frameworks/frameworkRegistry';
 import { cmmcDisplayId } from '../cmmcGuide/displayId';
-import { eolPoamControlIds, verdictLabel } from '../lifecycle/osLifecycle';
+import { eolDraftsPermitted, eolPoamControlIds, verdictLabel } from '../lifecycle/osLifecycle';
 import { NOT_RECORDED } from '../reports/documentDefaults';
 
 /**
@@ -83,11 +83,13 @@ export function userDevicesSubsection(s: UserDeviceSummary, framework: string): 
   if (s.tableVerified) {
     const available = new Set(getFrameworkControls(framework).map((c) => c.id));
     const mapped = displayIds(eolPoamControlIds(framework, available), framework);
+    const permitted = eolDraftsPermitted(framework);
     for (const r of s.rows) {
       if (r.verdict !== 'past_eol') continue;
       const devices = r.inventoryCount + r.unmanagedCount;
       const head = `${r.label} is past end of life${r.endOfLife ? ` (vendor support ended on ${r.endOfLife})` : ''} on ${plural(devices, 'device', 'devices')}.`;
-      lines.push(mapped.length > 0 ? `${head} A POA&M item belongs under ${mapped.join(' and ')}.` : head);
+      if (!permitted) lines.push(`${head} POA&Ms are not permitted for this framework: upgrade or replace the operating system${mapped.length > 0 ? ` to meet ${mapped.join(' and ')}` : ''}.`);
+      else lines.push(mapped.length > 0 ? `${head} A POA&M item belongs under ${mapped.join(' and ')}.` : head);
     }
   }
 

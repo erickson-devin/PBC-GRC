@@ -5,10 +5,11 @@ import { useTenant } from '../../context/TenantContext';
 import { useDeviceLifecycle } from '../../hooks/useDeviceLifecycle';
 import type { UnmanagedDeviceCount, UserDeviceRow, UserDeviceSummary } from '../../types/osLifecycle';
 import {
-  USER_DEVICES_COPY, pastEolRowCount, unmanagedButtonLabel, unmanagedPickerOptions, unmanagedSavedText, userDeviceCells, userDeviceHeaders,
+  USER_DEVICES_COPY, pastEolNote, pastEolRowCount, unmanagedButtonLabel, unmanagedPickerOptions, unmanagedSavedText, userDeviceCells, userDeviceHeaders,
   userDeviceRowKey, userDeviceRowNotes, userDeviceStatusView, userDeviceSummaryLines, userDevicesPanelState,
   type StatusIcon, type StatusTone, type UserDevicesPanelState,
 } from '../../data/ssp/userDevicesPanelView';
+import { eolDraftsPermitted } from '../../data/lifecycle/osLifecycle';
 import { SMALL_BUTTON } from '../reports/PoamGroupPanel';
 import { UnmanagedDevicesDialog } from './UnmanagedDevicesDialog';
 
@@ -36,13 +37,16 @@ export interface UserDevicesViewProps {
   headingRef?: React.Ref<HTMLHeadingElement>;
   addButtonRef?: React.Ref<HTMLButtonElement>;
   rowButtonRef?: (key: string, el: HTMLButtonElement | null) => void;
+  /** False when the framework permits no POA&M (CMMC Level 1): the past-end-of-life note says to upgrade or replace and has no POA&M button. Defaults to true. */
+  poamPermitted?: boolean;
 }
 
 /** The user-devices panel, props only (what the tests render): the table of operating systems with the inventory and unmanaged counts. */
 export const UserDevicesView: React.FC<UserDevicesViewProps> = ({
-  state, summary, unmanaged, browserOnly, writable, readOnlyReason, optionCount, announcement, onRetry, onOpenPoam, onOpenRow, onAdd, headingRef, addButtonRef, rowButtonRef,
+  state, summary, unmanaged, browserOnly, writable, readOnlyReason, optionCount, announcement, onRetry, onOpenPoam, onOpenRow, onAdd, headingRef, addButtonRef, rowButtonRef, poamPermitted = true,
 }) => {
   const headingId = `${useId()}-heading`;
+  const pastEol = pastEolNote(poamPermitted);
   return (
     <section aria-labelledby={headingId} className="space-y-3 pt-5 border-t border-slate-800">
       <h4 id={headingId} ref={headingRef} tabIndex={-1} className="text-sm font-bold text-white flex items-center gap-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
@@ -130,8 +134,8 @@ export const UserDevicesView: React.FC<UserDevicesViewProps> = ({
           {!browserOnly && pastEolRowCount(summary) > 0 && (
             <p role="note" className={AMBER_NOTE}>
               <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" aria-hidden="true" />
-              <span className="flex-1">{USER_DEVICES_COPY.pastEolPointer}</span>
-              <button type="button" onClick={onOpenPoam} className={`${SMALL_BUTTON} shrink-0`}>{USER_DEVICES_COPY.openPoam}</button>
+              <span className="flex-1">{pastEol.text}</span>
+              {pastEol.showOpenPoam && <button type="button" onClick={onOpenPoam} className={`${SMALL_BUTTON} shrink-0`}>{USER_DEVICES_COPY.openPoam}</button>}
             </p>
           )}
           {!browserOnly && writable && (optionCount > 0
@@ -147,7 +151,7 @@ type OpenDialog = { mode: 'edit' | 'add'; row: UserDeviceRow | null; key: string
 
 /** Section 2.1.3 of the SSP builder (#245): the user devices by operating system and the unmanaged-device counts. Derived data, not part of the section's sign-off. */
 export const SspUserDevicesPanel: React.FC<{ onOpenPoam: () => void }> = ({ onOpenPoam }) => {
-  const { canEdit } = useTenant();
+  const { canEdit, activeFramework } = useTenant();
   const lc = useDeviceLifecycle();
   const [open, setOpen] = useState<OpenDialog | null>(null);
   const [announcement, setAnnouncement] = useState('');
@@ -195,6 +199,7 @@ export const SspUserDevicesPanel: React.FC<{ onOpenPoam: () => void }> = ({ onOp
         announcement={announcement}
         onRetry={() => { void lc.reload(); }}
         onOpenPoam={onOpenPoam}
+        poamPermitted={eolDraftsPermitted(activeFramework)}
         onOpenRow={(row) => setOpen({ mode: 'edit', row, key: userDeviceRowKey(row) })}
         onAdd={() => setOpen({ mode: 'add', row: null, key: 'add' })}
         headingRef={headingRef}

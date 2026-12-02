@@ -3,7 +3,7 @@ import path from 'path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  UNMANAGED_COUNT_MAX, UNMANAGED_NOTE_MAX, USER_DEVICES_COPY, pastEolRowCount, rebaseUnmanagedForm, unmanagedButtonLabel, unmanagedFieldNames, unmanagedFormBody,
+  UNMANAGED_COUNT_MAX, UNMANAGED_NOTE_MAX, USER_DEVICES_COPY, pastEolNote, pastEolRowCount, rebaseUnmanagedForm, unmanagedButtonLabel, unmanagedFieldNames, unmanagedFormBody,
   unmanagedFormDirty, unmanagedFormErrors, unmanagedFormFrom, unmanagedNeedsRemoveConfirm, unmanagedPickerOptions, unmanagedSaveError, unmanagedSavedText,
   unmanagedUnsavedText, userDeviceCells, userDeviceHeaders, userDeviceRowKey, userDeviceRowNotes, userDeviceStatusView, userDeviceSummaryLines,
   userDevicesExportLine, userDevicesPanelState,
@@ -218,6 +218,12 @@ console.log('\n--- R1-R7 the panel rendered ---');
   assert(r1.includes('<caption class="sr-only">User devices by operating system</caption>') && r1.includes('scope="col"') && r1.includes('scope="row"'), 'R1 a captioned table with column and row headers');
   assert(/<svg[^>]*aria-hidden="true"[^>]*>(?:(?!<\/svg>)[^])*<\/svg><span>Past end of life<\/span>/.test(r1), 'R1 past end of life is carried by an icon and the text, not colour alone');
   assert(r1.includes('>Open the POA&amp;M page<'), 'R1 the pointer to the POA&M page');
+  assert(r1.includes(esc(USER_DEVICES_COPY.pastEolPointer).replace(/"/g, '&quot;')) && !r1.includes(esc(USER_DEVICES_COPY.pastEolNotPermitted).replace(/'/g, '&#x27;')), 'R1 a permitted framework keeps the staging pointer');
+  const rNo = html({ poamPermitted: false });
+  assert(rNo.includes(esc(USER_DEVICES_COPY.pastEolNotPermitted).replace(/'/g, '&#x27;')) && !rNo.includes('Open the POA&amp;M page') && !rNo.includes(esc(USER_DEVICES_COPY.pastEolPointer).replace(/'/g, '&#x27;')) && !rNo.includes('draft POA&amp;M items'), 'R1 a framework that permits no POA&M says to upgrade or replace and has no POA&M page action');
+  const rNoEmpty = html({ poamPermitted: false, summary: summary([row({ verdict: 'supported' })]) });
+  assert(!rNoEmpty.includes(esc(USER_DEVICES_COPY.pastEolNotPermitted).replace(/'/g, '&#x27;')), 'R1 the sentence shows only when a row is past end of life');
+  assert(pastEolNote(true).showOpenPoam && pastEolNote(true).text === USER_DEVICES_COPY.pastEolPointer && !pastEolNote(false).showOpenPoam && pastEolNote(false).text === USER_DEVICES_COPY.pastEolNotPermitted, 'R1 pastEolNote picks the text and the action');
   assert(r1.includes('aria-label="Add unmanaged devices for Test Client OS R1"') && r1.includes(esc(USER_DEVICES_COPY.add)), 'R1 an Add button with a full name, and the Add unmanaged devices button');
   assert(r1.includes('<h4') && r1.includes('tabindex="-1"') && r1.includes(esc(USER_DEVICES_COPY.heading)), 'R1 a focusable heading');
   assert(r1.includes('aria-live="polite"'), 'R1 a live region');

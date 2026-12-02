@@ -17,6 +17,8 @@ export interface PoamOsLifecycleSectionProps {
   framework: string;
   /** The controls of the program's framework an end-of-life item is a POA&M item against (empty: none mapped). */
   controlIds: string[];
+  /** False when the framework permits no POA&M (CMMC Level 1): no Check button, and drafts staged earlier can only be dismissed. */
+  poamPermitted: boolean;
   canEdit: boolean;
   archived: boolean;
   headingRef?: React.Ref<HTMLHeadingElement>;
@@ -68,7 +70,7 @@ const ConfirmDraftDialog: React.FC<{
  * labels, counts and dates are rendered as text and held in React state only. A failed load never claims there are no drafts.
  */
 export const PoamOsLifecycleSection: React.FC<PoamOsLifecycleSectionProps> = ({
-  status, errorKind, data, framework, controlIds, canEdit, archived, headingRef, onRetry, onReloadQuiet, onStage, onAccept, onDismiss,
+  status, errorKind, data, framework, controlIds, poamPermitted, canEdit, archived, headingRef, onRetry, onReloadQuiet, onStage, onAccept, onDismiss,
 }) => {
   const uid = useId();
   const headingId = `${uid}-heading`;
@@ -91,7 +93,9 @@ export const PoamOsLifecycleSection: React.FC<PoamOsLifecycleSectionProps> = ({
   }, []);
 
   const groups = useMemo(() => osPoamGroups(data?.drafts ?? []), [data]);
-  const avail = osPoamStageAvailability({ status, tableVerified: data?.table.verified ?? false, controlIds, canEdit, archived });
+  const avail = osPoamStageAvailability({ status, tableVerified: data?.table.verified ?? false, controlIds, canEdit, archived, poamPermitted });
+  // Dismiss stays available to a write role on a framework that permits no POA&M; Accept does not
+  const canResolve = canEdit && !archived;
 
   // After the commit that closed the confirmation (and updated the lists): the "Drafts to review" heading
   useEffect(() => {
@@ -188,7 +192,7 @@ export const PoamOsLifecycleSection: React.FC<PoamOsLifecycleSectionProps> = ({
         ))}
       {status === 'ready' && data && (
         <div className="space-y-3">
-          <p className="text-xs text-slate-400 leading-relaxed">{OS_POAM_COPY.intro}</p>
+          <p className="text-xs text-slate-400 leading-relaxed">{poamPermitted ? OS_POAM_COPY.intro : OS_POAM_COPY.introNotPermitted}</p>
           {(!canEdit || archived) && (
             <p role="note" className={`${NOTE_CLASS} flex items-center gap-2`}>
               <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -241,10 +245,11 @@ export const PoamOsLifecycleSection: React.FC<PoamOsLifecycleSectionProps> = ({
                     <div><dt className="text-slate-400">{OS_POAM_COPY.fields.staged}</dt><dd className="text-slate-200">{osPoamWhoWhen(d.stagedBy, d.stagedAt)}</dd></div>
                   </dl>
                   <p className="text-xs text-amber-200/80">{OS_POAM_COPY.draftNote}</p>
-                  {avail.show && (
+                  {!poamPermitted && <p className="text-xs text-amber-200/80">{OS_POAM_COPY.proposedNotPermitted}</p>}
+                  {canResolve && (
                     <div className="flex justify-end gap-2">
                       <button type="button" onClick={() => setConfirm({ kind: 'dismiss', draft: d })} aria-label={OS_POAM_COPY.dismissAria(d.label)} className={SMALL_BUTTON}>{OS_POAM_COPY.dismiss}</button>
-                      <button type="button" onClick={() => setConfirm({ kind: 'accept', draft: d })} aria-label={OS_POAM_COPY.acceptAria(d.label)} className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white transition-colors">{OS_POAM_COPY.accept}</button>
+                      {poamPermitted && <button type="button" onClick={() => setConfirm({ kind: 'accept', draft: d })} aria-label={OS_POAM_COPY.acceptAria(d.label)} className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-brand-600 hover:bg-brand-500 text-white transition-colors">{OS_POAM_COPY.accept}</button>}
                     </div>
                   )}
                 </li>
