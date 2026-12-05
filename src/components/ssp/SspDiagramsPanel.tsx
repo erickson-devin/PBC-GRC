@@ -1,12 +1,12 @@
 import React, { useId } from 'react';
-import { AlertTriangle, CheckCircle2, CircleDashed, Eye, FileText, ImageOff, LibraryBig, Loader2, Lock, Network, Workflow } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Eye, FileText, ImageOff, ListChecks, Loader2, Lock, Network, Workflow } from 'lucide-react';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { SMALL_BUTTON } from '../reports/PoamGroupPanel';
 import type { ReportSubsection } from '../../types/report';
 import type { SspDiagramsSnapshot } from '../../data/ssp/sspDiagrams';
 import {
-  SSP_DIAGRAMS_COPY, diagramFigureView, diagramFileView, diagramSlotHeading, diagramSlotNotes, diagramSlotSource, diagramSlotStatus, diagramsImagesAnnouncement,
-  diagramsPanelState, noSlotsText, type DiagramDocsStatus, type DiagramImagesStatus,
+  SSP_DIAGRAMS_COPY, diagramChecklistTarget, diagramFigureView, diagramFileView, diagramSlotHeading, diagramSlotNotes, diagramSlotSource, diagramSlotStatus,
+  diagramsImagesAnnouncement, diagramsPanelState, noSlotsText, openChecklistHint, type DiagramDocsStatus, type DiagramImagesStatus,
 } from '../../data/ssp/sspDiagramsPanelView';
 
 const NOTE_CLASS = 'rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 text-xs text-slate-400';
@@ -23,15 +23,17 @@ export interface SspDiagramsPanelProps {
   images: Readonly<Record<string, string>>;
   imagesStatus: DiagramImagesStatus;
   onView: (evidenceId: string) => void;
-  onOpenDocuments: () => void;
+  onOpenChecklist: (expectedId: string) => void;
   onRetry: () => void;
 }
 
 /** The diagrams of 2.1.4 / 2.1.5 (#244), read-only: what the register holds for each slot, and how to add a diagram. Props only, so the tests can render it. */
 export const SspDiagramsPanel: React.FC<SspDiagramsPanelProps> = ({
-  docsStatus, diagrams, browserOnly, checklistApplies, frameworkTitle, readOnlyReason, images, imagesStatus, onView, onOpenDocuments, onRetry,
+  docsStatus, diagrams, browserOnly, checklistApplies, frameworkTitle, readOnlyReason, images, imagesStatus, onView, onOpenChecklist, onRetry,
 }) => {
-  const headingId = `${useId()}-heading`;
+  const baseId = useId();
+  const headingId = `${baseId}-heading`;
+  const openHintId = `${baseId}-open-hint`;
   const state = diagramsPanelState({ docsStatus, browserOnly, checklistApplies, diagrams });
   const slots = diagrams ? diagrams.slots : [];
   return (
@@ -120,9 +122,14 @@ export const SspDiagramsPanel: React.FC<SspDiagramsPanelProps> = ({
               <ol className="mt-1 list-decimal pl-5 space-y-0.5">{SSP_DIAGRAMS_COPY.howToSteps.map((step) => <li key={step}>{step}</li>)}</ol>
             </div>
           )}
-          <button type="button" onClick={onOpenDocuments} className={`${SMALL_BUTTON} inline-flex items-center gap-1.5`}>
-            <LibraryBig className="w-3.5 h-3.5" aria-hidden="true" />{SSP_DIAGRAMS_COPY.openDocuments}
-          </button>
+          {diagrams && (
+            <div className="space-y-1">
+              <button type="button" onClick={() => onOpenChecklist(diagramChecklistTarget(diagrams).expectedId)} aria-describedby={openHintId} className={`${SMALL_BUTTON} inline-flex items-center gap-1.5`}>
+                <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />{SSP_DIAGRAMS_COPY.openChecklist}
+              </button>
+              <p id={openHintId} className="text-[11px] text-slate-400">{openChecklistHint(diagramChecklistTarget(diagrams).slot)}</p>
+            </div>
+          )}
         </>
       )}
     </section>

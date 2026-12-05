@@ -7,7 +7,7 @@ import { DOCUMENT_KINDS, type DocumentKind, type GovernanceDocument, type Progra
  * The data is injected so the browser can load it lazily. A match between an entry and a register document is only ever
  * a SUGGESTION; a person links it. Only an explicit link to an approved document with a usable copy counts as present.
  */
-export const EXPECTED_FRAMEWORKS = ['CMMC_L1', 'CMMC_L2', 'NIST_800_53_REV5'] as const;
+export const EXPECTED_FRAMEWORKS = ['CMMC_L1', 'CMMC_L2', 'NIST_800_53_REV5', 'NIST_800_171_R3'] as const;
 export type ExpectedFramework = typeof EXPECTED_FRAMEWORKS[number];
 
 export const EXPECTED_REQUIREMENTS = ['EXPECTED', 'RECOMMENDED'] as const;

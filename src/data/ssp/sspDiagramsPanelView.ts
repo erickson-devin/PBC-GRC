@@ -29,6 +29,8 @@ export interface DiagramFigureView {
   imageSrc: string | null;
   placeholder: string | null;
   detail: string;
+  viewId: string | null;
+  viewLabel: string;
 }
 
 export const SSP_DIAGRAMS_COPY = {
@@ -54,7 +56,7 @@ export const SSP_DIAGRAMS_COPY = {
     'Approve the document.',
     'Under Expected documents, link it to the checklist entry named above.',
   ],
-  openDocuments: 'Open Documents',
+  openChecklist: 'Open the checklist',
   view: 'View',
 } as const;
 
@@ -108,6 +110,16 @@ export function diagramSlotSource(slot: SspDiagramSlot): string {
   return slot === 'network' ? 'Checklist entry: Network and boundary diagram' : 'Checklist entry: Data flow diagram';
 }
 
+/** The checklist entry the panel's button opens: the first slot with no diagram in the SSP, else the first slot. */
+export function diagramChecklistTarget(d: SspDiagramsSnapshot): { expectedId: string; slot: SspDiagramSlot } {
+  const s = d.slots.find((x) => !x.present) ?? d.slots[0];
+  return { expectedId: s.expectedId, slot: s.slot };
+}
+
+export function openChecklistHint(slot: SspDiagramSlot): string {
+  return `Opens Expected documents on the Documents page at the ${slot === 'network' ? 'Network and boundary diagram' : 'Data flow diagram'} entry.`;
+}
+
 export function diagramSlotStatus(s: Pick<SspDiagramSlotState, 'present'>): { present: boolean; tone: 'emerald' | 'neutral'; text: string } {
   return s.present ? { present: true, tone: 'emerald', text: 'In the SSP' } : { present: false, tone: 'neutral', text: 'Not recorded (optional)' };
 }
@@ -152,7 +164,7 @@ export function diagramFigureView(fig: ReportFigure, images: Readonly<Record<str
   const imageSrc = safeSrc(fig.display, fig.evidenceId, images);
   const placeholder = fig.display === 'listed' || imageSrc ? null : isPending(imagesStatus) ? LOADING_IMAGE : FIGURE_FAILED;
   const detail = [fig.fileName, fig.sha256 ? `SHA-256 ${fig.sha256}` : null, imageSrc ? null : fig.note ?? null].filter(Boolean).join(' · ');
-  return { alt: fig.caption, caption: fig.caption, imageSrc, placeholder, detail };
+  return { alt: fig.caption, caption: fig.caption, imageSrc, placeholder, detail, viewId: fig.evidenceId, viewLabel: `View ${fig.caption}` };
 }
 
 export function diagramsImagesAnnouncement(status: DiagramImagesStatus): string {

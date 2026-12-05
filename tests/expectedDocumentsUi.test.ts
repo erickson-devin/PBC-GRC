@@ -184,6 +184,7 @@ console.log('--- EU9 navigation ---');
   assert(!readSrc('src/data/programDefaultChoice.ts').includes("'documents'"), 'EU9e: the register tab is organization-wide, not program-scoped');
   const page = readSrc('src/components/documents/DocumentsPage.tsx');
   assert(page.includes('aria-pressed') && page.includes('<ErrorBoundary') && page.includes('<ExpectedDocumentsPanel') && page.includes('<DocumentRegisterPanel'), 'EU9f: the page switches between the register and the checklist inside an error boundary');
+  assert(page.includes("'expected_document'"), 'EU9g: the page opens on the checklist for an expected_document request');
 }
 
 console.log('--- EU10 privacy and dialog cap ---');

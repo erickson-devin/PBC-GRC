@@ -1036,6 +1036,38 @@
           "asset"
         ]
       }
+    ],
+    "NIST_800_171_R3": [
+      {
+        "id": "nist-171r3-network-diagram",
+        "name": "Network and boundary diagram",
+        "kind": "ARTIFACT",
+        "requirement": "RECOMMENDED",
+        "description": "A diagram of the networks, connections and boundary of the system in scope.",
+        "controls": [
+          "03.15.02",
+          "03.13.01"
+        ],
+        "keywords": [
+          "network",
+          "boundary",
+          "diagram"
+        ]
+      },
+      {
+        "id": "nist-171r3-data-flow-diagram",
+        "name": "Data flow diagram",
+        "kind": "ARTIFACT",
+        "requirement": "RECOMMENDED",
+        "description": "A diagram of how data moves between the systems, services and people of the system in scope.",
+        "controls": [
+          "03.01.03"
+        ],
+        "keywords": [
+          "data flow",
+          "flow"
+        ]
+      }
     ]
   }
 }

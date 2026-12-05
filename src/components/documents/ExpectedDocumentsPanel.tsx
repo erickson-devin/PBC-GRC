@@ -5,6 +5,7 @@ import { useAssessment } from '../../context/AssessmentContext';
 import { useDocumentRegister } from '../../hooks/useDocumentRegister';
 import { useProgramDocuments } from '../../hooks/useProgramDocuments';
 import { useExpectedDocuments } from '../../hooks/useExpectedDocuments';
+import { usePendingFocus, findByDataId, scrollAndFocus } from '../../hooks/usePendingFocus';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { frameworkLabel } from '../../data/tenantFrameworkPolicy';
 import { localDateIso } from '../../data/inventory/inventoryUiView';
@@ -268,12 +269,14 @@ export const ExpectedDocumentsPanel: React.FC = () => {
     const hintId = `${hintBase}-gen-${entry.id}`;
     const busy = busyId === entry.id;
     const sspHint = diagramChecklistHint(entry.id);
+    const nameId = `${hintBase}-name-${entry.id}`;
+    const stateId = `${hintBase}-state-${entry.id}`;
     return (
-      <li key={entry.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+      <li key={entry.id} data-expected-id={entry.id} tabIndex={-1} aria-labelledby={`${nameId} ${stateId}`} onBlur={highlightId === entry.id ? clearHighlight : undefined} className={`rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2 focus:outline-none${highlightId === entry.id ? ' ring-2 ring-inset ring-cyan-400' : ''}`}>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-white">{entry.name}</span>
+          <span id={nameId} className="font-semibold text-white">{entry.name}</span>
           <span className={`${CHIP} ${TONE.slate}`}>{KIND_LABELS[entry.kind]}</span>
-          <span className={`${CHIP} ${TONE[view.tone]}`}>
+          <span id={stateId} className={`${CHIP} ${TONE[view.tone]}`}>
             <Icon className="w-3 h-3" aria-hidden="true" />
             {view.text}
             <span className="sr-only">{`: ${view.detail}`}</span>
@@ -372,6 +375,13 @@ export const ExpectedDocumentsPanel: React.FC = () => {
   const loading = exp.status === 'loading' || reg.status === 'loading' || prog.status === 'loading';
   const failed = exp.status === 'error' || reg.status === 'error' || prog.status === 'error';
   const ready = reg.supported && exp.status === 'ready' && reg.status === 'ready' && prog.status === 'ready';
+  // A request from the SSP diagrams panel (expected_document); `!loading` also clears it when the checklist is unsupported or has no program
+  const { missed: pendingMissed, highlightId, clearHighlight } = usePendingFocus('expected_document', !loading, (id) => {
+    const el = findByDataId('expected-id', id);
+    if (!el) return false;
+    scrollAndFocus(el);
+    return true;
+  });
   const overdueText = overdueLine(counts.overdue);
   const recommendedText = recommendedLine(counts);
 
@@ -465,6 +475,7 @@ export const ExpectedDocumentsPanel: React.FC = () => {
               </button>
             ))}
           </div>
+          {pendingMissed && <p role="status" className="text-xs text-amber-300">{EXPECTED_UI_TEXT.entryNotShown}</p>}
 
           <div className="space-y-2 text-xs">
             <h3 className="text-sm font-bold text-white">{`Expected (${expectedRows.length})`}</h3>

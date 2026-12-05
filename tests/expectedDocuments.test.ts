@@ -14,6 +14,7 @@ import {
 import { EXPECTED_CATALOG, EXPECTED_IDS, expectedFor, isKnownExpectedId } from '../server/documents/expectedCatalog';
 import { DOCUMENT_KINDS, type GovernanceDocument } from '../src/types/documents';
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
+import { r3TargetsForR2 } from '../src/data/frameworks/nist171r3/r2r3';
 
 /**
  * Expected documents checklist (#250): src/data/documents/expectedDocuments.json is plain data we wrote (document type
@@ -37,7 +38,7 @@ function assert(condition: boolean, name: string, detail?: unknown) {
 }
 
 const ids = (fw: string, baseline?: string) => new Set(getFrameworkControls(fw, baseline ?? 'ALL_CONTROLS').map((x) => x.id));
-const idsByFramework = { CMMC_L1: ids('CMMC_L1'), CMMC_L2: ids('CMMC_L2'), NIST_800_53_REV5: ids('NIST_800_53_REV5') };
+const idsByFramework = { CMMC_L1: ids('CMMC_L1'), CMMC_L2: ids('CMMC_L2'), NIST_800_53_REV5: ids('NIST_800_53_REV5'), NIST_800_171_R3: ids('NIST_800_171_R3') };
 const all: { fw: string; e: ExpectedDocument }[] = Object.entries(c.frameworks).flatMap(([fw, list]) => (list ?? []).map((e) => ({ fw, e })));
 // Entry text only (the notice says "Not copied from ..." and so is not an entry)
 const body = JSON.stringify(c.frameworks);
@@ -50,7 +51,7 @@ assert(problems.length === 0, 'validateExpectedCatalog accepts the shipped catal
 console.log('\n--- E2: ids, names and text ---');
 assert(new Set(all.map((x) => x.e.id)).size === all.length, 'ids are unique across the file');
 assert(all.every((x) => /^[a-z0-9][a-z0-9-]{1,63}$/.test(x.e.id)), 'ids are lowercase slugs');
-const prefixOf: Record<string, string> = { CMMC_L1: 'cmmc-l1-', CMMC_L2: 'cmmc-l2-', NIST_800_53_REV5: 'nist-80053-' };
+const prefixOf: Record<string, string> = { CMMC_L1: 'cmmc-l1-', CMMC_L2: 'cmmc-l2-', NIST_800_53_REV5: 'nist-80053-', NIST_800_171_R3: 'nist-171r3-' };
 assert(all.every((x) => x.e.id.startsWith(prefixOf[x.fw])), 'every id starts with its framework prefix');
 assert(Object.keys(c.frameworks).every((fw) => new Set(c.frameworks[fw as keyof typeof c.frameworks]!.map((e) => e.name.toLowerCase())).size === c.frameworks[fw as keyof typeof c.frameworks]!.length), 'names are unique per framework, ignoring case');
 assert(all.every((x) => x.e.name === x.e.name.trim() && x.e.name.length > 0 && x.e.name.length <= 80), 'names are 1 to 80 characters with no stray spaces');
@@ -97,7 +98,18 @@ assert(!!l1Ssp && l1Ssp.requirement === 'RECOMMENDED', 'the CMMC Level 1 system 
 assert(l1.filter((e) => !/system security plan/i.test(e.name)).every((e) => e.requirement === 'EXPECTED'), 'the other CMMC Level 1 entries are EXPECTED');
 assert((c.frameworks.NIST_800_53_REV5 ?? []).filter((e) => e.generator).length === 20, 'NIST has the 20 policy-and-procedures documents, all with a generator');
 assert(Object.entries(c.frameworks).every(([fw, list]) => list!.every((e) => e.controls.every((id) => idsByFramework[fw as keyof typeof idsByFramework].has(id)))), 'every mapped control id exists in its framework');
-assert(all.length >= 40 && all.length <= 80, 'the whole list stays modest (40 to 80 entries)', all.length);
+// NIST SP 800-171 Rev. 3: only the two diagram slots of the SSP (#339). Their controls follow the Rev. 2 -> Rev. 3 crosswalk from the CMMC Level 2 entries they copy.
+const r3 = c.frameworks.NIST_800_171_R3 ?? [];
+assert(r3.map((e) => e.id).join() === 'nist-171r3-network-diagram,nist-171r3-data-flow-diagram' && r3.every((e) => e.kind === 'ARTIFACT' && e.requirement === 'RECOMMENDED'), 'NIST_800_171_R3 has the two diagram entries, ARTIFACT and RECOMMENDED', r3.map((e) => e.id));
+for (const [r3Id, l2Id] of [['nist-171r3-network-diagram', 'cmmc-l2-network-boundary-diagram'], ['nist-171r3-data-flow-diagram', 'cmmc-l2-data-flow-diagram']]) {
+  const r3Entry = r3.find((e) => e.id === r3Id);
+  const l2Entry = l2.find((e) => e.id === l2Id);
+  const fromCrosswalk = new Set((l2Entry?.controls ?? []).flatMap((ctl) => r3TargetsForR2(ctl.split('-').pop()!).map((t) => t.id)));
+  const have = new Set(r3Entry?.controls ?? []);
+  assert(!!r3Entry && !!l2Entry && fromCrosswalk.size > 0 && fromCrosswalk.size === have.size && [...fromCrosswalk].every((x) => have.has(x)), `${r3Id} names the Rev. 3 requirements the crosswalk gives for ${l2Id}`, { have: [...have], fromCrosswalk: [...fromCrosswalk] });
+  assert(!!r3Entry && !!l2Entry && r3Entry.name === l2Entry.name && r3Entry.description === l2Entry.description && r3Entry.kind === l2Entry.kind && JSON.stringify(r3Entry.keywords) === JSON.stringify(l2Entry.keywords), `${r3Id} has the same name, description, kind and keywords as ${l2Id}`);
+}
+assert(all.length >= 40 && all.length <= 80,'the whole list stays modest (40 to 80 entries)', all.length);
 
 console.log('\n--- E5: applicableExpected ---');
 const nist = c.frameworks.NIST_800_53_REV5 ?? [];

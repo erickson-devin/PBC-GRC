@@ -85,7 +85,8 @@ import { userDevicesExportLine } from '../../data/ssp/userDevicesPanelView';
 import { osLifecyclePoamEntries } from '../../data/ssp/sspUserDevices';
 import { osPoamExportItems, osPoamExportNotice } from '../../data/reports/osLifecyclePoamView';
 import { useSspDiagramImages } from '../../hooks/useSspDiagramImages';
-import { diagramChecklistApplies, diagramFigureView, diagramsExportLine, sspDiagramFilesOf } from '../../data/ssp/sspDiagramsPanelView';
+import { SSP_DIAGRAMS_COPY, diagramChecklistApplies, diagramFigureView, diagramsExportLine, sspDiagramFilesOf } from '../../data/ssp/sspDiagramsPanelView';
+import { SMALL_BUTTON } from './PoamGroupPanel';
 interface ArtifactExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -105,6 +106,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     sspMetadataEditable,
     exportModalInitialDocType,
     openSspSection,
+    setPreviewEvidence,
   } = useAssessment();
 
   const {
@@ -191,6 +193,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const osLifecyclePoam = useMemo(() => (deviceLifecycle.data ? osPoamExportItems(deviceLifecycle.data.drafts) : undefined), [deviceLifecycle.data]);
   const osPoamNotice = osPoamExportNotice(deviceLifecycle.status, deviceLifecycle.errorKind);
   const retryOsLifecycle = () => { void deviceLifecycle.reload(); };
+  const viewDiagram = (id: string) => { const item = state.evidenceIndex.find((e) => e.id === id); if (item) setPreviewEvidence(item); };
   // The CSV adds the accepted items after the control and vulnerability entries; they are not part of the document's own entries (that would change the workspace's counts)
   const osPoamEntries = useMemo(() => (osLifecyclePoam ? osLifecyclePoamEntries(osLifecyclePoam, activeFramework) : []), [osLifecyclePoam, activeFramework]);
 
@@ -814,12 +817,18 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1" aria-label={`${sub.title}: diagrams`}>
                                 {sub.figures.map((fig, fIdx) => {
                                   const fv = diagramFigureView(fig, sspDiagramImages.images, sspDiagramImages.status);
+                                  const viewId = fv.viewId !== null && state.evidenceIndex.some((e) => e.id === fv.viewId) ? fv.viewId : null;
                                   return (
                                     <li key={fIdx}>
                                       <figure className="rounded-lg border border-slate-800 bg-slate-900 p-2 space-y-1.5">
                                         {fv.imageSrc && <img src={fv.imageSrc} alt={fv.alt} className="max-h-48 w-full object-contain rounded bg-white" />}
                                         {fv.placeholder && <p className="text-xs text-slate-400">{fv.placeholder}</p>}
                                         <figcaption className="text-xs text-slate-300"><span className="font-semibold text-white">{fv.caption}</span>{fv.detail && <span className="block text-slate-400 break-all">{fv.detail}</span>}</figcaption>
+                                        {viewId !== null && (
+                                          <button type="button" onClick={() => viewDiagram(viewId)} aria-label={fv.viewLabel} aria-haspopup="dialog" className={`${SMALL_BUTTON} inline-flex items-center gap-1.5`}>
+                                            <Eye className="w-3.5 h-3.5" aria-hidden="true" /><span>{SSP_DIAGRAMS_COPY.view}</span>
+                                          </button>
+                                        )}
                                       </figure>
                                     </li>
                                   );
