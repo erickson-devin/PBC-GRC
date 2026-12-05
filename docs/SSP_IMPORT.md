@@ -120,7 +120,14 @@ instead of failing.
    checklist now shows (see `docs/ASSESSMENT_PROGRAMS.md`, "CMMC assessment objectives"), so for CMMC controls the review
    screen and the control's import panel say so in a one-line caption. Each objective also shows the checklist letter that has
    the same wording, or says that none does; this is worked out when the screen is shown, so it applies to imports already
-   analysed. Moving the analysis itself to the guide's objectives waits until it can be measured with a model.
+   analysed. Analysing against the guide's own objectives instead exists as a switch, `SSP_AI_GAP_OBJECTIVES=guide`, and is off
+   by default: with it unset the analysis is exactly as described above. With it on, new imports compare the document with the
+   guide's objectives (Level 2: 320 per full analysis instead of 179, so about 79% more model calls in extractive mode), the
+   letters match the checklist, and the caption is not shown for those imports. Retrieval, the candidates and the confidence
+   floor do not read the objectives and do not change. Moving the default waits until it has been measured with a model:
+   `npx tsx scripts/sspGapObjectivesMeasure.ts offline` prints the objective counts of both sources and checks that nothing
+   but the gap step differs, and `npx tsx scripts/sspGapObjectivesMeasure.ts model <synthetic.txt> <L1|L2>` runs both sources
+   against the local Ollama and prints counts only (never document text). Use a synthetic, non-CUI document.
 
 The model has no tools and no network, and the document is passed as delimited data with an instruction to ignore anything in it
 that looks like an instruction. Whatever a document says, an AI suggestion cannot reach the review screen without a verified
@@ -168,6 +175,7 @@ The defaults are tuned for a small model such as Llama 3.2 3B with a 4096-token 
 | `SSP_AI_RETRIEVAL_MIN_SCORE` | 9 | minimum keyword score to be offered |
 | `SSP_AI_MIN_CONFIDENCE` | 0.5 | suggestions below this are discarded |
 | `SSP_AI_GAP_MODE` | extractive | `narrative` lets the model write the comparison itself: for 8B and larger |
+| `SSP_AI_GAP_OBJECTIVES` | (unset) | `guide` compares CMMC controls with the CMMC Assessment Guide's objectives instead of the 800-171A registry's (more model calls); anything else keeps the registry |
 
 Raise the first two and lower the confidence floor if a larger model misses real controls; the review screen's "discarded"
 count (and the reasons, kept with each import's statistics) shows what the filters are removing.

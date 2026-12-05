@@ -3,6 +3,7 @@ import { NIST_800_171A_REGISTRY } from '../../src/data/frameworks/assessmentObje
 import '../../src/data/frameworks/nist80053/objectivesNode'; // loads the SP 800-53A objectives
 import { nist80053GapObjectives } from '../../src/data/frameworks/nist80053/objectives';
 import { collapseTags } from '../../src/data/frameworks/parameters';
+import { cmmcNumberOf, guideObjectives } from '../../src/data/cmmcGuide/guide';
 import { groundQuote } from './grounding';
 import { numberOf } from './controlMapper';
 import { OllamaError, type OllamaClient } from './ollama';
@@ -37,6 +38,12 @@ export function objectivesFor(controlId: string, framework: SspImportFramework):
     // SP 800-53A: one objective per top-level item of the control, its organization-defined parameters written as plain words
     const official = nist80053GapObjectives(controlId).map((o) => ({ letter: o.letter, text: collapseTags(o.text).replace(/\s+/g, ' ').trim() }));
     if (official.length > 0) return official;
+  }
+  if ((framework === 'CMMC_L1' || framework === 'CMMC_L2') && process.env.SSP_AI_GAP_OBJECTIVES?.trim().toLowerCase() === 'guide') {
+    // opt-in (#284): the CMMC Assessment Guide's own objectives, so the letters match the checklist a person marks
+    const guideNumber = cmmcNumberOf(controlId);
+    const fromGuide = guideNumber ? guideObjectives(guideNumber, framework).map(({ letter, text }) => ({ letter, text })) : [];
+    if (fromGuide.length > 0) return fromGuide;
   }
   const number = numberOf(controlId);
   const official = number ? NIST_800_171A_REGISTRY[number]?.objectives : undefined;

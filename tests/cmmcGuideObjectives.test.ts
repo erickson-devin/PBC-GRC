@@ -6,7 +6,7 @@ import { CMMC_L1_GUIDE, CMMC_L2_GUIDE, CMMC_OBJECTIVE_CATALOG_REV, cmmcGuideTitl
 import { sspRequirementLine } from '../src/data/ssp/requirementLine';
 import { cmmcCarryOver, cmmcCascadeLetters, cmmcCascadeSource, getControlObjectives, legacyObjectives, level2TemplateWording, normalizeObjectiveText, starterTemplateVariants } from '../src/data/cmmcGuide/objectives';
 import { controlStatusAfterCatalogUpdate, migrateCachedObjectives, objectiveStatusAfterCatalogUpdate } from '../src/data/cmmcGuide/migration';
-import { checklistLetterOf, uncoveredChecklistLetters, uncoveredChecklistText } from '../src/data/cmmcGuide/importLetters';
+import { checklistLetterOf, importLettersDiffer, uncoveredChecklistLetters, uncoveredChecklistText } from '../src/data/cmmcGuide/importLetters';
 import { validateGuideData } from '../src/data/cmmcGuide/validate';
 import type { L1GuideFile, L2GuideFile } from '../src/data/cmmcGuide/validate';
 import { buildGuideFiles, parseGuideLines } from '../scripts/generateCmmcObjectives';
@@ -402,11 +402,20 @@ const readSrc = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf
 const panelSrc = readSrc('src/components/matrix/ImportAnalysisPanel.tsx');
 const viewSrc = readSrc('src/components/sspImport/SspImportView.tsx');
 assert(panelSrc.includes('can differ from the CMMC Assessment Guide checklist below'), 'the panel explains why the letters can differ');
-assert(/checklistLetterOf\(controlId, staged\.framework, o\.text\)/.test(panelSrc) && /cmmcNumberOf\(controlId\)/.test(panelSrc), 'the panel matches by wording and shows the caption for CMMC controls only');
+assert(/checklistLetterOf\(controlId, staged\.framework, o\.text\)/.test(panelSrc) && /importLettersDiffer\(controlId, staged\.framework, objectives\)/.test(panelSrc), 'the panel matches by wording and shows the caption only when the letters can differ');
 assert(panelSrc.includes('Mark each objective below yourself.'), 'the panel keeps its closing line');
 assert(/checklistLetterOf\(current\.controlId, current\.framework, o\.text\)/.test(viewSrc) && viewSrc.includes('can differ from the control\'s objective checklist (CMMC Assessment Guide)'), 'the review screen matches by wording and explains why the letters can differ');
 assert([panelSrc, viewSrc].every((s) => s.includes('(not worded like a checklist objective)') && s.includes('(checklist [')), 'both screens carry the two per-objective notes');
 assert([panelSrc, viewSrc].every((s) => s.includes('uncoveredChecklistLetters(') && s.includes('uncoveredChecklistText(')), 'both screens show the checklist objectives the import did not compare');
+
+// #284: the caption is for imports whose letters can differ from the checklist's (registry objectives), not for ones analysed against the guide
+const guide313Objs = guideObjectives('3.1.3', 'CMMC_L2').map(({ letter, text }) => ({ letter, text }));
+const reg313Objs = reg313.map((o) => ({ letter: o.letter.toLowerCase(), text: o.text }));
+assert(importLettersDiffer('AC.L2-3.1.3', 'CMMC_L2', reg313Objs) === true, 'importLettersDiffer: the registry 3.1.3 objectives differ from the checklist');
+assert(guide313Objs.length > 0 && importLettersDiffer('AC.L2-3.1.3', 'CMMC_L2', guide313Objs) === false, 'importLettersDiffer: the guide 3.1.3 objectives do not');
+assert(importLettersDiffer('AC.L1-3.1.1', 'CMMC_L1', guideObjectives('3.1.1', 'CMMC_L1')) === false, 'importLettersDiffer: the Level 1 guide objectives do not');
+assert(importLettersDiffer('AC-2', 'NIST_800_53_REV5', [{ letter: 'a', text: 'x' }]) === false && importLettersDiffer('AC.L2-3.1.3', 'CMMC_L2', []) === false, 'importLettersDiffer: false for a control that is not a CMMC requirement and for no objectives');
+assert([panelSrc, viewSrc].every((s) => s.includes('importLettersDiffer(')), 'both screens gate the caption on importLettersDiffer');
 
 // ── #322: the SSP prints the guide's requirement text, not the catalog's paraphrase ──
 console.log('--- Requirement text (#322) ---');

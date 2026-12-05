@@ -131,6 +131,7 @@ services:
       SSP_AI_RETRIEVAL_MIN_SCORE: ${SSP_AI_RETRIEVAL_MIN_SCORE:-}
       SSP_AI_MIN_CONFIDENCE: ${SSP_AI_MIN_CONFIDENCE:-}
       SSP_AI_GAP_MODE: ${SSP_AI_GAP_MODE:-}
+      SSP_AI_GAP_OBJECTIVES: ${SSP_AI_GAP_OBJECTIVES:-}
       # Vulnerability management ingest (docs/VULNERABILITY_MANAGEMENT.md); empty means the built-in default. Compose passes no env_file, so list each one.
       TRUST_PROXY: ${TRUST_PROXY:-}
       # true: plain-HTTP requests are refused (403 tls_required on /api, 301 to https:// for pages). Needs TRUST_PROXY. It answers before the VM routes' own vm_insecure_transport check, so REQUIRE_TLS wins.
