@@ -88,6 +88,11 @@ import { ConfirmDeleteEvidenceDialog } from '../common/ConfirmDeleteEvidenceDial
 import { AssignControl } from '../assignments/AssignControl';
 import { useAssignControlProps } from '../assignments/useAssignControlProps';
 import { ASSIGNMENT_TEXT } from '../../data/assignments/assignmentsUiView';
+import { lazyScreen } from '../common/LazyScreen';
+
+// The Add vendor form is loaded only when a provider is added from a responsibility editor
+const LazyVendorDialog = lazyScreen(() => import('../inventory/VendorDialog').then((m) => m.VendorDialog), { name: 'Add vendor', kind: 'dialog' });
+
 const CONTROL_STATUS_OPTIONS: { id: ControlStatus; active: string }[] = [
   { id: 'NOT_STARTED', active: 'bg-slate-800 text-white border-slate-600' },
   { id: 'IN_PROGRESS', active: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
@@ -203,7 +208,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
   // Escape is handled by the shared <DialogOverlay> (top-most dialog only), not by a window listener here
 
   // Moving to another control, tenant or program closes a pending confirmation
-  useEffect(() => { setPendingDelete(null); }, [activeId, currentTenant?.id, activeProgram?.id]);
+  useEffect(() => { setPendingDelete(null); setAddProvider(null); }, [activeId, currentTenant?.id, activeProgram?.id]);
 
   // Tab sync: reset to 'objectives' if the inspected control is not a -1 policy control
   useEffect(() => {
@@ -265,6 +270,9 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
   // Service providers for the objectives' responsibility labels and the SSP preview (#252); a browser-only organization has none
   const vendorReg = useVendorRegister();
   const providerNames = React.useMemo(() => providerNameMap(vendorReg.vendors), [vendorReg.vendors]);
+  // "Add a provider" from a responsibility editor: the Add vendor form stacked over this dialog; `done` hands the new vendor's id back to the editor
+  const [addProvider, setAddProvider] = useState<{ key: number; done: (id: string | null) => void } | null>(null);
+  const addedIdRef = useRef<string | null>(null);
 
   // Guard return ONLY AFTER all useState, useContext, useMemo, and useEffect hooks have been unconditionally initialized
   if (!activeId || !control) return null;
@@ -796,7 +804,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                 </p>
               )}
               <ImportAnalysisPanel controlId={control.id} tenantId={currentTenant.id} programId={activeProgram?.id ?? null} />
-              <ObjectiveChecklist controlId={control.id} focusObjective={focusObjective && focusObjective.controlId === control.id ? focusObjective : null} onFocusHandled={clearFocusObjective} providers={vendorReg.vendors} providerStatus={vendorReg.status} />
+              <ObjectiveChecklist controlId={control.id} focusObjective={focusObjective && focusObjective.controlId === control.id ? focusObjective : null} onFocusHandled={clearFocusObjective} providers={vendorReg.vendors} providerStatus={vendorReg.status} onAddProvider={vendorReg.canEdit ? (done) => { addedIdRef.current = null; setAddProvider({ key: Date.now(), done }); } : undefined} />
             </div>
           )}
 
@@ -1534,6 +1542,19 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
             onConfirm={() => removeEvidence(pendingDelete.id)}
             onClose={() => setPendingDelete(null)}
             onDeleted={() => requestAnimationFrame(() => evidenceTabRef.current?.focus())}
+          />
+        )}
+
+        {/* Add vendor: stacked over this dialog (z-[60]); rendered here, not inside the responsibility editor, so its keys never reach the editor */}
+        {addProvider && (
+          <LazyVendorDialog
+            key={addProvider.key}
+            stacked
+            initial={null}
+            toolNames={[]}
+            latest={(id) => vendorReg.vendors.find((v) => v.id === id) ?? null}
+            onSave={async (input) => { const v = await vendorReg.create(input); addedIdRef.current = v.id; }}
+            onClose={() => { const done = addProvider.done; setAddProvider(null); done(addedIdRef.current); }}
           />
         )}
       </div>

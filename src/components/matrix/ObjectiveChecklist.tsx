@@ -14,6 +14,7 @@ import {
   Sliders,
   RefreshCw,
   Loader2,
+  Lock,
   type LucideIcon,
 } from 'lucide-react';
 import { useAssessment } from '../../context/AssessmentContext';
@@ -37,6 +38,7 @@ import { RESPONSIBILITY_TEXT, type ProviderListStatus } from '../../data/objecti
 import { useUnsavedTextProvider } from '../../hooks/useUnsavedTextProvider';
 import { unsavedObjectiveDrafts } from '../../services/unsavedText';
 import { isR3ControlId } from '../../data/frameworkCopy/copyView';
+import { OBJECTIVE_STATUS_ARCHIVED } from '../../data/controlDialogView';
 
 const OBJECTIVE_STATUS_OPTIONS: { id: ObjectiveStatus; icon: LucideIcon; active: string; short?: string }[] = [
   { id: 'MET', icon: CheckCircle2, active: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
@@ -54,6 +56,8 @@ interface ObjectiveChecklistProps {
   /** The vendor register's entries, for the objectives' service provider choice (#252). */
   providers: ReadonlyArray<{ id: string; name: string }>;
   providerStatus: ProviderListStatus;
+  /** Opens "add a provider" over the control dialog; `done` gets the new vendor's id, or null when cancelled. */
+  onAddProvider?: (done: (id: string | null) => void) => void;
 }
 
 export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
@@ -63,6 +67,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
   onFocusHandled,
   providers,
   providerStatus,
+  onAddProvider,
 }) => {
   const {
     state,
@@ -82,6 +87,9 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
   // Objective status, narratives and evidence links of a server-backed tenant live on the server: no editing until they are loaded
   const { canEdit: roleCanEdit, currentTenant, activeFramework, activeProgram } = useTenant();
   const canEdit = roleCanEdit && notesEditable;
+  // An archived program is read-only: statuses and starter templates are locked (the server refuses them too)
+  const statusLocked = Boolean(activeProgram?.archived);
+  const lockNoteId = useId();
   const providerNames = useMemo(() => providerNameMap(providers), [providers]);
 
   // Retrieve objectives for this control
@@ -245,7 +253,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
   };
 
   const handleStatusClick = (obj: AssessmentObjective, status: ObjectiveStatus) => {
-    if (!canEdit) return;
+    if (!canEdit || statusLocked) return;
     if (status === 'NOT_APPLICABLE') {
       // The objective's narrative is the reason it does not apply (the SSP prints it): ask for it before saving anything
       setNaDialog({ objId: obj.id, text: notApplicableReasonDraft(obj, editingNarratives[obj.id], starterTexts(obj)), touched: false });
@@ -264,7 +272,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
       return;
     }
     setNaDialog(null);
-    if (!canEdit) return;
+    if (!canEdit || statusLocked) return;
     updateObjectiveStatus(obj.id, 'NOT_APPLICABLE', dialog.text.trim());
     // The box keeps the reason: once saved it equals the stored narrative (no longer a draft); if the save fails it stays on screen for Retry
     const reason = dialog.text.trim();
@@ -277,7 +285,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
     ({ ...o, status: o.status === 'MET' || o.status === 'NOT_APPLICABLE' ? o.status : ('IN_PROGRESS' as ObjectiveStatus), implementationNarrative: o.prefilledTemplate });
 
   const handleApplyPrefilled = (obj: AssessmentObjective) => {
-    if (!canEdit || !hasTemplate(obj)) return;
+    if (!canEdit || statusLocked || !hasTemplate(obj)) return;
     applyObjectivePrefilledNarrative(obj.id);
     setAppliedNoticeId(obj.id);
     setTimeout(() => setAppliedNoticeId(null), 2500);
@@ -301,7 +309,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
 
   // Always ask first: the fill writes draft wording, and may overwrite notes or narratives that already hold text
   const handleBulkApplyAll = () => {
-    if (!canEdit) return;
+    if (!canEdit || statusLocked) return;
     const plan = planConfirmAll(objectives, state.controls[controlId]?.implementationNotes ?? '', hasTemplate, !objectiveNarrativesInSsp(controlId, activeFramework));
     if (plan.filled.length === 0) return;
     // Starter text is a draft: the fill is always confirmed, never applied straight from the button
@@ -311,7 +319,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
   const handleConfirmReplace = () => {
     const plan = pendingPlan;
     setPendingPlan(null);
-    if (!canEdit || !plan) return;
+    if (!canEdit || statusLocked || !plan) return;
     applyAll(plan);
   };
 
@@ -357,6 +365,12 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
       {roleCanEdit && !notesEditable && (
         <p role="status" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           Objectives are not loaded from the server, so they cannot be edited right now.
+        </p>
+      )}
+      {canEdit && statusLocked && (
+        <p id={lockNoteId} role="status" className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
+          <Lock className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+          {OBJECTIVE_STATUS_ARCHIVED}
         </p>
       )}
       {/* ── Top Rollup Summary & Quick Actions ── */}
@@ -423,8 +437,9 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
             <button
               type="button"
               onClick={handleBulkApplyAll}
-              disabled={!canEdit}
-              className="btn-accent flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs"
+              disabled={!canEdit || statusLocked}
+              aria-describedby={statusLocked ? lockNoteId : undefined}
+              className="btn-accent flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs disabled:opacity-50 disabled:cursor-not-allowed"
               title="Writes the starter template of each objective that has one and sets those objectives to In progress. Review each one, then mark it Met yourself. Objectives without a template are left as they are."
             >
               <FileText className="w-4 h-4 text-cyan-300" aria-hidden="true" />
@@ -633,7 +648,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
                 </div>
 
                 {/* Status Toggle Buttons: toggle buttons (aria-pressed), not a radiogroup, because every choice saves */}
-                {canEdit ? (
+                {canEdit && !statusLocked ? (
                   <div role="group" aria-label={`Status of objective [${shownLetter(obj.letter)}]`} className="flex flex-wrap items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0 self-start">
                     {OBJECTIVE_STATUS_OPTIONS.map((s) => {
                       const isSelected = obj.status === s.id;
@@ -676,6 +691,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
                   canEdit={canEdit}
                   lockedReason={activeProgram?.archived ? RESPONSIBILITY_TEXT.archived : null}
                   onSave={(r, p) => updateObjectiveResponsibility(obj.id, r, p)}
+                  onAddProvider={onAddProvider}
                 />
               </div>
               {saveView && (
@@ -739,7 +755,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
                       <button
                         type="button"
                         onClick={() => handleApplyPrefilled(obj)}
-                        disabled={!canEdit}
+                        disabled={!canEdit || statusLocked}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 hover:border-cyan-400 disabled:opacity-50 shrink-0 shadow-sm"
                       >
                         <Check className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
@@ -856,7 +872,7 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
                     <button
                       type="button"
                       onClick={() => handleApplyPrefilled(obj)}
-                      disabled={!canEdit}
+                      disabled={!canEdit || statusLocked}
                       className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-semibold transition-colors disabled:opacity-50"
                     >
                       <FileText className="w-3 h-3" aria-hidden="true" />

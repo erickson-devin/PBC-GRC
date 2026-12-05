@@ -52,7 +52,8 @@ export function poamPointerText(stored: ControlStatus, poamPermitted: boolean): 
   return poamPermitted ? base : `${base} This framework allows no open POA&M items at assessment.`;
 }
 
-export const CONTROL_READ_ONLY_NOTE = 'Your role can read this control but not change it. A Tenant Owner or Admin can make changes.';
+export const OBJECTIVE_STATUS_ARCHIVED = 'This program is archived. Restore it on the Programs page to change objective statuses or use starter templates.';
+export const CONTROL_READ_ONLY_NOTE ='Your role can read this control but not change it. A Tenant Owner or Admin can make changes.';
 
 const GENERIC_TITLE = 'Assessment method: all objectives must be satisfied for overall control compliance.';
 

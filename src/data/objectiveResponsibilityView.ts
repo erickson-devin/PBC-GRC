@@ -7,6 +7,8 @@ import { RESPONSIBILITY_LABELS, responsibilityOf } from './objectiveResponsibili
 /** Same union as VendorRegisterStatus (in useVendorRegister); redeclared so this module imports no hook. */
 export type ProviderListStatus = 'unsupported' | 'loading' | 'ready' | 'error';
 
+export type ProviderNoteKind = 'browserOnly' | 'loading' | 'error' | 'noVendors' | 'noProvider';
+
 export const RESPONSIBILITY_CHOICES: readonly ObjectiveResponsibility[] = ['OWN', 'SHARED', 'INHERITED'];
 
 export const RESPONSIBILITY_TEXT = {
@@ -21,6 +23,7 @@ export const RESPONSIBILITY_TEXT = {
   vendorsError: 'The vendor register could not be loaded, so no provider can be chosen right now. The label can still be saved.',
   notApplicable: 'Responsibility is not counted while this objective is Not applicable.',
   archived: 'This program is archived. Restore it to change the responsibility.',
+  addProvider: 'Add a provider to the vendor register',
 } as const;
 
 export const RESPONSIBILITY_OPTION_TEXT: Record<ObjectiveResponsibility, string> = {
@@ -75,12 +78,17 @@ export function providerDraftOf(o: Pick<AssessmentObjective, 'providerVendorId'>
 }
 
 /** The line under the editor about the provider, or null when there is nothing to say. */
-export function providerPickerNote(status: ProviderListStatus, vendorCount: number, draftProvider: string): { text: string; alert: boolean } | null {
-  if (status === 'unsupported') return { text: RESPONSIBILITY_TEXT.browserOnly, alert: false };
-  if (status === 'loading') return { text: RESPONSIBILITY_TEXT.vendorsLoading, alert: false };
-  if (status === 'error') return { text: RESPONSIBILITY_TEXT.vendorsError, alert: true };
-  if (vendorCount === 0) return { text: RESPONSIBILITY_TEXT.noVendors, alert: false };
-  return draftProvider ? null : { text: RESPONSIBILITY_TEXT.noProviderHint, alert: false };
+export function providerPickerNote(status: ProviderListStatus, vendorCount: number, draftProvider: string): { text: string; alert: boolean; kind: ProviderNoteKind } | null {
+  if (status === 'unsupported') return { text: RESPONSIBILITY_TEXT.browserOnly, alert: false, kind: 'browserOnly' };
+  if (status === 'loading') return { text: RESPONSIBILITY_TEXT.vendorsLoading, alert: false, kind: 'loading' };
+  if (status === 'error') return { text: RESPONSIBILITY_TEXT.vendorsError, alert: true, kind: 'error' };
+  if (vendorCount === 0) return { text: RESPONSIBILITY_TEXT.noVendors, alert: false, kind: 'noVendors' };
+  return draftProvider ? null : { text: RESPONSIBILITY_TEXT.noProviderHint, alert: false, kind: 'noProvider' };
+}
+
+/** The polite live-region text after a provider was added from the editor. */
+export function providerAddedAnnouncement(name: string): string {
+  return `${name.trim() || 'The new vendor'} was added to the vendor register and chosen as the provider. Select Save to keep the label.`;
 }
 
 /** What Save sends: Own never carries a provider, and an empty choice is no provider. */

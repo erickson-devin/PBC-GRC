@@ -10,6 +10,7 @@ import {
   RESPONSIBILITY_TEXT,
   providerDraftOf,
   providerOptions,
+  providerAddedAnnouncement,
   providerPickerNote,
   responsibilityAnnouncement,
   responsibilityChip,
@@ -30,6 +31,8 @@ interface ObjectiveResponsibilityControlProps {
   /** Why the label cannot be changed (an archived program), or null. */
   lockedReason: string | null;
   onSave: (r: ObjectiveResponsibility, providerVendorId: string | null) => void;
+  /** Opens "add a provider" without leaving the dialog; `done` gets the new vendor's id, or null when it was cancelled. */
+  onAddProvider?: (done: (vendorId: string | null) => void) => void;
 }
 
 // Away from the status colours (emerald, rose, amber, slate) and from the violet of AI output
@@ -46,13 +49,17 @@ const SELECT_CLASS = 'bg-slate-800/80 border border-slate-700 rounded-lg px-2.5 
  * arrow key, so it never saves on change). Props only. A label: saving it never changes the objective's status.
  */
 export const ObjectiveResponsibilityControl: React.FC<ObjectiveResponsibilityControlProps> = ({
-  objective, letterLabel, targetLabel, providers, providerNames, providerStatus, canEdit, lockedReason, onSave,
+  objective, letterLabel, targetLabel, providers, providerNames, providerStatus, canEdit, lockedReason, onSave, onAddProvider,
 }) => {
   const labelId = useId();
   const rId = useId();
   const pId = useId();
   const helpId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const providerRef = useRef<HTMLSelectElement>(null);
+  // the names as of the latest render: the add-provider callback runs after the register has reloaded
+  const namesRef = useRef(providerNames);
+  namesRef.current = providerNames;
   const [editing, setEditing] = useState(false);
   const [draftR, setDraftR] = useState<ObjectiveResponsibility>('OWN');
   const [draftP, setDraftP] = useState('');
@@ -117,7 +124,7 @@ export const ObjectiveResponsibilityControl: React.FC<ObjectiveResponsibilityCon
           {draftR !== 'OWN' && providerStatus === 'ready' && providers.length > 0 && (
             <>
               <label htmlFor={pId} className="sr-only">{`Service provider for ${targetLabel}`}</label>
-              <select id={pId} value={draftP} onChange={(e) => setDraftP(e.target.value)} className={SELECT_CLASS}>
+              <select id={pId} ref={providerRef} value={draftP} onChange={(e) => setDraftP(e.target.value)} className={SELECT_CLASS}>
                 <option value="">{RESPONSIBILITY_TEXT.providerNone}</option>
                 {providerOptions(providers).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
@@ -128,7 +135,22 @@ export const ObjectiveResponsibilityControl: React.FC<ObjectiveResponsibilityCon
         </div>
       )}
       {editing && <p id={helpId} className="text-[11px] text-slate-400">{RESPONSIBILITY_HELP[draftR]} {RESPONSIBILITY_TEXT.labelOnly}</p>}
-      {editing && draftR !== 'OWN' && note && (note.alert ? <ErrorNotice message={note.text} /> : <p className="text-[11px] text-slate-400">{note.text}</p>)}
+      {editing && draftR !== 'OWN' && note && (note.alert ? <ErrorNotice message={note.text} /> : note.kind === 'noVendors' && onAddProvider ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-[11px] text-slate-400">{note.text}</p>
+          <button
+            type="button"
+            onClick={() => onAddProvider((id) => {
+              if (!id) return;
+              setDraftP(id);
+              requestAnimationFrame(() => { setAnnounce(providerAddedAnnouncement(namesRef.current[id] ?? '')); providerRef.current?.focus(); });
+            })}
+            className="px-2 py-0.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-semibold text-cyan-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+          >
+            {RESPONSIBILITY_TEXT.addProvider}
+          </button>
+        </div>
+      ) : <p className="text-[11px] text-slate-400">{note.text}</p>)}
       {!editing && na && <p className="text-[11px] text-slate-400">{RESPONSIBILITY_TEXT.notApplicable}</p>}
       {!editing && canEdit && lockedReason && <p className="text-[11px] text-slate-400">{lockedReason}</p>}
       <span role="status" aria-live="polite" className="sr-only">{announce}</span>

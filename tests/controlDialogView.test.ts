@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   CONTROL_READ_ONLY_NOTE,
+  OBJECTIVE_STATUS_ARCHIVED,
   assessmentMethodBanner,
   metWithOpenParametersWarning,
   parameterCounts,
@@ -68,6 +69,7 @@ assert(poamPointerText('NOT_MET', false)?.endsWith('allows no open POA&M items a
 
 console.log('--- Read-only note ---');
 assert(!CONTROL_READ_ONLY_NOTE.includes('—') && !CONTROL_READ_ONLY_NOTE.includes('–'), 'R1 the read-only note has no em dash');
+assert(OBJECTIVE_STATUS_ARCHIVED === 'This program is archived. Restore it on the Programs page to change objective statuses or use starter templates.', 'R2 the archived-program status note');
 
 console.log('--- Assessment method banner ---');
 const b1 = assessmentMethodBanner('CMMC_L1', 'CMMC_L1');
