@@ -49,7 +49,9 @@ export interface UploadSelection {
  */
 export function objectivesToUpload(
   objectives: Record<string, AssessmentObjective> | undefined,
-  isKnownControl?: (controlId: string) => boolean
+  isKnownControl?: (controlId: string) => boolean,
+  /** Objective id to vendor id of the register, from `resolveBackupProviders` (a backup restore). Without it the provider never goes. */
+  providerFor?: Readonly<Record<string, string>>
 ): UploadSelection {
   const items: ObjectiveInput[] = [];
   const unsendable: string[] = [];
@@ -73,8 +75,11 @@ export function objectivesToUpload(
       narrative,
       linkedEvidenceIds: links.slice(0, MAX_OBJECTIVE_EVIDENCE_LINKS),
     };
-    // The label goes only when the cached objective has one (an older backup never overwrites the server's); the provider id never goes
+    // The label goes only when the cached objective has one (an older backup never overwrites the server's); the provider id goes only
+    // when the caller resolved one against the vendor register (a backup restore), for a Shared or Inherited label
     if (o.responsibility !== undefined && isObjectiveResponsibility(o.responsibility)) input.responsibility = o.responsibility;
+    const provider = providerFor?.[id];
+    if (provider && (input.responsibility === 'SHARED' || input.responsibility === 'INHERITED')) input.providerVendorId = provider;
     if (validateObjectiveInput(input) !== null) {
       if (narrative.trim() !== '') unsendable.push(id);
       else skipped++;
@@ -83,6 +88,66 @@ export function objectivesToUpload(
     items.push(input);
   }
   return { items, unsendable, skipped };
+}
+
+/** The labelled (Shared or Inherited) objectives that name a provider: objective id to vendor id. */
+function providerRefs(objectives: Record<string, AssessmentObjective> | undefined): [string, string][] {
+  const out: [string, string][] = [];
+  for (const [id, o] of Object.entries(objectives ?? {})) {
+    if (!o || typeof o !== 'object') continue;
+    const r = responsibilityOf(o);
+    if (r !== 'OWN' && typeof o.providerVendorId === 'string' && o.providerVendorId !== '') out.push([id, o.providerVendorId]);
+  }
+  return out;
+}
+
+/**
+ * The names a JSON backup carries for the vendor ids its objectives reference (vendor id to name), so a restore into another
+ * organization can find the provider again. Only the referenced ids; empty when there are none.
+ */
+export function backupProviderNames(
+  objectives: Record<string, AssessmentObjective> | undefined,
+  vendors: readonly { id: string; name: string }[]
+): Record<string, string> {
+  const byId = new Map(vendors.map((v) => [v.id, v.name]));
+  const out: Record<string, string> = {};
+  for (const [, vendorId] of providerRefs(objectives)) {
+    const name = byId.get(vendorId);
+    if (name) out[vendorId] = name;
+  }
+  return out;
+}
+
+const normalizeVendorName = (s: string): string => s.trim().toLowerCase();
+
+/**
+ * Which provider a restored objective gets (objective id to vendor id). The cached id stands when the register still holds it;
+ * otherwise the backup's name for that id must match exactly one register name (trimmed, case-insensitive). No match, or an
+ * ambiguous one, gives no entry: the label is restored without a provider. Own objectives never get one.
+ */
+export function resolveBackupProviders(
+  objectives: Record<string, AssessmentObjective> | undefined,
+  backupNames: Readonly<Record<string, string>> | undefined,
+  vendors: readonly { id: string; name: string }[]
+): Record<string, string> {
+  const ids = new Set(vendors.map((v) => v.id));
+  const byName = new Map<string, string[]>();
+  for (const v of vendors) {
+    const key = normalizeVendorName(v.name);
+    byName.set(key, [...(byName.get(key) ?? []), v.id]);
+  }
+  const out: Record<string, string> = {};
+  for (const [id, vendorId] of providerRefs(objectives)) {
+    if (ids.has(vendorId)) {
+      out[id] = vendorId;
+      continue;
+    }
+    const name = backupNames && Object.prototype.hasOwnProperty.call(backupNames, vendorId) ? backupNames[vendorId] : undefined;
+    if (typeof name !== 'string' || name.trim() === '') continue;
+    const matches = byName.get(normalizeVendorName(name)) ?? [];
+    if (matches.length === 1) out[id] = matches[0];
+  }
+  return out;
 }
 
 /** Only a narrative conflict is worth a human's time: a non-empty cached text that differs from the server's (a missing server record counts as a difference). */

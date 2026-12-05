@@ -20,6 +20,9 @@ import { computeDomainStats } from '../src/data/frameworks/domainStats';
 import { SprsGoalCard } from '../src/components/dashboard/SprsGoalCard';
 import { PoamTargetCard } from '../src/components/dashboard/PoamTargetCard';
 import { DomainStatusChart } from '../src/components/dashboard/DomainStatusChart';
+import { InheritanceBreakdownSection } from '../src/components/dashboard/InheritanceBreakdownSection';
+import { inheritanceView } from '../src/data/dashboard/inheritanceView';
+import type { InheritanceCounts } from '../src/data/dashboard/inheritanceBreakdown';
 import type { SprsScoreResult } from '../src/types/audit';
 import type { PoamTargetSummary } from '../src/types/programSummary';
 
@@ -140,6 +143,30 @@ console.log('\n--- DU7: DomainStatusChart ---');
   assert(html.includes('repeating-linear-gradient'), 'DU7 patterns as well as colour');
   assert(html.includes('Objective inheritance') && html.includes('Evidence copied between frameworks is not inheritance') && html.includes('Counting objectives') && !html.includes('is not available yet'), 'DU7 the inheritance section replaces the note');
   assert(html.includes('1/4 met') && html.includes('1/1 met'), 'DU7 the met counts');
+}
+
+console.log('\n--- DU7b: inheritance rows open the matrix (#334) ---');
+{
+  const counts = (inherited: number, shared: number, own: number, notApplicable: number): InheritanceCounts => ({ inherited, shared, own, notApplicable, total: inherited + shared + own + notApplicable });
+  const domains = { AC: { name: 'Access Control' }, SC: { name: 'System Protection' } };
+  const view = inheritanceView({ ...counts(1, 1, 2, 0), byDomain: { AC: counts(1, 0, 1, 0), SC: counts(0, 0, 2, 0) }, withoutProvider: 1 }, domains);
+  const render = (onOpenRow?: (code: string) => void) => renderToStaticMarkup(React.createElement(InheritanceBreakdownSection, { view, onOpenRow }));
+  const withRows = render(() => {});
+  const acAt = withRows.indexOf('Access Control');
+  const acRow = withRows.slice(withRows.lastIndexOf('<li', acAt), withRows.indexOf('</li>', acAt));
+  const scAt = withRows.indexOf('System Protection');
+  const scRow = withRows.slice(withRows.lastIndexOf('<li', scAt), withRows.indexOf('</li>', scAt));
+  assert(acRow.includes('<button') && acRow.includes('aria-label="Access Control: 1 inherited, 0 shared, 1 own, 0 not applicable, of 2 objectives. Show the controls with shared or inherited objectives in the matrix"'), 'DU7b a domain with an inherited objective is a button with its text', acRow);
+  assert(!scRow.includes('<button') && scRow.includes('<li'), 'DU7b a domain with only Own objectives stays a plain row', scRow);
+  const listOf = (h: string) => h.slice(h.indexOf('<ul'), h.indexOf('</ul>'));
+  assert(!listOf(render()).includes('<button'), 'DU7b without onOpenRow no row is a button');
+  const co = read('src', 'components', 'dashboard', 'ComplianceOverview.tsx');
+  assert(
+    co.includes("onOpenInheritance={(code) => { setSelectedDomainFilter(code); setSelectedResponsibilityFilter('PROVIDER'); setSelectedStatusFilter('ALL'); setActiveTab('controls'); }}"),
+    'DU7b the dashboard row opens the domain filtered to Shared or inherited with the status filter reset'
+  );
+  const dsc = read('src', 'components', 'dashboard', 'DomainStatusChart.tsx');
+  assert(dsc.includes('onOpenRow={onOpenInheritance}'), 'DU7b the chart passes the handler to the section');
 }
 
 console.log('\n--- DU8: source rules ---');

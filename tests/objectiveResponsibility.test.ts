@@ -13,7 +13,8 @@ import { cmmcGuideLetter } from '../src/data/cmmcGuide/displayId';
 import { getControlObjectives } from '../src/data/cmmcGuide/objectives';
 import { cmmcNumberOf, guideObjectives } from '../src/data/cmmcGuide/guide';
 import { inheritanceDomainRows, inheritanceSummaryText, objectiveInheritanceBreakdown } from '../src/data/dashboard/inheritanceBreakdown';
-import { mergeServerObjectives, objectivesToUpload } from '../src/data/objectiveSync';
+import { backupProviderNames, mergeServerObjectives, objectivesToUpload, resolveBackupProviders } from '../src/data/objectiveSync';
+import { RESPONSIBILITY_FILTER_LABELS, RESPONSIBILITY_FILTER_OPTIONS, controlMatchesResponsibility } from '../src/data/matrixView';
 import { refusedMetControls } from '../src/data/cmmcGuide/controlStatusGuard';
 import { calculateControlRollup } from '../src/data/frameworks/assessmentObjectives';
 import { getFrameworkControls } from '../src/data/frameworks';
@@ -282,6 +283,48 @@ const merged = mergeServerObjectives({}, { 'AC.L2-3.1.1[a]': rec({ responsibilit
 assert(merged['AC.L2-3.1.1[a]'].responsibility === 'SHARED' && merged['AC.L2-3.1.1[a]'].providerVendorId === 'v1', 'O3a: the server record sets the label and provider');
 const mergedOld = mergeServerObjectives({}, { 'AC.L2-3.1.1[a]': { ...rec(), responsibility: undefined, providerVendorId: undefined } as unknown as ObjectiveRecord });
 assert(mergedOld['AC.L2-3.1.1[a]'].responsibility === 'OWN' && mergedOld['AC.L2-3.1.1[a]'].providerVendorId === null, 'O3b: a record without the fields becomes Own with no provider');
+
+console.log('--- Backup restore keeps the provider (#334) ---');
+const labelled = (id: string, over: Partial<AssessmentObjective>): [string, AssessmentObjective] => [id, cached({ id, responsibility: 'INHERITED', providerVendorId: 'v1', ...over })];
+const reg = (...v: [string, string][]) => v.map(([id, name]) => ({ id, name }));
+const br1 = resolveBackupProviders(Object.fromEntries([labelled('AC.L2-3.1.1[a]', { providerVendorId: 'obj1' })]), undefined, reg(['obj1', 'Acme Cloud']));
+assert(br1['AC.L2-3.1.1[a]'] === 'obj1' && Object.keys(br1).length === 1, 'BR1: a provider id that is in the register stays', br1);
+const br2 = resolveBackupProviders(Object.fromEntries([labelled('AC.L2-3.1.1[a]', { providerVendorId: 'gone' })]), { gone: 'Acme Cloud' }, reg(['v9', ' acme cloud ']));
+assert(br2['AC.L2-3.1.1[a]'] === 'v9', 'BR2: an id that is gone is found again by the backup name (trimmed, case-insensitive)', br2);
+const br3 = resolveBackupProviders(Object.fromEntries([labelled('AC.L2-3.1.1[a]', { providerVendorId: 'gone' })]), { gone: 'Acme Cloud' }, reg(['v8', 'Acme Cloud'], ['v9', 'ACME CLOUD ']));
+assert(Object.keys(br3).length === 0, 'BR3: two register entries with the same name give no provider', br3);
+const br4 = resolveBackupProviders(Object.fromEntries([labelled('AC.L2-3.1.1[a]', { providerVendorId: 'gone' })]), undefined, reg(['v9', 'Acme Cloud']));
+assert(Object.keys(br4).length === 0, 'BR4: no backup name and the id gone gives no provider', br4);
+const br5 = resolveBackupProviders(Object.fromEntries([labelled('AC.L2-3.1.1[a]', { responsibility: 'OWN', providerVendorId: 'obj1' })]), undefined, reg(['obj1', 'Acme Cloud']));
+assert(Object.keys(br5).length === 0, 'BR5: an Own objective gets no provider', br5);
+const br6 = objectivesToUpload({ 'AC.L2-3.1.1[a]': cached({ responsibility: 'INHERITED', providerVendorId: 'v1' }) }, undefined, { 'AC.L2-3.1.1[a]': 'v9' });
+assert(br6.items.length === 1 && br6.items[0].responsibility === 'INHERITED' && br6.items[0].providerVendorId === 'v9', 'BR6: the resolved provider goes up with its label', br6);
+const br6b = objectivesToUpload({ 'AC.L2-3.1.1[a]': cached({ status: 'MET' }) }, undefined, { 'AC.L2-3.1.1[a]': 'v9' });
+assert(br6b.items.length === 1 && !('providerVendorId' in br6b.items[0]), 'BR6b: a provider never goes without a Shared or Inherited label', br6b);
+assert(backupProviderNames(Object.fromEntries([labelled('AC.L2-3.1.1[a]', { providerVendorId: 'obj1' }), labelled('AC.L2-3.1.1[b]', { providerVendorId: 'unused2' })]), reg(['obj1', 'Acme Cloud'], ['other', 'Other'])).obj1 === 'Acme Cloud', 'BR6c: a backup names the vendors its objectives reference');
+assert(Object.keys(backupProviderNames(Object.fromEntries([labelled('AC.L2-3.1.1[a]', { responsibility: 'OWN', providerVendorId: null })]), reg(['obj1', 'Acme Cloud']))).length === 0, 'BR6d: nothing referenced gives no names');
+assert(
+  ctxSource.includes('delete imported.backupProviderNames') && ctxSource.includes('objectivesToUpload(imported.objectives, isKnownControl, ') && ctxSource.indexOf('delete imported.backupProviderNames') < ctxSource.indexOf('setState(imported)'),
+  'BR7: the restore removes the vendor names from the state before it is kept and passes the resolved providers to the upload'
+);
+const exportSlice = ctxSource.slice(ctxSource.indexOf('const exportAssessmentJSON'), ctxSource.indexOf('// Action: Export Markdown'));
+assert(!exportSlice.includes('recordAuditEvent(') && !exportSlice.includes('console.'), 'BR8: the export records no audit event and logs nothing');
+
+console.log('--- Responsibility filter of the matrix (#334) ---');
+const obj = (status: ObjectiveStatus, responsibility?: 'OWN' | 'SHARED' | 'INHERITED') => ({ status, ...(responsibility ? { responsibility } : {}) });
+assert(controlMatchesResponsibility([obj('MET', 'INHERITED')], 'PROVIDER') === true, 'RF1: an Inherited objective matches Shared or inherited');
+assert(controlMatchesResponsibility([obj('MET', 'SHARED')], 'PROVIDER') === true && controlMatchesResponsibility([obj('MET', 'SHARED')], 'SHARED') === true && controlMatchesResponsibility([obj('MET', 'SHARED')], 'INHERITED') === false, 'RF2: Shared matches Shared and Shared or inherited, not Inherited');
+assert(controlMatchesResponsibility([obj('NOT_APPLICABLE', 'INHERITED')], 'PROVIDER') === false, 'RF3: a Not applicable objective does not count');
+assert(controlMatchesResponsibility([obj('MET')], 'OWN') === true && controlMatchesResponsibility([obj('MET')], 'SHARED') === false && controlMatchesResponsibility([obj('MET')], 'ALL') === true, 'RF4: a missing label is Own');
+assert(controlMatchesResponsibility([obj('MET', 'OWN'), obj('IN_PROGRESS', 'SHARED')], 'PROVIDER') === true && controlMatchesResponsibility([obj('MET', 'OWN'), obj('IN_PROGRESS', 'SHARED')], 'OWN') === true, 'RF5: a control with mixed labels matches each label it has');
+assert(controlMatchesResponsibility([], 'ALL') === true && controlMatchesResponsibility([], 'OWN') === false, 'RF6: a control without objectives matches only All');
+assert(RESPONSIBILITY_FILTER_OPTIONS.join() === 'ALL,OWN,SHARED,INHERITED,PROVIDER' && RESPONSIBILITY_FILTER_LABELS.PROVIDER === 'Shared or inherited', 'RF7: the filter options and the label of the combined one');
+const matrixSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'dashboard', 'AssessmentMatrix.tsx'), 'utf8').replace(/\r\n/g, '\n');
+assert(
+  matrixSrc.includes('controlMatchesResponsibility(') && matrixSrc.includes("setSelectedResponsibilityFilter('ALL')") && matrixSrc.includes('disabled={!objectivesReady}') && matrixSrc.includes('objectivesReady && selectedResponsibilityFilter'),
+  'RF8: the matrix filters on the label once the objectives are ready, resets it with the others and disables the select until then'
+);
+assert(ctxSource.includes("setSelectedResponsibilityFilter('ALL');") && ctxSource.includes('selectedResponsibilityFilter,'), 'RF9: the context holds the filter and resets it on a tenant or program change');
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 process.exit(passed === total ? 0 : 1);

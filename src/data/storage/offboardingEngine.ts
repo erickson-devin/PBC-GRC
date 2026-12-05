@@ -66,6 +66,8 @@ export interface EnclaveHandoverPackage {
   };
   evidenceIndex: EvidenceItem[];
   auditLedger: AuditLogEntry[];
+  /** The Shared and Inherited objectives (#252) with their provider's name from the vendor register (null when none is chosen or the name is unknown). Own objectives are not listed. Absent when there are none. Inside the checksummed payload. */
+  objectiveResponsibilities?: { objectiveId: string; controlId: string; responsibility: 'SHARED' | 'INHERITED'; provider: string | null }[];
   /** Present when the package holds ONE program of the tenant (its controls, notes and evidence); absent for the tenant's default-program package. */
   program?: {
     id: string;
@@ -98,6 +100,8 @@ export interface HandoverOptions {
   sspProfile?: SspProfile;
   /** The program's recorded control POA&M fields (#304) by control id, so its SSP and POA&M matrix print the dates, owners, resources, plans and milestones. Without them they print as not recorded. */
   controlPoam?: Record<string, ControlPoamRecord>;
+  /** Vendor id to vendor name (#252), so the SSP and the package name the provider of a Shared or Inherited objective. Without it they say "an external service provider". */
+  providerNames?: Record<string, string>;
 }
 
 /** Thrown (and shown to the operator as is) when the evidence files cannot be cleared; it holds no tenant data. */
@@ -195,6 +199,7 @@ export async function generateEnclaveHandoverPackage(
       assetScope: assets ? summarizeScope(assets) : undefined,
       cryptoModules: assets ? collectFipsModules(assets) : undefined,
       ...(sspProfile ? { sspProfile } : {}),
+      ...(options.providerNames ? { providerNames: options.providerNames } : {}),
     },
     controls,
     controlsForReport,
@@ -205,6 +210,15 @@ export async function generateEnclaveHandoverPackage(
 
   // Generate structured POA&M entries
   const poamMatrix = generatePOAMEntries(controls, controlsForReport, objectivesForReport, program ? program.framework : primaryFw, options.controlPoam);
+
+  // The Shared and Inherited objectives with their provider's name (#252), in objective id order
+  const objectiveResponsibilities: NonNullable<EnclaveHandoverPackage['objectiveResponsibilities']> = [];
+  for (const o of Object.values(objectivesForReport ?? {})) {
+    if (o.responsibility !== 'SHARED' && o.responsibility !== 'INHERITED') continue;
+    const name = o.providerVendorId ? options.providerNames?.[o.providerVendorId]?.trim() : '';
+    objectiveResponsibilities.push({ objectiveId: o.id, controlId: o.controlId, responsibility: o.responsibility, provider: name || null });
+  }
+  objectiveResponsibilities.sort((a, b) => (a.objectiveId < b.objectiveId ? -1 : a.objectiveId > b.objectiveId ? 1 : 0));
 
   const now = new Date().toISOString();
   const rawPayload = {
@@ -243,6 +257,7 @@ export async function generateEnclaveHandoverPackage(
     },
     evidenceIndex: [...evidenceForPackage],
     auditLedger: ledger,
+    ...(objectiveResponsibilities.length > 0 ? { objectiveResponsibilities } : {}),
     ...(program
       ? {
           program: {

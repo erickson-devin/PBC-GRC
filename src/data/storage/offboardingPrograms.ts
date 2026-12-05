@@ -16,6 +16,7 @@ import type { AssessmentObjective } from '../../types/assessment';
 import type { ObjectiveRecord } from '../../types/controlObjectives';
 import { computeSha256, canonicalJson } from '../audit/auditLogger';
 import { boundaryAssets } from '../programAssets';
+import { providerNameMap } from '../objectiveResponsibility';
 import { generateEnclaveHandoverPackage, type EnclaveHandoverPackage } from './offboardingEngine';
 
 export type HandoverSelection = { kind: 'all' } | { kind: 'program'; programId: string };
@@ -31,6 +32,8 @@ export interface HandoverDeps {
   getSspMetadata?: (tenantId: string, programId: string) => Promise<{ metadata: SspMetadataFields | null }>;
   /** The program's objective answers (#293). Optional: a failure leaves the SSP with the control-level notes only, it does not reject the export. */
   getObjectives?: (tenantId: string, programId: string) => Promise<ObjectiveRecord[]>;
+  /** The tenant's vendor register (#252), once per export, so the SSP names the provider of a Shared or Inherited objective. Optional: a failure gives the generic wording ("an external service provider"), it does not reject the export. */
+  getVendors?: (tenantId: string) => Promise<{ id: string; name: string }[]>;
   /** The program's SSP profile (identifier, categorization, roles, maintenance). A failure rejects the export: never a package that silently states none. */
   getSspProfile?: (tenantId: string, programId: string) => Promise<{ profile: SspProfile | null }>;
   /** The program's recorded control POA&M fields (#304: dates, owners, resources, plans, milestones). A failure rejects the export: never a package that silently prints "Not recorded" for fields that exist. */
@@ -72,6 +75,15 @@ export async function buildProgramHandover(
   if (chosen.length === 0) throw new Error(selection.kind === 'all' ? 'The tenant has no programs to hand over' : 'Program not found');
 
   const single = selection.kind === 'program';
+  // The vendor register's names, once per export. Nothing in the failure is kept: the SSP then names "an external service provider".
+  let providerNames: Record<string, string> | undefined;
+  if (deps.getVendors) {
+    try {
+      providerNames = providerNameMap(await deps.getVendors(tenant.id));
+    } catch {
+      providerNames = undefined;
+    }
+  }
   const packages: EnclaveHandoverPackage[] = [];
   for (const program of chosen) {
     const list = await deps.getControls(tenant.id, program.id);
@@ -98,14 +110,14 @@ export async function buildProgramHandover(
           records.map((r) => [
             r.objectiveId,
             // The guide supplies the text, letter and starter template when the SSP is composed
-            { id: r.objectiveId, controlId: r.controlId, letter: '', text: '', status: r.status, prefilledTemplate: '', implementationNarrative: r.narrative, linkedEvidenceIds: r.linkedEvidenceIds, isAutoVerifiedByTelemetry: false } satisfies AssessmentObjective,
+            { id: r.objectiveId, controlId: r.controlId, letter: '', text: '', status: r.status, prefilledTemplate: '', implementationNarrative: r.narrative, linkedEvidenceIds: r.linkedEvidenceIds, isAutoVerifiedByTelemetry: false, responsibility: r.responsibility ?? 'OWN', providerVendorId: r.providerVendorId ?? null } satisfies AssessmentObjective,
           ])
         );
       } catch {
         objectives = undefined;
       }
     }
-    packages.push(await generateEnclaveHandoverPackage(tenant.id, tenant, programAssets, states, evidence, { program, download: single, sspMetadata, objectives, ...(sspProfile ? { sspProfile } : {}), ...(controlPoam ? { controlPoam } : {}) }));
+    packages.push(await generateEnclaveHandoverPackage(tenant.id, tenant, programAssets, states, evidence, { program, download: single, sspMetadata, objectives, ...(providerNames ? { providerNames } : {}), ...(sspProfile ? { sspProfile } : {}), ...(controlPoam ? { controlPoam } : {}) }));
   }
   if (single) return { packages, bundle: null };
 

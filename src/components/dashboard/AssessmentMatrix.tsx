@@ -20,6 +20,7 @@ import {
   ListChecks,
   UserCheck,
   ArrowLeftRight,
+  Building2,
 } from 'lucide-react';
 import { ControlStatus } from '../../types/cmmc';
 import { useAssessment } from '../../context/AssessmentContext';
@@ -50,7 +51,7 @@ import { refusedMetControls } from '../../data/cmmcGuide/controlStatusGuard';
 import { metMismatchesInView } from '../../data/cmmcGuide/controlStatusView';
 import { hasSspStatement } from '../../data/cmmcGuide/sspStatementView';
 import { statusDisplayLabel } from '../../data/statusLabels';
-import { matrixEmptyFilterMessage, matrixSearchPlaceholder, objectiveNarrativeIndex } from '../../data/matrixView';
+import { RESPONSIBILITY_FILTER_LABELS, RESPONSIBILITY_FILTER_OPTIONS, controlMatchesResponsibility, matrixEmptyFilterMessage, matrixSearchPlaceholder, objectiveNarrativeIndex, type ResponsibilityFilter } from '../../data/matrixView';
 
 interface AssessmentMatrixProps {
   onSelectControl?: (controlId: string) => void;
@@ -65,6 +66,9 @@ const AssessmentMatrixContent: React.FC<AssessmentMatrixProps> = ({ onSelectCont
     setSelectedDomainFilter,
     selectedStatusFilter,
     setSelectedStatusFilter,
+    selectedResponsibilityFilter,
+    setSelectedResponsibilityFilter,
+    getObjectivesForControl,
     searchQuery,
     setSearchQuery,
     setSelectedControlId,
@@ -86,6 +90,8 @@ const AssessmentMatrixContent: React.FC<AssessmentMatrixProps> = ({ onSelectCont
   } = useTenant();
 
   const overlayHeadingId = useId();
+  const respFilterId = useId();
+  const respHintId = useId();
   const overlayLock = menuLockReason({ serverBacked: Boolean(currentTenant.serverBacked), programsStatus, canManagePrograms, framework: activeFramework, program: activeProgram });
   // What the active overlays take out of the control list (NIST SP 800-53 only), counted the way the control list itself is
   const removals = useMemo(() => {
@@ -188,6 +194,11 @@ const AssessmentMatrixContent: React.FC<AssessmentMatrixProps> = ({ onSelectCont
         return false;
       }
 
+      // Responsibility filter (#334): a label only; waits for the objectives so a half-loaded list never empties the matrix
+      if (objectivesReady && selectedResponsibilityFilter !== 'ALL' && !controlMatchesResponsibility(getObjectivesForControl(ctrl.id), selectedResponsibilityFilter)) {
+        return false;
+      }
+
       // Baseline impact filter (per NIST SP 800-53B guidelines)
       if (!frameworkHasBaselines(activeFramework)) {
         // No baselines in this framework: the filter is not offered, and a choice made on another framework must not hide controls
@@ -232,12 +243,12 @@ const AssessmentMatrixContent: React.FC<AssessmentMatrixProps> = ({ onSelectCont
 
       return true;
     });
-  }, [frameworkControls, selectedDomainFilter, selectedStatusFilter, selectedBaselineFilter, selectedKindFilter, selectedWeightFilter, activeFramework, searchQuery, state.controls, narrativeIndex, catalogUpdateFilter, metMismatchFilter]);
+  }, [frameworkControls, selectedDomainFilter, selectedStatusFilter, selectedResponsibilityFilter, objectivesReady, getObjectivesForControl, selectedBaselineFilter, selectedKindFilter, selectedWeightFilter, activeFramework, searchQuery, state.controls, narrativeIndex, catalogUpdateFilter, metMismatchFilter]);
 
   // A new filter starts again at the first page
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [selectedDomainFilter, selectedStatusFilter, selectedBaselineFilter, selectedKindFilter, selectedWeightFilter, activeFramework, searchQuery, frameworkControls, catalogUpdateFilter, metMismatchFilter]);
+  }, [selectedDomainFilter, selectedStatusFilter, selectedResponsibilityFilter, selectedBaselineFilter, selectedKindFilter, selectedWeightFilter, activeFramework, searchQuery, frameworkControls, catalogUpdateFilter, metMismatchFilter]);
   const shownControls = useMemo(() => filteredControls.slice(0, visibleCount), [filteredControls, visibleCount]);
   // Bulk owner assignment (#253): server-backed organizations with an open program; the server refuses it for read roles and archived programs
   const assignSupported = Boolean(currentTenant.serverBacked) && programsStatus !== 'unsupported' && Boolean(activeProgram);
@@ -552,6 +563,28 @@ const AssessmentMatrixContent: React.FC<AssessmentMatrixProps> = ({ onSelectCont
             })}
           </div>
 
+          {/* Responsibility filter (#334): lists a control when one of its applicable objectives has the label; waits for the objectives */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <label htmlFor={respFilterId} className="text-xs font-semibold text-slate-400 mr-1 flex items-center gap-1">
+              <Building2 className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" /> Responsibility:
+            </label>
+            <select
+              id={respFilterId}
+              value={selectedResponsibilityFilter}
+              disabled={!objectivesReady}
+              aria-describedby={respHintId}
+              onChange={(e) => setSelectedResponsibilityFilter(e.target.value as ResponsibilityFilter)}
+              className="bg-slate-950 text-cyan-300 border border-slate-800 rounded-lg px-2.5 py-1 text-xs font-medium focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 cursor-pointer shadow-sm hover:border-slate-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {RESPONSIBILITY_FILTER_OPTIONS.map((f) => (
+                <option key={f} value={f}>{RESPONSIBILITY_FILTER_LABELS[f]}</option>
+              ))}
+            </select>
+            <span id={respHintId} className={objectivesReady ? 'sr-only' : 'text-[11px] text-slate-400'}>
+              {objectivesReady ? 'Lists a control when at least one of its applicable objectives has this label.' : 'Available once the objectives are loaded.'}
+            </span>
+          </div>
+
           {/* Baseline Filter Dropdown (only a framework with baselines offers it) */}
           {frameworkHasBaselines(activeFramework) && (
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -668,12 +701,17 @@ const AssessmentMatrixContent: React.FC<AssessmentMatrixProps> = ({ onSelectCont
           <HelpCircle className="w-10 h-10 text-slate-400 mx-auto" />
           <h3 className="text-base font-bold text-white">No controls match your filter criteria</h3>
           <p className="text-xs text-slate-400 max-w-sm mx-auto">
-            {matrixEmptyFilterMessage({ catalog: catalogUpdateFilter !== null, metMismatch: metMismatchFilter !== null })}
+            {matrixEmptyFilterMessage({
+              catalog: catalogUpdateFilter !== null,
+              metMismatch: metMismatchFilter !== null,
+              responsibility: objectivesReady && selectedResponsibilityFilter !== 'ALL' ? RESPONSIBILITY_FILTER_LABELS[selectedResponsibilityFilter] : null,
+            })}
           </p>
           <button
             onClick={() => {
               setSelectedDomainFilter('ALL');
               setSelectedStatusFilter('ALL');
+              setSelectedResponsibilityFilter('ALL');
               setSearchQuery('');
               setCatalogUpdateFilter(null);
               setMetMismatchFilter(null);

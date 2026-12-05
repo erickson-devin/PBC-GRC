@@ -303,6 +303,43 @@ async function runTests() {
     const obFailed = await buildProgramHandover(progTenant, { kind: 'program', programId: 'p-a' }, undefined, { ...obDeps, getObjectives: async () => { throw new Error('boom'); } });
     assert(sspText(obFailed).includes('Control-level statement.') && !sspText(obFailed).includes('OB-293'), 'OB-293b: a failed objectives fetch does not fail the handover; the SSP keeps the control-level notes');
 
+    // #252: the handover shows each objective's responsibility label and the provider's name from the vendor register
+    const rObjId = `${obCtrl.id}[${obLetter}]`;
+    const rRecord = { objectiveId: rObjId, controlId: obCtrl.id, status: 'MET' as const, narrative: 'Objective narrative OB-252.', linkedEvidenceIds: [], responsibility: 'INHERITED' as const, providerVendorId: 'v1', updatedBy: 'u', updatedAt: null };
+    const rDeps = { ...obDeps, getObjectives: async () => [rRecord] };
+    let vendorCalls = 0;
+    const rWith = await buildProgramHandover(progTenant, { kind: 'program', programId: 'p-a' }, undefined, { ...rDeps, getVendors: async () => { vendorCalls++; return [{ id: 'v1', name: 'Acme Cloud' }]; } });
+    assert(
+      sspText(rWith).includes(`[${obLetter}] Inherited from Acme Cloud: the provider fully implements this objective.`) && vendorCalls === 1,
+      'OB-252a: the handover SSP names the provider from the vendor register for an Inherited objective'
+    );
+    const rPkg = rWith.packages[0];
+    const { integrityChecksum: rSum, ...rRest } = rPkg;
+    assert(
+      JSON.stringify(rPkg.objectiveResponsibilities) === JSON.stringify([{ objectiveId: rObjId, controlId: obCtrl.id, responsibility: 'INHERITED', provider: 'Acme Cloud' }])
+        && rSum === await computeSha256(canonicalJson(rRest)),
+      'OB-252g: the package lists the non-Own objectives with the provider name, inside the checksummed payload'
+    );
+    const rNoVendors = await buildProgramHandover(progTenant, { kind: 'program', programId: 'p-a' }, undefined, rDeps);
+    assert(
+      sspText(rNoVendors).includes('Inherited from an external service provider') && rNoVendors.packages[0].objectiveResponsibilities?.[0]?.provider === null,
+      'OB-252b: without a vendor register the SSP says "an external service provider" and the package lists no name'
+    );
+    const rFailed = await buildProgramHandover(progTenant, { kind: 'program', programId: 'p-a' }, undefined, { ...rDeps, getVendors: async () => { throw new Error('boom'); } });
+    assert(
+      rFailed.packages.length === 1 && sspText(rFailed).includes('Inherited from an external service provider') && !sspText(rFailed).includes('Acme Cloud'),
+      'OB-252c: a failed vendor fetch does not fail the handover; the wording is generic'
+    );
+    assert(
+      !sspText(obWith).includes('Inherited from') && !sspText(obWith).includes('Shared with') && obWith.packages[0].objectiveResponsibilities === undefined,
+      'OB-252d: an objective without the label fields states no responsibility line and no list'
+    );
+    vendorCalls = 0;
+    await buildProgramHandover(progTenant, { kind: 'all' }, undefined, { ...rDeps, getVendors: async () => { vendorCalls++; return []; } });
+    assert(vendorCalls === 1, 'OB-252e: an "all programs" export reads the vendor register once', String(vendorCalls));
+    const dashSrc252 = readFileSync(join(process.cwd(), 'src/components/admin/SuperAdminDashboard.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    assert(dashSrc252.includes('getVendors: async (t) => (await ApiClient.listInventoryVendors(t)).vendors'), 'OB-252f: SuperAdminDashboard hands the vendor register to the handover builder');
+
     // OB-P10: the package states the program's declared assets, or the whole inventory while it declares none (issue #26)
     const bAssets = [
       { id: 'a1', hostName: 'H1', cmmcAssetCategory: 'CUI_ASSET' },

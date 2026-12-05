@@ -306,10 +306,13 @@ export const StorageService = {
   },
 
   /**
-   * Export single tenant assessment to JSON
+   * Export single tenant assessment to JSON. `providerNames` (vendor id to name, #334) is written as a top-level
+   * `backupProviderNames` only when it is not empty, so a restore can find a provider again by its name; the restore removes it
+   * before the state is kept.
    */
-  exportJSON(state: AssessmentState, framework: ComplianceFramework = 'CMMC_L1'): void {
-    const jsonStr = JSON.stringify(state, null, 2);
+  exportJSON(state: AssessmentState, framework: ComplianceFramework = 'CMMC_L1', providerNames?: Record<string, string>): void {
+    const withNames = providerNames && Object.keys(providerNames).length > 0 ? { ...state, backupProviderNames: providerNames } : state;
+    const jsonStr = JSON.stringify(withNames, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

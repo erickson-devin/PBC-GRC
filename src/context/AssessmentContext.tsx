@@ -58,10 +58,12 @@ import { programFrameworkControls } from '../data/programScope';
 import {
   OBJECTIVE_CASCADE_EVENT,
   applyImportResult,
+  backupProviderNames,
   mergeServerObjectives,
   objectivesToUpload,
   pruneResolvedReviews,
   reconcileObjectives,
+  resolveBackupProviders,
   resolveConflict,
   stackCascadeFill,
   type ObjectiveCascadeDetail,
@@ -87,6 +89,7 @@ import {
 } from '../data/objectiveSaveState';
 import { createNotesAutosave, createSaveChain, createStampedSaveChain, newerStamp, notesKey, type NotesDraft } from '../data/notesAutosave';
 import { errorMessage } from '../utils/errors';
+import type { ResponsibilityFilter } from '../data/matrixView';
 import { useTenant } from './TenantContext';
 import { recordAuditEvent, describeNotesForLedger } from '../data/audit/auditLogger';
 import { planStigNarratives } from '../utils/stigNarrativePlan';
@@ -154,6 +157,9 @@ interface AssessmentContextType {
   setSelectedDomainFilter: (domain: string) => void;
   selectedStatusFilter: ControlStatus | 'ALL';
   setSelectedStatusFilter: (status: ControlStatus | 'ALL') => void;
+  /** The matrix's responsibility filter (#334): a view filter only, nothing is recorded. */
+  selectedResponsibilityFilter: ResponsibilityFilter;
+  setSelectedResponsibilityFilter: (filter: ResponsibilityFilter) => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   previewEvidence: EvidenceItem | null;
@@ -338,6 +344,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [sspFocusSection, setSspFocusSection] = useState<SspSectionId | null>(null);
   const [selectedDomainFilter, setSelectedDomainFilter] = useState<string>('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<ControlStatus | 'ALL'>('ALL');
+  const [selectedResponsibilityFilter, setSelectedResponsibilityFilter] = useState<ResponsibilityFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [previewEvidence, setPreviewEvidence] = useState<EvidenceItem | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
@@ -418,6 +425,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setFocusObjective(null);
     setSelectedDomainFilter('ALL');
     setSelectedStatusFilter('ALL');
+    setSelectedResponsibilityFilter('ALL');
     setSearchQuery('');
     setPreviewEvidence(null);
     setPendingFocus(null);
@@ -1991,10 +1999,18 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as AssessmentState;
+      const parsed = JSON.parse(text) as AssessmentState & { backupProviderNames?: unknown };
 
       if (!parsed.controls || !parsed.sspMetadata) {
         throw new Error('Invalid assessment JSON structure');
+      }
+      // The vendor names a backup carries for its provider ids (#334): used to find the provider again, never kept (removed from the state below)
+      const rawBackupNames = parsed.backupProviderNames;
+      const backupNames: Record<string, string> = {};
+      if (rawBackupNames && typeof rawBackupNames === 'object' && !Array.isArray(rawBackupNames)) {
+        for (const [vid, name] of Object.entries(rawBackupNames as Record<string, unknown>)) {
+          if (typeof name === 'string') backupNames[vid] = name;
+        }
       }
       // A file that names controls by the CMMC Assessment Guide's ids is re-keyed to the stored ids first (a copy; nothing is logged)
       const normalized = normalizeImportedCmmcIds(parsed, activeFramework).state;
@@ -2002,7 +2018,9 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const migratedImport = migrateCachedObjectives(normalized, activeFramework).state;
       // A Met control whose objectives are not all Met is imported at its objectives' status (#292); only the count is kept, never text
       const lowering = lowerRefusedMet(migratedImport, activeFramework);
-      const imported = lowering.state;
+      const imported: AssessmentState & { backupProviderNames?: unknown } = lowering.state;
+      // Vendor names never reach the state, so never the browser cache (#252)
+      delete imported.backupProviderNames;
 
       // Ensure all framework controls are present in imported state
       const targetControls = frameworkControls.length > 0 ? frameworkControls : getFrameworkControls(activeFramework);
@@ -2060,7 +2078,16 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // for them: the server checks a Met control against the objectives it has saved (#292)
       let objectivesSent: Promise<void> = Promise.resolve();
       if (currentTenant.serverBacked) {
-        const objectiveUploads = objectivesToUpload(imported.objectives, isKnownControl).items;
+        // The provider of a Shared or Inherited objective is found again in this organization's vendor register: by id, else by the backup's name. A failed fetch restores the labels without providers.
+        let providerFor: Record<string, string> = {};
+        if (Object.values(imported.objectives ?? {}).some((o) => typeof o?.providerVendorId === 'string' && o.providerVendorId !== '')) {
+          try {
+            providerFor = resolveBackupProviders(imported.objectives, backupNames, (await ApiClient.listInventoryVendors(currentTenant.id)).vendors);
+          } catch {
+            providerFor = {};
+          }
+        }
+        const objectiveUploads = objectivesToUpload(imported.objectives, isKnownControl, providerFor).items;
         if (objectiveUploads.length > 0) {
           objectivesSent = updateLiveObjectivesBulk(objectiveUploads).then(() => undefined, (err: unknown) => {
             alert(`The objectives of the imported file could not all be saved to the server: ${errorMessage(err) || 'unknown error'}`);
@@ -2100,9 +2127,19 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [canEdit, notesEditable, currentTenant.id, currentTenant.serverBacked, programId, currentUser.name, frameworkControls, activeFramework, programScope, saveControl, updateLiveObjectivesBulk, isKnownControl, sspMetadataEditable, sspKey]);
 
   // Action: Export JSON
-  const exportAssessmentJSON = useCallback(() => {
-    StorageService.exportJSON(state, activeFramework);
-  }, [state, activeFramework]);
+  const exportAssessmentJSON = useCallback(async () => {
+    // A server-backed tenant's provider ids mean nothing in another organization: the backup also carries their names (#334).
+    // A failed fetch exports without names.
+    let providerNames: Record<string, string> | undefined;
+    if (currentTenant.serverBacked && Object.values(state.objectives ?? {}).some((o) => typeof o?.providerVendorId === 'string' && o.providerVendorId !== '')) {
+      try {
+        providerNames = backupProviderNames(state.objectives, (await ApiClient.listInventoryVendors(currentTenant.id)).vendors);
+      } catch {
+        providerNames = undefined;
+      }
+    }
+    StorageService.exportJSON(state, activeFramework, providerNames);
+  }, [state, activeFramework, currentTenant.id, currentTenant.serverBacked]);
 
   // Action: Export Markdown
   const exportAssessmentMarkdown = useCallback((profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>) => {
@@ -2138,6 +2175,8 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setSelectedDomainFilter,
     selectedStatusFilter,
     setSelectedStatusFilter,
+    selectedResponsibilityFilter,
+    setSelectedResponsibilityFilter,
     searchQuery,
     setSearchQuery,
     previewEvidence,
@@ -2210,6 +2249,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     dismissCatalogUpdate,
     selectedDomainFilter,
     selectedStatusFilter,
+    selectedResponsibilityFilter,
     searchQuery,
     previewEvidence,
     decideControlStatus,
