@@ -96,8 +96,8 @@ const Disclosure: React.FC<{ title: string; children: React.ReactNode }> = ({ ti
   );
 };
 
-/** The three lists under the preview: what is new in Rev. 3, what was withdrawn without a successor, and what was merged. */
-export const CopyPreviewLists: React.FC<{ plan: Pick<FrameworkCopyPreview, 'newInR3' | 'notCarried' | 'mergedInto'> }> = ({ plan }) => (
+/** The lists under the preview: what is new in Rev. 3, what was withdrawn without a successor, what was merged, and (when labels are on) the controls whose Rev. 2 labels are mixed. */
+export const CopyPreviewLists: React.FC<{ plan: Pick<FrameworkCopyPreview, 'newInR3' | 'notCarried' | 'mergedInto'> & Partial<Pick<FrameworkCopyPreview, 'responsibility'>> }> = ({ plan }) => (
   <div className="space-y-2">
     <Disclosure title={`New in Rev. 3 (${plan.newInR3.length}): nothing to copy`}>
       {plan.newInR3.map((id) => <li key={id}>{id}</li>)}
@@ -108,6 +108,11 @@ export const CopyPreviewLists: React.FC<{ plan: Pick<FrameworkCopyPreview, 'newI
     <Disclosure title={`Merged in Rev. 3 (${plan.mergedInto.length})`}>
       {plan.mergedInto.map((m) => <li key={m.cmmcId}>{`${cmmcDisplayId(m.cmmcId, 'CMMC_L2')} → ${m.targets.join(', ')}`}</li>)}
     </Disclosure>
+    {(plan.responsibility?.mixed.length ?? 0) > 0 && (
+      <Disclosure title={`Mixed labels in Rev. 2 (${plan.responsibility?.mixed.length ?? 0}): not carried`}>
+        {(plan.responsibility?.mixed ?? []).map((id) => <li key={id}>{id}</li>)}
+      </Disclosure>
+    )}
   </div>
 );
 

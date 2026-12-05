@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import {
   COPY_ENTRY_TEXT,
   DEFAULT_INCLUDE,
+  INCLUDE_COPY,
+  INCLUDE_KEYS,
   SUGGESTION_BLOCK_TEXT,
   changeTypeLabel,
   chipSuggestion,
@@ -23,6 +25,8 @@ import {
   lastRunLine,
   relationLabel,
   rev2CounterpartsView,
+  responsibilityTotalsLine,
+  previewAnnouncement,
   rowsShownText,
   suggestionConfirmText,
   suggestionIndex,
@@ -32,7 +36,7 @@ import {
   summaryRows,
   type CopyInclude,
 } from '../src/data/frameworkCopy/copyView';
-import { CopyPreviewTable, CopySummaryView } from '../src/components/frameworkCopy/CopyPreviewTable';
+import { CopyPreviewLists, CopyPreviewTable, CopySummaryView } from '../src/components/frameworkCopy/CopyPreviewTable';
 import type { FrameworkCopyItem, FrameworkCopyRun, FrameworkCopySummary, R3StatusSuggestion } from '../src/types/frameworkCopy';
 
 /** The "Copy from Rev. 2" screens (#255): the pure view model (states, filters, totals, fixed copy, error map, suggestions) and source checks on the screens. No server. */
@@ -62,7 +66,7 @@ const item = (target: string, over: Partial<FrameworkCopyItem> = {}, sourceId = 
   ops: [],
   ...over,
 });
-const off: CopyInclude = { notes: false, objectives: false, evidence: false, tools: false, documents: false };
+const off: CopyInclude = { notes: false, objectives: false, evidence: false, tools: false, documents: false, responsibility: false };
 
 console.log('--- V1 copyEntryState ---');
 {
@@ -136,7 +140,7 @@ console.log('--- V5 bytes, confirmation, summary ---');
   const warn = summaryRows({ ...zero, evidenceUnavailable: 2, toolLinksSkipped: 1 });
   const un = warn.find((r) => r.key === 'evidenceUnavailable');
   assert(un?.tone === 'warn' && /Attach these by hand/.test(un.note ?? '') && warn.find((r) => r.key === 'toolLinksSkipped')?.tone === 'warn', 'V5i: unavailable and skipped are warnings with a note');
-  assert(summaryRows(zero).length === 9 && summaryRows(zero).every((r) => r.tone === 'normal'), 'V5j: nine rows, none a warning at zero');
+  assert(summaryRows(zero).length === 11 && summaryRows(zero).every((r) => r.tone === 'normal'), 'V5j: eleven rows, none a warning at zero');
 }
 
 console.log('--- V6 labels ---');
@@ -264,6 +268,39 @@ console.log('--- V12 source checks ---');
   }
   const hook = readSrc('src/hooks/useFrameworkCopy.ts');
   assert(!/console\.|localStorage|sessionStorage/.test(hook), 'V12m: the hooks log and store nothing');
+}
+
+console.log('--- V13 responsibility labels (#334) ---');
+{
+  const zero: FrameworkCopySummary = { notesAppended: 0, objectivesAppended: 0, evidenceCopied: 0, evidenceUnavailable: 0, toolLinksAdded: 0, toolLinksSkipped: 0, documentLinksAdded: 0, documentLinksSkipped: 0, alreadyCopied: 0, controls: [], newInR3: 0, notCarried: 0, mergedInto: 0 };
+  assert(INCLUDE_KEYS.includes('responsibility') && DEFAULT_INCLUDE.responsibility === true && INCLUDE_COPY.responsibility.label === 'Responsibility labels', 'V13a: the toggle is in the list, on by default, with its label');
+  assert(/never change a status/.test(INCLUDE_COPY.responsibility.hint) && /already set in Rev\. 3 is kept/.test(INCLUDE_COPY.responsibility.hint), 'V13b: the hint says labels are kept and never change a status');
+  assert(INCLUDE_COPY.objectives.hint.includes('Rev. 3 objective narratives are not filled in'), 'V13c: the objectives hint');
+  assert(responsibilityTotalsLine({ carried: 24, kept: 3, mixed: 2 }) === 'Responsibility labels: 24 objective labels carried, 3 kept, 2 controls with mixed labels.', 'V13d: the totals line');
+  assert(responsibilityTotalsLine({ carried: 1, kept: 1, mixed: 1 }) === 'Responsibility labels: 1 objective label carried, 1 kept, 1 control with mixed labels.', 'V13e: the singulars');
+  assert(responsibilityTotalsLine({ carried: 0, kept: 0, mixed: 0 }).startsWith('Responsibility labels: nothing to carry.'), 'V13f: nothing to carry');
+  assert(confirmButtonLabel(0, 5) === 'Set 5 objective labels' && confirmButtonLabel(0, 1) === 'Set 1 objective label' && confirmButtonLabel(3, 5) === 'Append to 3 controls' && confirmButtonLabel(0) === 'Append to 0 controls', 'V13g: the button names the labels only when no control is appended to');
+  assert(!summaryHeadline({ ...zero, responsibilityCarried: 4 }).startsWith('Nothing new') && summaryHeadline({ ...zero, responsibilityCarried: 4 }) === 'Set responsibility labels on 4 Rev. 3 objectives.', 'V13h: a labels-only result is not "nothing new"');
+  assert(summaryHeadline({ ...zero, notesAppended: 1, responsibilityCarried: 4, controls: ['03.01.01'] }) === 'Copied into 1 control.' && summaryHeadline(zero).startsWith('Nothing new'), 'V13i: with controls the headline is unchanged');
+  const rows = summaryRows({ ...zero, responsibilityCarried: 6, responsibilityKept: 2 });
+  assert(rows.find((r) => r.key === 'responsibilityCarried')?.value === 6 && rows.find((r) => r.key === 'responsibilityKept')?.value === 2 && rows.every((r) => r.tone === 'normal'), 'V13j: two label cards, no warning');
+  const totals = { controls: 0, notes: 0, objectives: 0, evidence: 0, evidenceBytes: 0, evidenceUnavailable: 0, tools: 0, documents: 0, alreadyCopied: 0, changedSinceCopy: 0 };
+  const labelOnly = confirmLines({ totals, include: DEFAULT_INCLUDE, targetName: 'R3', sourceName: 'L2', labels: { carried: 8, kept: 1 } });
+  assert(labelOnly[0] === 'Set responsibility labels in "R3" from "L2".' && labelOnly.includes('Responsibility labels: 8 Rev. 3 objectives set to Shared or Inherited, 1 already labelled and kept. Labels never change a status.'), 'V13k: a labels-only confirmation', labelOnly);
+  const noLabels = confirmLines({ totals: { ...totals, controls: 2, notes: 2 }, include: DEFAULT_INCLUDE, targetName: 'R3', sourceName: 'L2' });
+  assert(noLabels[0].startsWith('Append to 2 Rev. 3 controls') && !noLabels.some((l) => l.startsWith('Responsibility labels')), 'V13l: no label line without labels');
+  const labelOff = confirmLines({ totals, include: { ...DEFAULT_INCLUDE, responsibility: false }, targetName: 'R3', sourceName: 'L2', labels: { carried: 8, kept: 1 } });
+  assert(!labelOff.some((l) => l.startsWith('Responsibility labels')) && labelOff[0].startsWith('Append to 0'), 'V13m: toggle off, no label line');
+  const t0 = copyTotals([], DEFAULT_INCLUDE);
+  assert(previewAnnouncement(t0, 0, 3).endsWith('3 objective labels would be carried.') && previewAnnouncement(t0, 0, 1).endsWith('1 objective label would be carried.') && previewAnnouncement(t0, 0) === 'Preview ready: 0 of 0 Rev. 3 controls have something to copy.', 'V13n: the preview announcement');
+  const html = renderToStaticMarkup(React.createElement(CopyPreviewLists, { plan: { newInR3: [], notCarried: [], mergedInto: [], responsibility: { carry: [], mixed: ['03.01.01', '03.01.02'], keptExisting: 0 } } }));
+  assert(html.includes('Mixed labels in Rev. 2 (2): not carried'), 'V13o: the mixed list is a disclosure with its count');
+  const htmlNone = renderToStaticMarkup(React.createElement(CopyPreviewLists, { plan: { newInR3: [], notCarried: [], mergedInto: [] } }));
+  assert(!htmlNone.includes('Mixed labels'), 'V13p: no mixed list without mixed controls');
+  const dialog = readSrc('src/components/frameworkCopy/CopyFromRev2Dialog.tsx');
+  assert(dialog.includes('responsibilityTotalsLine(') && dialog.includes('const nothing = ') && dialog.includes('disabled={nothing || tooLarge || busy !== null}') && dialog.includes('confirmButtonLabel(totals.controls, labelCount)'), 'V13q: the dialog shows the totals line and a labels-only copy is not blocked');
+  const runner = readSrc('server/frameworkCopy/runner.ts');
+  assert(runner.includes('writeObjectiveLabels(') && runner.includes('replace: false') && runner.includes("source: 'clone'"), 'V13r: the commit writes labels only, never over an existing label, as source clone');
 }
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
