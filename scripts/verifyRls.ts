@@ -24,6 +24,7 @@
  *   14. Copy from Rev. 2 (#255): 8ad programs accepts the Rev. 3 framework id and refuses a baseline for it; 8ae program_framework_copy_items (program isolation, the marker primary key, the pattern CHECK, the composite program key, the cascade from a program); 8af program_framework_copy_runs (program isolation, the CHECK, the composite program key, the cascade from a program). Rows are prefixed rls_verify.
  *   15. Objective responsibility (#252): 8ag control_objectives.responsibility and provider_vendor_id (the composite vendor key, the pattern CHECK, the provider CHECK, program isolation, deleting the vendor nulls the provider and keeps the label without moving updated_at). Rows are prefixed rls_verify.
  *   16. User devices by operating system (#245): 8ah program_unmanaged_device_counts (program isolation, the primary key, the CHECK, the composite program key, the cascade from a program); 8ai program_os_lifecycle_drafts (program isolation, one draft per program and lifecycle row, the status and resolution CHECK, the composite program key, the cascade from a program); 8aj program_device_lifecycle_events (program isolation, no foreign key, the CHECK, the append-only guard). Rows are prefixed rls_verify.
+ *   17. Provider responsibility matrix imports (#334): 8ak program_responsibility_imports (program isolation, the CHECK, the composite program and vendor keys, deleting the vendor clears the provider only, the cascade from a program); 8al program_responsibility_suggestions (program isolation, one suggestion per import and objective, the label / state / decision CHECK, the composite import key, the cascades from an import and from a program). Rows are prefixed rls_verify.
  * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
@@ -2448,6 +2449,86 @@ async function verifyProgramIsolation() {
       check(dleUpdate.ok, '8aj. program_device_lifecycle_events: an UPDATE of an event is refused by the append-only guard (42501)', dleUpdate.detail);
       const dleEventsPersist = await queryWithProgram(scopeA, "SELECT 1 FROM program_device_lifecycle_events WHERE actor = 'rls_verify_actor'", []);
       check(dleEventsPersist.rows.length === 1, '8aj. program_device_lifecycle_events: the refused UPDATE left the event as it was (the history has no foreign key, so a program delete does not remove it)', 'saw ' + dleEventsPersist.rows.length);
+
+      // 8ak. program_responsibility_imports (#334): the 8j pattern, the CHECK, the composite program and vendor keys (deleting the vendor clears the provider only) and the cascade from a program
+      const vendorRi = await mkVendor(TENANT_X, 'rls_verify_vendor_ri');
+      const insertRi = 'INSERT INTO program_responsibility_imports (tenant_id, program_id, provider_vendor_id, framework_id, csv_sha256, csv_bytes, row_count, staged_count, skipped_count, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id';
+      const riArgs = (program: string, vendor: string | null = null, framework = 'CMMC_L2', sha = 'b'.repeat(64), bytes = 100, rows = 5, staged = 4, skipped = 1): (string | number | null)[] =>
+        [TENANT_X, program, vendor, framework, sha, bytes, rows, staged, skipped, 'rls_verify_actor'];
+      const ri1 = await queryWithProgram(scopeA, insertRi, riArgs(programA, vendorRi));
+      const riId = String(ri1.rows[0]?.id);
+      check(ri1.rows.length === 1, '8ak. program_responsibility_imports: under program A an import with a provider from the register is inserted (the id defaults to a uuid)');
+      const riBSeesA = await queryWithProgram(scopeB, 'SELECT 1 FROM program_responsibility_imports WHERE program_id = $1', [programA]);
+      const riBSeesAny = await queryWithProgram(scopeB, 'SELECT 1 FROM program_responsibility_imports WHERE tenant_id = $1', [TENANT_X]);
+      const riBUpdates = await queryWithProgram(scopeB, "UPDATE program_responsibility_imports SET created_by = 'rls_verify_changed' WHERE program_id = $1", [programA]);
+      const riBDeletes = await queryWithProgram(scopeB, 'DELETE FROM program_responsibility_imports WHERE program_id = $1', [programA]);
+      const riNoCtx = await queryWithTenant(TENANT_X, 'SELECT 1 FROM program_responsibility_imports WHERE tenant_id = $1', [TENANT_X]);
+      check(riBSeesA.rows.length === 0 && riBSeesAny.rows.length === 0 && (riBUpdates.rowCount ?? 0) === 0 && (riBDeletes.rowCount ?? 0) === 0 && riNoCtx.rows.length === 0, "8ak. program_responsibility_imports: program B can neither read, update nor delete program A's rows, and a tenant context with no program sees zero rows", 'saw ' + riBSeesA.rows.length + ' / ' + riBSeesAny.rows.length + ' / ' + riNoCtx.rows.length + ', updated ' + riBUpdates.rowCount + ', deleted ' + riBDeletes.rowCount);
+      const riBInserts = await rejectsIn(scopeB, insertRi, riArgs(programA), { code: '42501' });
+      let riNoCtxInsert = 'no error';
+      try {
+        await queryWithTenant(TENANT_X, insertRi, riArgs(programA));
+      } catch (err) {
+        riNoCtxInsert = String((err as { code?: string }).code);
+      }
+      check(riBInserts.ok && riNoCtxInsert === '42501', '8ak. program_responsibility_imports: program B, and a context with no program, cannot insert an import into program A (WITH CHECK, 42501)', riBInserts.detail + ' | ' + riNoCtxInsert);
+      const riCheck = { code: '23514', constraint: 'program_responsibility_imports_check' };
+      const riBadSha = await rejectsIn(scopeA, insertRi, riArgs(programA, null, 'CMMC_L2', 'not-a-sha'.padEnd(64, 'x')), riCheck);
+      const riNegative = await rejectsIn(scopeA, insertRi, riArgs(programA, null, 'CMMC_L2', 'b'.repeat(64), 100, 5, -1, 1), riCheck);
+      const riBadFramework = await rejectsIn(scopeA, insertRi, riArgs(programA, null, 'cmmc l2'), riCheck);
+      check(riBadSha.ok && riNegative.ok && riBadFramework.ok, "8ak. program_responsibility_imports: a digest that is not lowercase hex, a negative count and framework_id = 'cmmc l2' are each refused (23514, program_responsibility_imports_check)", [riBadSha.detail, riNegative.detail, riBadFramework.detail].join(' | '));
+      const riForeignVendor = await rejectsIn(scopeA, insertRi, riArgs(programA, vendorY), { code: '23503', constraint: 'fk_program_responsibility_imports_provider' });
+      check(riForeignVendor.ok, "8ak. program_responsibility_imports: tenant X cannot name another tenant's vendor as the provider (composite foreign key, 23503)", riForeignVendor.detail);
+      const riForeignProgram = await rejectsIn({ tenantId: TENANT_X, programId: defaultY }, insertRi, riArgs(defaultY), { code: '23503', constraint: 'fk_program_responsibility_imports_program' });
+      check(riForeignProgram.ok, "8ak. program_responsibility_imports: tenant X cannot attach an import to tenant Y's program (composite foreign key, 23503)", riForeignProgram.detail);
+      // 8al. program_responsibility_suggestions (#334): program isolation, one suggestion per import and objective, the CHECK, the composite import key, and both cascades
+      const insertRs = 'INSERT INTO program_responsibility_suggestions (tenant_id, program_id, import_id, control_id, objective_id, responsibility, provider_vendor_id, source_line, review_state, reviewed_by, reviewed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::timestamptz) RETURNING id';
+      const rsArgs = (program: string, importId: string, objectiveId = 'AC.L2-3.1.4[a]', label = 'INHERITED', state = 'PENDING', reviewedAt: string | null = null, vendor: string | null = null): (string | number | null)[] =>
+        [TENANT_X, program, importId, 'AC.L2-3.1.4', objectiveId, label, vendor, 2, state, reviewedAt ? 'rls_verify_actor' : null, reviewedAt];
+      const rsg1 = await queryWithProgram(scopeA, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[a]', 'INHERITED', 'PENDING', null, vendorRi));
+      check(rsg1.rows.length === 1, '8al. program_responsibility_suggestions: under program A a PENDING suggestion with a provider from the register is inserted (the id defaults to a uuid)');
+      const rsgBSeesA = await queryWithProgram(scopeB, 'SELECT 1 FROM program_responsibility_suggestions WHERE program_id = $1', [programA]);
+      const rsgBSeesAny = await queryWithProgram(scopeB, 'SELECT 1 FROM program_responsibility_suggestions WHERE tenant_id = $1', [TENANT_X]);
+      const rsgBUpdates = await queryWithProgram(scopeB, "UPDATE program_responsibility_suggestions SET review_state = 'REJECTED' WHERE program_id = $1", [programA]);
+      const rsgBDeletes = await queryWithProgram(scopeB, 'DELETE FROM program_responsibility_suggestions WHERE program_id = $1', [programA]);
+      const rsgNoCtx = await queryWithTenant(TENANT_X, 'SELECT 1 FROM program_responsibility_suggestions WHERE tenant_id = $1', [TENANT_X]);
+      check(rsgBSeesA.rows.length === 0 && rsgBSeesAny.rows.length === 0 && (rsgBUpdates.rowCount ?? 0) === 0 && (rsgBDeletes.rowCount ?? 0) === 0 && rsgNoCtx.rows.length === 0, "8al. program_responsibility_suggestions: program B can neither read, update nor delete program A's rows, and a tenant context with no program sees zero rows", 'saw ' + rsgBSeesA.rows.length + ' / ' + rsgBSeesAny.rows.length + ' / ' + rsgNoCtx.rows.length + ', updated ' + rsgBUpdates.rowCount + ', deleted ' + rsgBDeletes.rowCount);
+      const rsgBInserts = await rejectsIn(scopeB, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[b]'), { code: '42501' });
+      let rsgNoCtxInsert = 'no error';
+      try {
+        await queryWithTenant(TENANT_X, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[b]'));
+      } catch (err) {
+        rsgNoCtxInsert = String((err as { code?: string }).code);
+      }
+      check(rsgBInserts.ok && rsgNoCtxInsert === '42501', '8al. program_responsibility_suggestions: program B, and a context with no program, cannot insert a suggestion into program A (WITH CHECK, 42501)', rsgBInserts.detail + ' | ' + rsgNoCtxInsert);
+      const rsgDuplicate = await rejectsIn(scopeA, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[a]', 'SHARED'), { code: '23505', constraint: 'unq_program_responsibility_suggestions_objective' });
+      check(rsgDuplicate.ok, '8al. program_responsibility_suggestions: a second suggestion for the same objective in the same import is refused (23505, unq_program_responsibility_suggestions_objective)', rsgDuplicate.detail);
+      const rsgCheck = { code: '23514', constraint: 'program_responsibility_suggestions_check' };
+      const rsgOwn = await rejectsIn(scopeA, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[c]', 'OWN'), rsgCheck);
+      const rsgBadState = await rejectsIn(scopeA, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[c]', 'SHARED', 'DONE'), rsgCheck);
+      const rsgAcceptedNoStamp = await rejectsIn(scopeA, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[c]', 'SHARED', 'ACCEPTED'), rsgCheck);
+      const rsgPendingStamped = await rejectsIn(scopeA, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[c]', 'SHARED', 'PENDING', '2000-01-02T00:00:00Z'), rsgCheck);
+      const rsgBadId = await rejectsIn(scopeA, insertRs, rsArgs(programA, riId, 'Bad Id!'), rsgCheck);
+      check(rsgOwn.ok && rsgBadState.ok && rsgAcceptedNoStamp.ok && rsgPendingStamped.ok && rsgBadId.ok, "8al. program_responsibility_suggestions: the label 'OWN', the state 'DONE', an ACCEPTED suggestion without a decision time, a PENDING one with it and the id 'Bad Id!' are each refused (23514, program_responsibility_suggestions_check)", [rsgOwn.detail, rsgBadState.detail, rsgAcceptedNoStamp.detail, rsgPendingStamped.detail, rsgBadId.detail].join(' | '));
+      const rsgNoImport = await rejectsIn(scopeA, insertRs, rsArgs(programA, 'rls-verify-no-such-import', 'AC.L2-3.1.4[d]'), { code: '23503', constraint: 'fk_program_responsibility_suggestions_import' });
+      check(rsgNoImport.ok, '8al. program_responsibility_suggestions: a suggestion needs an import of the same program (composite foreign key, 23503)', rsgNoImport.detail);
+      const rsgForeignVendor = await rejectsIn(scopeA, insertRs, rsArgs(programA, riId, 'AC.L2-3.1.4[d]', 'SHARED', 'PENDING', null, vendorY), { code: '23503', constraint: 'fk_program_responsibility_suggestions_provider' });
+      check(rsgForeignVendor.ok, "8al. program_responsibility_suggestions: tenant X cannot name another tenant's vendor as the provider (composite foreign key, 23503)", rsgForeignVendor.detail);
+      // deleting the vendor (tenant context only: the foreign key action is not filtered by row security) clears the provider of the import and of its suggestion and keeps both rows
+      await queryWithTenant(TENANT_X, 'DELETE FROM inventory_vendors WHERE id = $1', [vendorRi]);
+      const riAfterVendor = await queryWithProgram(scopeA, 'SELECT i.provider_vendor_id AS ip, s.provider_vendor_id AS sp, s.responsibility FROM program_responsibility_imports i JOIN program_responsibility_suggestions s ON s.import_id = i.id WHERE i.id = $1', [riId]);
+      check(riAfterVendor.rows.length === 1 && riAfterVendor.rows[0].ip === null && riAfterVendor.rows[0].sp === null && riAfterVendor.rows[0].responsibility === 'INHERITED', '8al. deleting the vendor clears the provider of the import and of its suggestion and keeps both rows (ON DELETE SET NULL (provider_vendor_id))', JSON.stringify(riAfterVendor.rows));
+      await queryWithProgram(scopeA, 'DELETE FROM program_responsibility_imports WHERE id = $1', [riId]);
+      const rsgCascadeImport = await queryWithProgram(scopeA, 'SELECT COUNT(*)::int AS n FROM program_responsibility_suggestions WHERE import_id = $1', [riId]);
+      check(rsgCascadeImport.rows[0].n === 0, '8al. program_responsibility_suggestions: deleting an import removes its suggestions through the cascade', JSON.stringify(rsgCascadeImport.rows[0]));
+      const riProgram = await createSmProgram(TENANT_X, { name: 'rls_verify_responsibility_cascade', frameworkId: 'CMMC_L2' }, null);
+      const riScope = { tenantId: TENANT_X, programId: riProgram.id };
+      const riInProgram = await queryWithProgram(riScope, insertRi, riArgs(riProgram.id));
+      await queryWithProgram(riScope, insertRs, rsArgs(riProgram.id, String(riInProgram.rows[0]?.id)));
+      await queryWithTenant(TENANT_X, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_X, riProgram.id]);
+      const riCascade = await queryWithProgram(riScope, 'SELECT (SELECT COUNT(*)::int FROM program_responsibility_imports WHERE program_id = $1) AS imports, (SELECT COUNT(*)::int FROM program_responsibility_suggestions WHERE program_id = $1) AS suggestions', [riProgram.id]);
+      check(riCascade.rows[0].imports === 0 && riCascade.rows[0].suggestions === 0, '8ak. program_responsibility_imports: deleting a program removes its imports, and their suggestions, through the cascade', JSON.stringify(riCascade.rows[0]));
+      await queryWithProgram(scopeA, "DELETE FROM program_responsibility_imports WHERE created_by = 'rls_verify_actor'", []);
     }
 
     await verifyUpgrade();

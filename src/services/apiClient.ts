@@ -49,6 +49,7 @@ import { MAX_TOOLS_PER_TENANT, MAX_VENDORS_PER_TENANT } from '../types/inventory
 import type { DataInventoryRecord, InventoryEvent, InventoryTool, InventoryVendor, ProgramInventory, ProgramInventoryEvent, ToolBatchResult, ToolControlLink, ToolInput, ToolMembership, ToolUsage, VendorDocumentKind, VendorDocumentLink } from '../types/inventory';
 import type { ToolInputWithSeed, VendorInput } from '../data/inventory/inventorySchema';
 import { MAX_DOCUMENTS_PER_TENANT, type DocumentAttachment, type DocumentInput, type DocumentOrigin, type GovernanceDocument, type ProgramDocuments } from '../types/documents';
+import type { CreateResponsibilityImportResponse, GetResponsibilityImportResponse, ResponsibilityImport, ResponsibilitySuggestion } from '../types/responsibilityImport';
 import { parseServerSoftwareItems } from '../data/telemetry/softwareItems';
 import { AssetInput, AssetScopeSummary, parseServerAssets, summarizeScope } from '../data/telemetry/assetScope';
 import { SESSION_MARKER_HEADER, SESSION_IDLE_MESSAGE, MFA_REQUIRED_MESSAGE, sessionRefFromHeaders, isSessionRejection, reportResponseStatus, reportCrossTabEnd, isCrossTabReason, sessionEndedMessage } from './sessionSignal';
@@ -1654,6 +1655,53 @@ export const ApiClient = {
     const data = await authedJson<{ events?: DeviceLifecycleEvent[] }>('GET', '/device-lifecycle/events', { tenantId, programId });
     if (!Array.isArray(data?.events)) throw new ApiError(502, 'The server returned an unexpected response.');
     return data.events;
+  },
+
+  /** GET /api/v1/responsibility-imports for the program (x-program-id): the provider responsibility matrix imports (#334), newest first. Every role reads; counts and ids only. */
+  async listResponsibilityImports(tenantId: string, programId?: string | null): Promise<ResponsibilityImport[]> {
+    const data = await authedJson<{ imports?: ResponsibilityImport[] }>('GET', '/responsibility-imports', { tenantId, programId });
+    if (!Array.isArray(data?.imports)) throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.imports;
+  },
+
+  /**
+   * POST /api/v1/responsibility-imports for the program (x-program-id), write roles: reads the CSV text (the provider's matrix) into suggested objective labels for the vendor
+   * `providerVendorId`. Reasons: `csv_too_large` (413), `csv_invalid`, `framework_not_supported`, `too_many_suggestions` (400), `vendor_not_found` (404), `program_archived` (409).
+   * Nothing changes until a suggestion is accepted. The CSV text is sent and never kept in the browser.
+   */
+  async createResponsibilityImport(tenantId: string, csv: string, providerVendorId: string, programId?: string | null): Promise<CreateResponsibilityImportResponse> {
+    const data = await authedJson<Partial<CreateResponsibilityImportResponse>>('POST', '/responsibility-imports', { tenantId, programId, body: { csv, providerVendorId } });
+    if (!data?.import || typeof data.import !== 'object' || !Array.isArray(data.suggestions) || !Array.isArray(data.skipped)) throw new ApiError(502, 'The server returned an unexpected response.');
+    return data as CreateResponsibilityImportResponse;
+  },
+
+  /** GET /api/v1/responsibility-imports/:id for the program (x-program-id): the import and its suggestions, each with the objective's current label and whether accepting would replace a different one. */
+  async getResponsibilityImport(tenantId: string, importId: string, programId?: string | null): Promise<GetResponsibilityImportResponse> {
+    const data = await authedJson<Partial<GetResponsibilityImportResponse>>('GET', `/responsibility-imports/${encodeURIComponent(importId)}`, { tenantId, programId });
+    if (!data?.import || typeof data.import !== 'object' || !Array.isArray(data.suggestions)) throw new ApiError(502, 'The server returned an unexpected response.');
+    return data as GetResponsibilityImportResponse;
+  },
+
+  /**
+   * POST /api/v1/responsibility-imports/:id/suggestions/:suggestionId/accept for the program (x-program-id), write roles: sets the objective's responsibility label and provider (a label only,
+   * never a status). Reasons: `label_conflict` (409: the objective has a different Shared or Inherited label; send replace true to overwrite it), `suggestion_already_decided` (409), `program_archived` (409).
+   */
+  async acceptResponsibilitySuggestion(tenantId: string, importId: string, suggestionId: string, replace: boolean, programId?: string | null): Promise<ResponsibilitySuggestion> {
+    const data = await authedJson<{ suggestion?: ResponsibilitySuggestion }>('POST', `/responsibility-imports/${encodeURIComponent(importId)}/suggestions/${encodeURIComponent(suggestionId)}/accept`, { tenantId, programId, body: { replace } });
+    if (!data?.suggestion || typeof data.suggestion !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.suggestion;
+  },
+
+  /** POST /api/v1/responsibility-imports/:id/suggestions/:suggestionId/reject for the program (x-program-id), write roles: records the decision; no objective changes. Reasons: `suggestion_already_decided`, `program_archived`. */
+  async rejectResponsibilitySuggestion(tenantId: string, importId: string, suggestionId: string, programId?: string | null): Promise<ResponsibilitySuggestion> {
+    const data = await authedJson<{ suggestion?: ResponsibilitySuggestion }>('POST', `/responsibility-imports/${encodeURIComponent(importId)}/suggestions/${encodeURIComponent(suggestionId)}/reject`, { tenantId, programId, body: {} });
+    if (!data?.suggestion || typeof data.suggestion !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.suggestion;
+  },
+
+  /** DELETE /api/v1/responsibility-imports/:id for the program (x-program-id), write roles: removes the import and its suggestions; labels already accepted stay on their objectives. */
+  async deleteResponsibilityImport(tenantId: string, importId: string, programId?: string | null): Promise<void> {
+    await authedJson('DELETE', `/responsibility-imports/${encodeURIComponent(importId)}`, { tenantId, programId });
   },
 
   /** POST /api/v1/device-lifecycle/drafts/stage for the program (x-program-id), write roles: stages a draft POA&M item per past-end-of-life row. Reasons: `lifecycle_unverified`, `no_mapped_controls`, `program_archived`. Staged only: nothing becomes a POA&M item. */

@@ -408,6 +408,38 @@ async function headers() {
     const dlDismiss = await ApiClient.dismissEolDraft('t1', 'd1', null);
     assert(calls[0].url === '/api/v1/device-lifecycle/drafts/d1/dismiss' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === undefined && dlDismiss.status === 'DISMISSED', 'DL-H6 dismissEolDraft sends POST /device-lifecycle/drafts/:id/dismiss, no x-program-id for a null program', calls[0].url);
 
+    // #334: provider responsibility matrix imports
+    stub(200, { imports: [{ id: 'i1' }] });
+    const riList = await ApiClient.listResponsibilityImports('t1', 'p1');
+    assert(calls[0].url === '/api/v1/responsibility-imports' && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-tenant-id') === 't1' && headerOf(calls[0], 'x-program-id') === 'p1' && riList.length === 1, 'RI-H1 listResponsibilityImports reads GET /responsibility-imports with x-tenant-id and x-program-id', calls[0].url);
+    await ApiClient.listResponsibilityImports('t1', null);
+    assert(headerOf(calls[1], 'x-program-id') === undefined, 'RI-H1b listResponsibilityImports with a null program sends no x-program-id');
+    stub(201, { import: { id: 'i1' }, suggestions: [], skipped: [] });
+    const riCreate = await ApiClient.createResponsibilityImport('t1', 'control_id,responsibility', 'v1', 'p1');
+    const riSent = JSON.parse(String(calls[0].init.body));
+    assert(calls[0].url === '/api/v1/responsibility-imports' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && riSent.csv === 'control_id,responsibility' && riSent.providerVendorId === 'v1' && Object.keys(riSent).sort().join() === 'csv,providerVendorId' && riCreate.import.id === 'i1', 'RI-H2 createResponsibilityImport sends POST /responsibility-imports with the CSV text and the provider id only', [calls[0].url, calls[0].init.method, Object.keys(riSent)]);
+    stub(200, { import: { id: 'i 1' }, suggestions: [] });
+    const riGet = await ApiClient.getResponsibilityImport('t1', 'i 1', 'p1');
+    assert(calls[0].url === '/api/v1/responsibility-imports/i%201' && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-program-id') === 'p1' && riGet.import.id === 'i 1', 'RI-H3 getResponsibilityImport reads GET /responsibility-imports/:id with the id encoded', calls[0].url);
+    stub(200, { suggestion: { id: 's 1', reviewState: 'ACCEPTED' } });
+    const riAccept = await ApiClient.acceptResponsibilitySuggestion('t1', 'i1', 's 1', true, 'p1');
+    const riAcceptSent = JSON.parse(String(calls[0].init.body));
+    assert(calls[0].url === '/api/v1/responsibility-imports/i1/suggestions/s%201/accept' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && riAcceptSent.replace === true && riAccept.reviewState === 'ACCEPTED', 'RI-H4 acceptResponsibilitySuggestion sends POST .../suggestions/:sid/accept with replace', [calls[0].url, riAcceptSent]);
+    await ApiClient.acceptResponsibilitySuggestion('t1', 'i1', 's1', false, null);
+    assert(JSON.parse(String(calls[1].init.body)).replace === false && headerOf(calls[1], 'x-program-id') === undefined, 'RI-H4b accept sends replace false by default and no x-program-id for a null program');
+    stub(200, { suggestion: { id: 's1', reviewState: 'REJECTED' } });
+    const riReject = await ApiClient.rejectResponsibilitySuggestion('t1', 'i1', 's1', 'p1');
+    assert(calls[0].url === '/api/v1/responsibility-imports/i1/suggestions/s1/reject' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && riReject.reviewState === 'REJECTED', 'RI-H5 rejectResponsibilitySuggestion sends POST .../suggestions/:sid/reject', calls[0].url);
+    stub(204, null);
+    await ApiClient.deleteResponsibilityImport('t1', 'i1', 'p1');
+    assert(calls[0].url === '/api/v1/responsibility-imports/i1' && calls[0].init.method === 'DELETE' && headerOf(calls[0], 'x-program-id') === 'p1', 'RI-H6 deleteResponsibilityImport sends DELETE /responsibility-imports/:id', calls[0].url);
+    stub(409, { error: 'x', code: 'label_conflict' });
+    const riConflict = await ApiClient.acceptResponsibilitySuggestion('t1', 'i1', 's1', false, 'p1').then(() => 'no error', (e: { status?: number; reason?: string }) => `${e.status}:${e.reason}`);
+    assert(riConflict === '409:label_conflict', 'RI-H7 a refused accept carries the server code as the error reason', riConflict);
+    stub(200, { import: 1 });
+    const riBad = await ApiClient.createResponsibilityImport('t1', 'x', 'v1', 'p1').then(() => 'no error', (e: { status?: number }) => `${e.status}`);
+    assert(riBad === '502', 'RI-H8 an unexpected create response is refused (502)', riBad);
+
     stub(200, { programId: 'p2', isTarget: false, eligible: true, ineligibleReason: null, currentTargetId: 'p1', currentTargetExplicit: false, openPoamInCurrent: 2, overdueWithoutItem: 3, autocreateEnabled: true });
     const prev = await ApiClient.getVmTargetProgramPreview('t1', 'p2');
     assert(calls[0].url.endsWith('/api/v1/tenants/t1/programs/p2/vm-target/preview') && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-tenant-id') === 't1' && prev.overdueWithoutItem === 3, 'H3i getVmTargetProgramPreview reads GET /programs/:id/vm-target/preview', calls[0].url);
@@ -1016,7 +1048,7 @@ async function main() {
   console.log('\n--- Static checks ---');
   const root = process.cwd();
   const api = fs.readFileSync(path.join(root, 'src/services/apiClient.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getDeviceLifecycleEvents', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions'];
+  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getDeviceLifecycleEvents', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions', 'listResponsibilityImports', 'createResponsibilityImport', 'getResponsibilityImport', 'acceptResponsibilitySuggestion', 'rejectResponsibilitySuggestion', 'deleteResponsibilityImport'];
   const methods: { name: string; params: string; body: string }[] = [];
   const re = /^ {2}(?:async )?(\w+)\(([\s\S]*?)\)\s*:\s*[A-Za-z]/gm;
   let m: RegExpExecArray | null;

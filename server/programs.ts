@@ -8,6 +8,7 @@ import { __deleteProgramSspMetadataForMemory } from './sspMetadata';
 import { __deleteProgramSspProfileForMemory } from './sspProfile';
 import { __deleteProgramControlPoamForMemory } from './controlPoam';
 import { __deleteProgramDeviceLifecycleForMemory } from './deviceLifecycle';
+import { __deleteProgramResponsibilityImportsForMemory } from './responsibilityImport/store';
 import { __deleteProgramSspReviewsForMemory } from './sspReviews';
 import { __deleteProgramInventoryForMemory, recordProgramInventoryEvent, recordProgramInventoryEventTx } from './inventory/programInventoryStore';
 import { __deleteProgramDocumentsForMemory } from './documents/programDocumentsStore';
@@ -858,6 +859,7 @@ export async function deleteProgram(tenantId: string, id: string): Promise<void>
     __deleteProgramSspProfileForMemory({ tenantId, programId: id });
     __deleteProgramControlPoamForMemory({ tenantId, programId: id });
     __deleteProgramDeviceLifecycleForMemory({ tenantId, programId: id });
+    __deleteProgramResponsibilityImportsForMemory({ tenantId, programId: id });
     __deleteProgramSspReviewsForMemory({ tenantId, programId: id });
     __deleteProgramInventoryForMemory({ tenantId, programId: id });
     __deleteProgramDocumentsForMemory({ tenantId, programId: id });

@@ -86,6 +86,8 @@ export const RLS_TENANT_TABLES: readonly RlsTable[] = [
   { table: 'program_unmanaged_device_counts', tenantColumn: 'tenant_id' },
   { table: 'program_os_lifecycle_drafts', tenantColumn: 'tenant_id' },
   { table: 'program_device_lifecycle_events', tenantColumn: 'tenant_id' },
+  { table: 'program_responsibility_imports', tenantColumn: 'tenant_id' },
+  { table: 'program_responsibility_suggestions', tenantColumn: 'tenant_id' },
 ];
 
 export const rlsPolicyName = (table: string): string => `rls_${table}_tenant_isolation`;
@@ -129,6 +131,8 @@ export const RLS_PROGRAM_TABLES: readonly string[] = [
   'program_unmanaged_device_counts',
   'program_os_lifecycle_drafts',
   'program_device_lifecycle_events',
+  'program_responsibility_imports',
+  'program_responsibility_suggestions',
 ];
 
 /**
@@ -1981,6 +1985,52 @@ export const TABLES_SQL = `
   DROP TRIGGER IF EXISTS trg_program_device_lifecycle_events_no_truncate ON program_device_lifecycle_events;
   CREATE TRIGGER trg_program_device_lifecycle_events_no_truncate BEFORE TRUNCATE ON program_device_lifecycle_events
       FOR EACH STATEMENT EXECUTE FUNCTION vm_append_only_guard();
+
+  -- Provider responsibility matrix imports (#334): a provider's CRM (CSV) read into SUGGESTED objective labels, decided one by one by a person. Two NEW tables (no existing
+  -- table, CHECK or list is changed, every CHECK and key is inline, no ALTER), so an older image ignores them. The file itself, its name and the provider's name are never
+  -- stored: an import holds ids, the file's SHA-256 and byte length, and counts; a suggestion holds ids and a label. Accepting writes a LABEL through the objective store.
+  CREATE TABLE IF NOT EXISTS program_responsibility_imports (
+      id VARCHAR(64) PRIMARY KEY DEFAULT uuid_generate_v4()::text,
+      tenant_id VARCHAR(64) NOT NULL,
+      program_id VARCHAR(64) NOT NULL,
+      provider_vendor_id VARCHAR(64),
+      framework_id VARCHAR(64) NOT NULL,
+      csv_sha256 CHAR(64) NOT NULL,
+      csv_bytes INTEGER NOT NULL,
+      row_count INTEGER NOT NULL,
+      staged_count INTEGER NOT NULL,
+      skipped_count INTEGER NOT NULL,
+      created_by VARCHAR(255) NOT NULL,
+      created_by_user_id VARCHAR(128),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT unq_program_responsibility_imports_program UNIQUE (tenant_id, program_id, id),
+      CONSTRAINT fk_program_responsibility_imports_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE,
+      CONSTRAINT fk_program_responsibility_imports_provider FOREIGN KEY (tenant_id, provider_vendor_id) REFERENCES inventory_vendors (tenant_id, id) ON DELETE SET NULL (provider_vendor_id),
+      CONSTRAINT program_responsibility_imports_check CHECK (csv_sha256 ~ '^[0-9a-f]{64}$' AND csv_bytes >= 0 AND row_count >= 0 AND staged_count >= 0 AND skipped_count >= 0 AND framework_id ~ '^[A-Z0-9_]{1,64}$')
+  );
+  CREATE INDEX IF NOT EXISTS idx_program_responsibility_imports_program ON program_responsibility_imports (tenant_id, program_id, created_at DESC);
+  CREATE TABLE IF NOT EXISTS program_responsibility_suggestions (
+      id VARCHAR(64) PRIMARY KEY DEFAULT uuid_generate_v4()::text,
+      tenant_id VARCHAR(64) NOT NULL,
+      program_id VARCHAR(64) NOT NULL,
+      import_id VARCHAR(64) NOT NULL,
+      control_id VARCHAR(64) NOT NULL,
+      objective_id VARCHAR(96) NOT NULL,
+      responsibility VARCHAR(16) NOT NULL,
+      provider_vendor_id VARCHAR(64),
+      source_line INTEGER NOT NULL,
+      review_state VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+      reviewed_by VARCHAR(255),
+      reviewed_by_user_id VARCHAR(128),
+      reviewed_at TIMESTAMPTZ,
+      CONSTRAINT unq_program_responsibility_suggestions_objective UNIQUE (tenant_id, program_id, import_id, objective_id),
+      CONSTRAINT fk_program_responsibility_suggestions_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE,
+      CONSTRAINT fk_program_responsibility_suggestions_import FOREIGN KEY (tenant_id, program_id, import_id) REFERENCES program_responsibility_imports (tenant_id, program_id, id) ON DELETE CASCADE,
+      CONSTRAINT fk_program_responsibility_suggestions_provider FOREIGN KEY (tenant_id, provider_vendor_id) REFERENCES inventory_vendors (tenant_id, id) ON DELETE SET NULL (provider_vendor_id),
+      CONSTRAINT program_responsibility_suggestions_check CHECK (responsibility IN ('SHARED', 'INHERITED') AND review_state IN ('PENDING', 'ACCEPTED', 'REJECTED') AND source_line >= 1
+        AND control_id ~ '^[A-Za-z0-9._-]{1,64}$' AND objective_id ~ '^[A-Za-z0-9.()_-]{1,64}(\\[[a-z0-9]{1,16}\\])?$' AND ((review_state = 'PENDING') = (reviewed_at IS NULL)))
+  );
+  CREATE INDEX IF NOT EXISTS idx_program_responsibility_suggestions_import ON program_responsibility_suggestions (tenant_id, program_id, import_id);
 `;
 
 const currentUserPredicate = "NULLIF(current_setting('app.current_user_id', true), '')";
