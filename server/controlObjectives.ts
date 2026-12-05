@@ -721,3 +721,44 @@ export async function cloneObjectives(fromScope: ProgramScope, toScope: ProgramS
     return copied;
   });
 }
+
+/** One responsibility label to set on one objective (Shared or Inherited; an import or a copy never sets Own). */
+export interface ObjectiveLabelInput {
+  objectiveId: string;
+  controlId: string;
+  responsibility: 'SHARED' | 'INHERITED';
+  providerVendorId: string | null;
+}
+
+/** 'written' the label was set, 'unchanged' it was already that label and provider, 'kept_existing' a different Shared / Inherited label was left alone. */
+export type ObjectiveLabelResult = 'written' | 'unchanged' | 'kept_existing';
+
+/**
+ * Sets responsibility labels (and providers) on up to MAX_OBJECTIVE_BULK objectives in one transaction: all of them, or none when one fails. Label only:
+ * the status, narrative, evidence links, control roll-up, score and POA&M items are never touched (a row that does not exist yet starts Not started).
+ * An objective that already has a different Shared / Inherited label (or provider) is left alone unless `opts.replace`. A provider that is not in the
+ * tenant's vendor register is stored as none with `opts.dropUnknownProvider`, otherwise the call fails with ObjectiveVendorError and nothing is written.
+ */
+export async function writeObjectiveLabels(
+  scope: ProgramScope,
+  items: ObjectiveLabelInput[],
+  who: ObjectiveActor,
+  opts: { replace: boolean; dropUnknownProvider: boolean }
+): Promise<{ objectiveId: string; result: ObjectiveLabelResult }[]> {
+  if (items.length > MAX_OBJECTIVE_BULK) throw new Error(`At most ${MAX_OBJECTIVE_BULK} objectives per request`);
+  return transaction(scope, async (tx) => {
+    const results: { objectiveId: string; result: ObjectiveLabelResult }[] = [];
+    for (const item of items) {
+      const before = await tx.find(item.objectiveId);
+      if (before && before.responsibility !== 'OWN' && !opts.replace && (before.responsibility !== item.responsibility || before.providerVendorId !== item.providerVendorId)) {
+        results.push({ objectiveId: item.objectiveId, result: 'kept_existing' });
+        continue;
+      }
+      let providerVendorId = item.providerVendorId;
+      if (providerVendorId !== null && opts.dropUnknownProvider && !(await tx.vendorExists(providerVendorId))) providerVendorId = null;
+      const r = await applyWrite(tx, scope, { objectiveId: item.objectiveId, controlId: item.controlId, responsibility: item.responsibility, providerVendorId }, who);
+      results.push({ objectiveId: item.objectiveId, result: r.changed ? 'written' : 'unchanged' });
+    }
+    return results;
+  });
+}
