@@ -13,7 +13,9 @@ import {
   sniffImageType,
   sspDiagramSubsections,
   sspDiagramsMarkdown,
+  sspDiagramsPlainText,
   toDiagramDataUri,
+  diagramNotRecorded,
   type SspDiagramSlot,
   type SspDiagramsSnapshot,
 } from '../src/data/ssp/sspDiagrams';
@@ -89,7 +91,7 @@ const agrees = (f: Fixture, id: string, slotState: { present: boolean }) =>
 // ------------------------------------------------------------------------------------------------------------------ D1
 console.log('\n--- D1 catalog ---');
 {
-  const prefix: Record<string, string> = { 'cmmc-l1-': 'CMMC_L1', 'cmmc-l2-': 'CMMC_L2', 'nist-80053-': 'NIST_800_53_REV5' };
+  const prefix: Record<string, string> = { 'cmmc-l1-': 'CMMC_L1', 'cmmc-l2-': 'CMMC_L2', 'nist-80053-': 'NIST_800_53_REV5', 'nist-171r3-': 'NIST_800_171_R3' };
   for (const slot of ['network', 'dataflow'] as SspDiagramSlot[]) {
     for (const id of SSP_DIAGRAM_EXPECTED_IDS[slot]) {
       const fw = Object.entries(prefix).find(([p]) => id.startsWith(p))?.[1] ?? '';
@@ -101,6 +103,8 @@ console.log('\n--- D1 catalog ---');
     'cmmc-l2-data-flow-diagram': ['AC.L2-3.1.3'],
     'nist-80053-network-diagram': ['SC-7', 'PL-2'],
     'nist-80053-data-flow-diagram': ['AC-4', 'PL-2'],
+    'nist-171r3-network-diagram': ['03.15.02', '03.13.01'],
+    'nist-171r3-data-flow-diagram': ['03.01.03'],
   };
   for (const [id, controls] of Object.entries(want)) {
     const e = entry(id);
@@ -115,7 +119,8 @@ console.log('\n--- D1 catalog ---');
   assert(slotsFor('CMMC_L2') === 'network,dataflow', 'D1 CMMC_L2 has both slots', slotsFor('CMMC_L2'));
   assert(slotsFor('NIST_800_53_REV5') === 'network,dataflow', 'D1 NIST_800_53_REV5 has both slots', slotsFor('NIST_800_53_REV5'));
   assert(slotsFor('SOC_2_TYPE_II') === null, 'D1 a framework without a checklist has no snapshot');
-  assert(slotsFor('NIST_800_171_R3') === null, 'D1 NIST 800-171 Rev. 3 has no snapshot');
+  assert(slotsFor('NIST_800_171_R3') === 'network,dataflow', 'D1 NIST_800_171_R3 has both slots', slotsFor('NIST_800_171_R3'));
+  assert(slotsFor('HIPAA_SECURITY') === null, 'D1 HIPAA has no snapshot');
 }
 
 // ------------------------------------------------------------------------------------------------------------------ D2
@@ -362,6 +367,28 @@ console.log('\n--- D6 Markdown ---');
   assert(md.includes('printable SSP only'), 'D6 the note that images are embedded in the printable SSP only');
   assert(md.replace(sspDiagramsMarkdown(imageSnap), '') === without, 'D6 apart from the diagram blocks the Markdown is unchanged');
   assert(sspDiagramsMarkdown(emptySnap).includes('Not recorded'), 'D6 an empty slot says not recorded');
+}
+
+// ------------------------------------------------------------------------------------------------------------------ D6b
+console.log('\n--- D6b plain text ---');
+{
+  const t = sspDiagramsPlainText(imageSnap);
+  const h4 = t.indexOf('2.1.4 NETWORK DIAGRAM:');
+  const h5 = t.indexOf('2.1.5 DATA FLOW DIAGRAM:');
+  assert(h4 >= 0 && h4 < h5, 'D6b 2.1.4 then 2.1.5 headings in uppercase', [h4, h5]);
+  const files = imageSnap.slots.flatMap((s) => s.files);
+  assert(files.length > 0 && files.every((f) => t.includes(`- ${f.documentTitle}: ${f.fileName}, SHA-256 ${f.sha256 ?? 'not recorded'}`)), 'D6b every file is listed by title, file name and SHA-256');
+  const dashLines = (v: string) => v.split('\n').filter((l) => l.startsWith('- '));
+  assert(JSON.stringify(dashLines(t)) === JSON.stringify(dashLines(sspDiagramsMarkdown(imageSnap).replace(/\*\*/g, ''))), 'D6b the file lines equal the Markdown lines without markup');
+  assert(!/data:|base64|\*\*|###/.test(t), 'D6b no data URI, base64 or Markdown markup');
+  assert(t.includes('printable SSP only'), 'D6b the note that images are embedded in the printable SSP only');
+  const empty = sspDiagramsPlainText(emptySnap);
+  assert(empty.includes(diagramNotRecorded('network')) && empty.includes(diagramNotRecorded('dataflow')), 'D6b an empty slot says not recorded');
+  const multi = JSON.parse(JSON.stringify(imageSnap)) as SspDiagramsSnapshot;
+  multi.slots[0].files[0].documentTitle = 'A\nB';
+  assert(sspDiagramsPlainText(multi).includes('- A B:'), 'D6b a line break in a title is flattened');
+  const l1t = sspDiagramsPlainText(buildSspDiagramsSnapshot({ entries: [{ id: 'cmmc-l1-boundary-diagram' }], documents: [], program: prog(), evidence: [] })!);
+  assert(l1t.includes('2.1.4') && !l1t.includes('2.1.5'), 'D6b CMMC_L1 has only 2.1.4');
 }
 
 // ------------------------------------------------------------------------------------------------------------------ D8 (before D7: D7 is async and ends the run)

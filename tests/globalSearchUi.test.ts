@@ -148,6 +148,9 @@ assert(read('src/components/reports/PoamControlsSection.tsx').includes("usePendi
 assert(read('src/components/reports/PoamVulnerabilitiesSection.tsx').includes("usePendingFocus('poam_vm'"), 'GU9: vulnerability items open from a result');
 assert(read('src/components/inventory/ToolRegisterPanel.tsx').includes("usePendingFocus('tool'") && read('src/components/inventory/ToolRegisterPanel.tsx').includes('data-tool-id={t.id}'), 'GU9: tool rows take the focus');
 assert(read('src/components/inventory/VendorRegisterPanel.tsx').includes("usePendingFocus('vendor'") && read('src/components/inventory/VendorRegisterPanel.tsx').includes('data-vendor-id={v.id}'), 'GU9: vendor rows take the focus');
+const expectedPanel = read('src/components/documents/ExpectedDocumentsPanel.tsx');
+assert(expectedPanel.includes("usePendingFocus('expected_document'") && expectedPanel.includes('data-expected-id={entry.id}') && expectedPanel.includes('aria-labelledby=') && expectedPanel.includes('EXPECTED_UI_TEXT.entryNotShown'), 'GU9: checklist entries take the focus and say so when the entry is not shown');
+assert(ctx.includes("'expected_document'"), 'GU9: the context knows the expected_document request');
 for (const rel of ['src/components/telemetry/AssetInventoryManager.tsx', 'src/components/reports/PoamControlsSection.tsx', 'src/components/reports/PoamVulnerabilitiesSection.tsx', 'src/components/inventory/ToolRegisterPanel.tsx', 'src/components/inventory/VendorRegisterPanel.tsx']) {
   assert(read(rel).includes('PENDING_FOCUS_MISSED'), `GU9: ${rel.split('/').pop()} says so when the item is not listed`);
 }

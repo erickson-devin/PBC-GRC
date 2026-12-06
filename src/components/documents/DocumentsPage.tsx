@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LibraryBig, ListChecks } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
+import { usePendingFocusContext } from '../../context/AssessmentContext';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { DocumentRegisterPanel } from './DocumentRegisterPanel';
 import { ExpectedDocumentsPanel } from './ExpectedDocumentsPanel';
@@ -16,7 +17,10 @@ const segment = (pressed: boolean): string =>
  */
 export const DocumentsPage: React.FC = () => {
   const { activeProgram } = useTenant();
-  const [view, setView] = useState<'register' | 'expected'>('register');
+  // A request for a checklist entry (the SSP diagrams panel) opens the page on the checklist; reading it here does not consume it
+  const pf = usePendingFocusContext()?.pendingFocus ?? null;
+  const [view, setView] = useState<'register' | 'expected'>(() => (pf?.kind === 'expected_document' ? 'expected' : 'register'));
+  useEffect(() => { if (pf?.kind === 'expected_document') setView('expected'); }, [pf?.seq, pf?.kind]);
   return (
     <div className="space-y-4">
       <div role="group" aria-label="Document view" className="flex flex-wrap gap-2">

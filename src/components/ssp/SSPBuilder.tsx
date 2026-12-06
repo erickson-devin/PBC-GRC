@@ -73,7 +73,7 @@ import { SspEnvironmentSection } from './SspEnvironmentSection';
 import { SspUserDevicesPanel } from './SspUserDevicesPanel';
 import { SspDiagramsDocumentBlock, SspDiagramsPanel } from './SspDiagramsPanel';
 import { useSspDiagramImages } from '../../hooks/useSspDiagramImages';
-import { sspDiagramSubsections } from '../../data/ssp/sspDiagrams';
+import { sspDiagramSubsections, sspDiagramsPlainText } from '../../data/ssp/sspDiagrams';
 import { SSP_DIAGRAMS_COPY, diagramChecklistApplies, sspDiagramFilesOf } from '../../data/ssp/sspDiagramsPanelView';
 import { SspMaintenanceSection } from './SspMaintenanceSection';
 
@@ -94,6 +94,7 @@ export const SSPBuilder: React.FC = () => {
     setSelectedControlId,
     setActiveTab,
     setPreviewEvidence,
+    requestFocus,
   } = useAssessment();
 
   const { currentTenant, canEdit, activeFramework, activeProgram, teamMembers, teamError } = useTenant();
@@ -243,6 +244,7 @@ export const SSPBuilder: React.FC = () => {
     text += `ASSESSMENT DATE: ${meta.assessmentDate}\n`;
     text += `EVIDENCE VAULT (LOCAL): tenants/${currentTenant.id}/\n\n`;
     text += `SYSTEM BOUNDARY & SCOPE:\n${boundaryScope}\n\n`;
+    if (docs.snapshot.diagrams) text += sspDiagramsPlainText(docs.snapshot.diagrams);
     text += `RESPONSIBLE ROLES:\n`;
     for (const line of sspRoleLines({ profile, legacySystemOwner: meta.systemOwner, framework: activeFramework })) text += `- ${line.label}: ${line.value}\n`;
     text += `\nSYSTEM DETAILS (USERS):\n`;
@@ -546,7 +548,7 @@ export const SSPBuilder: React.FC = () => {
                     images={diagramImages.images}
                     imagesStatus={diagramImages.status}
                     onView={viewDiagram}
-                    onOpenDocuments={() => setActiveTab('documents')}
+                    onOpenChecklist={(id) => requestFocus('expected_document', id, 'documents')}
                     onRetry={() => void docs.reload()}
                   />
                 </>

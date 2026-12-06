@@ -3,8 +3,8 @@ import path from 'path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  SSP_DIAGRAMS_COPY, diagramChecklistApplies, diagramChecklistHint, diagramFigureView, diagramFileView, diagramSlotHeading, diagramSlotNotes, diagramSlotSource,
-  diagramSlotStatus, diagramsExportLine, diagramsImagesAnnouncement, diagramsPanelState, noSlotsText, sspDiagramFilesOf,
+  SSP_DIAGRAMS_COPY, diagramChecklistApplies, diagramChecklistHint, diagramChecklistTarget, diagramFigureView, diagramFileView, diagramSlotHeading, diagramSlotNotes,
+  diagramSlotSource, diagramSlotStatus, diagramsExportLine, diagramsImagesAnnouncement, diagramsPanelState, noSlotsText, openChecklistHint, sspDiagramFilesOf,
   type DiagramImagesStatus,
 } from '../src/data/ssp/sspDiagramsPanelView';
 import type { SspDiagramFile, SspDiagramSlotState, SspDiagramsSnapshot } from '../src/data/ssp/sspDiagrams';
@@ -42,8 +42,8 @@ const flow = (o: Partial<SspDiagramSlotState> = {}): SspDiagramSlotState => slot
 
 console.log('\n--- U: the pure helpers ---');
 {
-  assert(diagramChecklistApplies('CMMC_L1') && diagramChecklistApplies('CMMC_L2') && diagramChecklistApplies('NIST_800_53_REV5'), 'U1 the checklist covers CMMC L1, L2 and 800-53');
-  assert(!diagramChecklistApplies('NIST_800_171_R3') && !diagramChecklistApplies('SOC_2_TYPE_II'), 'U1 and not 800-171 Rev. 3 or SOC 2');
+  assert(diagramChecklistApplies('CMMC_L1') && diagramChecklistApplies('CMMC_L2') && diagramChecklistApplies('NIST_800_53_REV5') && diagramChecklistApplies('NIST_800_171_R3'), 'U1 the checklist covers CMMC L1, L2, 800-53 and 800-171 Rev. 3');
+  assert(!diagramChecklistApplies('SOC_2_TYPE_II') && !diagramChecklistApplies('HIPAA_SECURITY'), 'U1 and not SOC 2 or HIPAA');
 
   const d = snap(slot());
   const st = (docsStatus: 'unsupported' | 'loading' | 'ready' | 'error', browserOnly: boolean, checklistApplies: boolean, diagrams?: SspDiagramsSnapshot) =>
@@ -130,6 +130,23 @@ console.log('\n--- U: the pure helpers ---');
   assert(diagramChecklistHint('cmmc-l1-boundary-diagram') === 'Shown in the SSP (2.1.4) once a linked document is approved.', 'U8 network hint');
   assert(diagramChecklistHint('nist-80053-data-flow-diagram') === 'Shown in the SSP (2.1.5) once a linked document is approved.', 'U8 data flow hint');
   assert(diagramChecklistHint('cmmc-l2-x') === null, 'U8 other entries have no hint');
+
+  // U7b: the export dialog's View button
+  const viewFig = diagramFigureView(fig, { ev1: PNG }, 'ready');
+  assert(viewFig.viewId === 'ev1' && viewFig.viewLabel === 'View Network A', 'U7b a figure with a file has a view id and label', viewFig);
+  assert(diagramFigureView({ ...fig, evidenceId: null, display: 'listed', note: 'x' }, {}, 'ready').viewId === null, 'U7b a figure without a file has no view id');
+
+  // U9: the checklist target of the panel's button
+  const target = (s: SspDiagramsSnapshot) => diagramChecklistTarget(s);
+  const t1 = target(snap(slot(), flow({ present: false, files: [] })));
+  assert(t1.expectedId === 'cmmc-l2-data-flow-diagram' && t1.slot === 'dataflow', 'U9 the first missing slot: data flow when only it is missing', t1);
+  const t2 = target(snap(slot({ present: false, files: [] }), flow({ present: false, files: [] })));
+  assert(t2.expectedId === 'cmmc-l2-network-boundary-diagram' && t2.slot === 'network', 'U9 both missing: the network entry', t2);
+  const t3 = target(snap(slot(), flow()));
+  assert(t3.expectedId === 'cmmc-l2-network-boundary-diagram' && t3.slot === 'network', 'U9 both present: the first slot', t3);
+  const t4 = target(snap(slot()));
+  assert(t4.expectedId === 'cmmc-l2-network-boundary-diagram' && t4.slot === 'network', 'U9 one slot (CMMC L1 shape): its entry', t4);
+  assert(openChecklistHint('network').includes('Network and boundary diagram') && openChecklistHint('dataflow').includes('Data flow diagram'), 'U9 the hint names the entry');
 }
 
 console.log('\n--- R: the panel rendered on the server ---');
@@ -137,7 +154,7 @@ console.log('\n--- R: the panel rendered on the server ---');
   const noop = (): void => undefined;
   const props = (o: Partial<SspDiagramsPanelProps> = {}): SspDiagramsPanelProps => ({
     docsStatus: 'ready', diagrams: snap(slot()), browserOnly: false, checklistApplies: true, frameworkTitle: 'CMMC Level 2', readOnlyReason: null, images: { ev1: PNG },
-    imagesStatus: 'ready', onView: noop, onOpenDocuments: noop, onRetry: noop, ...o,
+    imagesStatus: 'ready', onView: noop, onOpenChecklist: noop, onRetry: noop, ...o,
   });
   const html = (o: Partial<SspDiagramsPanelProps> = {}): string => renderToStaticMarkup(React.createElement(SspDiagramsPanel, props(o)));
   const count = (s: string, needle: string): number => s.split(needle).length - 1;
@@ -145,7 +162,8 @@ console.log('\n--- R: the panel rendered on the server ---');
   const r1 = html();
   assert(count(r1, '<img') === 1 && r1.includes(`src="${PNG}"`) && r1.includes('alt="Network A"'), 'R1 one image with the safe src and the title as alt', r1.slice(0, 200));
   assert(r1.includes('<figcaption') && r1.includes('aria-label="View Network A"') && r1.includes('aria-label="Diagram sections of the SSP"'), 'R1 caption, view button and list label');
-  assert(r1.includes('2.1.4 Network diagram') && r1.includes('In the SSP') && r1.includes('Open Documents'), 'R1 heading, status and Open Documents');
+  assert(r1.includes('2.1.4 Network diagram') && r1.includes('In the SSP') && r1.includes('Open the checklist'), 'R1 heading, status and Open the checklist');
+  assert(r1.includes('aria-describedby=') && r1.includes('Opens Expected documents on the Documents page at the Network and boundary diagram entry.') && !r1.includes('Open Documents'), 'R1 the button has a visible hint it is described by');
 
   assert(!html({ images: { ev1: SVG } }).includes('<img') && !html({ images: { ev1: 'data:image/png;base64,AA"onerror=x' } }).includes('<img'), 'R2 an unsafe URI renders no <img');
   const r3 = html({ diagrams: snap(slot({ files: [file({ documentTitle: '<script>alert(1)</script>' })] })) });
@@ -169,7 +187,7 @@ console.log('\n--- R: the panel rendered on the server ---');
   const missing = html({ diagrams: snap(slot({ present: false, files: [] })) });
   assert(count(missing, '<ol') === 1 && count(missing.slice(missing.indexOf('<ol')), '<li>') === 4, 'R6 the steps list has 4 items when a slot is missing');
   const ro = html({ readOnlyReason: 'role', diagrams: snap(slot({ present: false, files: [] })) });
-  assert(ro.includes(SSP_DIAGRAMS_COPY.readOnly) && !ro.includes('<ol') && ro.includes('Open Documents') && missing.includes('Open Documents'), 'R6 read-only role: note, no steps, Open Documents still there');
+  assert(ro.includes(SSP_DIAGRAMS_COPY.readOnly) && !ro.includes('<ol') && ro.includes('Open the checklist') && missing.includes('Open the checklist'), 'R6 read-only role: note, no steps, Open the checklist still there');
   assert(html({ readOnlyReason: 'archived' }).includes(SSP_DIAGRAMS_COPY.archived), 'R6 archived note');
   assert(!html({ diagrams: snap(slot(), flow()) }).includes('<ol'), 'R6 no steps when every slot is present');
 
@@ -197,7 +215,9 @@ console.log('\n--- S: source pins on the wiring ---');
   const builder = read('src/components/ssp/SSPBuilder.tsx');
   const panelAt = builder.indexOf('<SspDiagramsPanel');
   assert(panelAt > builder.indexOf('<SspUserDevicesPanel') && panelAt < builder.indexOf("activeSection === 'maintenance'"), 'S1 the panel sits after the user devices and before maintenance');
-  assert(builder.includes("onOpenDocuments={() => setActiveTab('documents')}") && builder.includes('useSspDiagramImages('), 'S1 Open Documents and the image hook are wired');
+  assert(builder.includes("onOpenChecklist={(id) => requestFocus('expected_document', id, 'documents')}") && builder.includes('useSspDiagramImages('), 'S1 Open the checklist and the image hook are wired');
+  const plainAt = builder.indexOf('sspDiagramsPlainText(docs.snapshot.diagrams)');
+  assert(plainAt > builder.indexOf('SYSTEM BOUNDARY & SCOPE:') && plainAt < builder.indexOf('RESPONSIBLE ROLES:'), 'S1 Copy Plaintext adds the diagrams between the boundary and the roles');
   const blockAt = builder.indexOf('<SspDiagramsDocumentBlock');
   assert(blockAt > builder.indexOf('2.1 System Boundary') && blockAt < builder.indexOf('2.2 Cloud Service Providers'), 'S1 the document block sits between 2.1 and 2.2');
   assert(builder.split('composeImplementationStatement(').length - 1 === 2, 'S1 composeImplementationStatement( still appears twice');
@@ -214,6 +234,10 @@ console.log('\n--- S: source pins on the wiring ---');
   const readiness = modal.slice(modal.indexOf('data-testid="export-readiness"'), modal.indexOf('{/* Modal Bottom Action Footer */}'));
   assert(readiness.length > 0 && !readiness.includes('sspDiagram') && !readiness.includes('diagramImages'), 'S3 the readiness region does not mention diagrams');
   assert(!modal.includes('console.'), 'S3 the modal has no console.');
+  assert(modal.includes('setPreviewEvidence(') && modal.includes('aria-label={fv.viewLabel}') && modal.includes('fv.viewId !== null') && modal.includes('state.evidenceIndex.some((e) => e.id === fv.viewId)'), 'S3b the modal has a View button only for a file still in the evidence index');
+  const previewSrc = read('src/components/common/EvidencePreviewModal.tsx');
+  const overlayLine = previewSrc.split('\n').find((l) => l.includes('<DialogOverlay')) ?? '';
+  assert(overlayLine.includes('z-[60]') && !overlayLine.includes('z-50'), 'S9 the preview opens above the export dialog (z-[60])', overlayLine);
 
   const panel = read('src/components/ssp/SspDiagramsPanel.tsx');
   const srcs = (s: string): string[] => s.match(/src=\{[^}]*\}/g) ?? [];

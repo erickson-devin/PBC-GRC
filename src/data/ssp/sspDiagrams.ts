@@ -16,8 +16,8 @@ export type SspDiagramSlot = 'network' | 'dataflow';
 
 /** The checklist entries that are a slot of the SSP, by slot. CMMC Level 1 has only a network entry. */
 export const SSP_DIAGRAM_EXPECTED_IDS: Record<SspDiagramSlot, readonly string[]> = {
-  network: ['cmmc-l1-boundary-diagram', 'cmmc-l2-network-boundary-diagram', 'nist-80053-network-diagram'],
-  dataflow: ['cmmc-l2-data-flow-diagram', 'nist-80053-data-flow-diagram'],
+  network: ['cmmc-l1-boundary-diagram', 'cmmc-l2-network-boundary-diagram', 'nist-80053-network-diagram', 'nist-171r3-network-diagram'],
+  dataflow: ['cmmc-l2-data-flow-diagram', 'nist-80053-data-flow-diagram', 'nist-171r3-data-flow-diagram'],
 };
 
 const SLOT_ORDER: readonly SspDiagramSlot[] = ['network', 'dataflow'];
@@ -267,6 +267,23 @@ export function sspDiagramsMarkdown(s: SspDiagramsSnapshot): string {
 }
 
 const NOT_RECORDED_HASH = 'not recorded';
+
+/** The plain text of 2.1.4 and 2.1.5 for "Copy Plaintext": the Markdown's lines without markup, files by title, file name and SHA-256 only. Ends with a blank line. */
+export function sspDiagramsPlainText(s: SspDiagramsSnapshot): string {
+  let text = '';
+  for (const st of s.slots) {
+    const counts = diagramCountsNote(st);
+    text += `${DIAGRAM_TITLES[st.slot].toUpperCase()}:\n`;
+    if (st.files.length === 0) {
+      text += `${[diagramNotRecorded(st.slot), counts].filter((n) => n !== '').join(' ')}\n\n`;
+      continue;
+    }
+    text += `${[diagramIntro(st.slot), counts].filter((n) => n !== '').join(' ')}\n\n`;
+    for (const f of st.files) text += `- ${mdLine(f.documentTitle)}: ${mdLine(f.fileName)}, SHA-256 ${f.sha256 ?? NOT_RECORDED_HASH}\n`;
+    text += `\nImages are embedded in the printable SSP only; this text lists the files by name and SHA-256.\n\n`;
+  }
+  return text;
+}
 
 /** The advisory completeness items of section 2.1 (one per slot): a missing diagram never stops an export. */
 export function diagramCompletenessItems(d: { slot: SspDiagramSlot; present: boolean }[]): SspItemStatus[] {

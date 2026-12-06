@@ -23,6 +23,7 @@ export const EXPECTED_UI_TEXT = {
   readOnly: 'Read-only: only a Tenant Owner or Admin can link, register or generate documents.',
   unverified: 'This list has not yet been checked by a person. It is a starting point, not an assessor\'s requirement list.',
   recommendedHint: 'Not implied by a control requirement, but often asked for.',
+  entryNotShown: "That checklist entry is not shown for the open program. Its controls may not be in this program's framework or baseline.",
 } as const;
 
 export type ExpectedRowState = 'PRESENT' | 'DRAFT_ONLY' | 'NO_COPY' | 'MISSING';

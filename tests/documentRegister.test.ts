@@ -269,6 +269,8 @@ async function apiTests() {
   const dr22c = await pd1('PUT', '/expectations/nope', { documentIds: [], expectedDocumentIds: [] });
   const dr22d = await pd1('PUT', `/expectations/${nistExpected}`, { documentIds: [], expectedDocumentIds: [] });
   assert(dr22b.status === 409 && dr22b.body?.code === 'stale_write' && JSON.stringify(dr22b.body?.currentDocumentIds) === JSON.stringify([A.id]) && dr22c.status === 400 && dr22c.body?.code === 'unknown_expected_document' && dr22d.status === 400 && dr22d.body?.code === 'unknown_expected_document', 'DR22 the same body again -> 409 stale_write; an unknown id and an entry of another framework -> 400 unknown_expected_document', [dr22b.body, dr22c.body, dr22d.body]);
+  const dr22e = await pd1('PUT', '/expectations/nist-171r3-network-diagram', { documentIds: [], expectedDocumentIds: [] });
+  assert(dr22e.status === 400 && dr22e.body?.code === 'unknown_expected_document', 'DR22 an entry of another framework (NIST 800-171 Rev. 3) -> 400 unknown_expected_document', dr22e.body);
   assert((await pd1('PUT', `/expectations/${expectedId}`, { documentIds: [B.id], expectedDocumentIds: [A.id] })).body?.code === 'document_not_in_program' && (await pd1('PUT', `/expectations/${expectedId}`, { documentIds: ['no-such-document'], expectedDocumentIds: [A.id] })).body?.code === 'document_not_found' && (await pd1('PUT', `/expectations/${expectedId}`, { documentIds: [A.id] })).status === 400, 'a document outside the declared set -> 409; an unknown document -> 404; a missing expected set -> 400');
   assert((await pd2('GET', '')).body?.expectations.length === 0, 'the checklist links of P1 are invisible in P2');
 

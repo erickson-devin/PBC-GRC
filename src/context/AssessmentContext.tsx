@@ -235,8 +235,8 @@ interface AssessmentContextType {
   clearPendingFocus: (seq: number) => void;
 }
 
-/** The rows a search result can ask a screen to scroll to and focus (a control, an objective, evidence and a document have their own helpers). */
-export type PendingFocusKind = 'asset' | 'tool' | 'vendor' | 'poam_control' | 'poam_vm';
+/** The rows a search result can ask a screen to scroll to and focus (a control, an objective, evidence and a document have their own helpers), and the SSP diagrams panel asks for a checklist entry (expected_document). */
+export type PendingFocusKind = 'asset' | 'tool' | 'vendor' | 'poam_control' | 'poam_vm' | 'expected_document';
 export interface PendingFocus {
   kind: PendingFocusKind;
   id: string;

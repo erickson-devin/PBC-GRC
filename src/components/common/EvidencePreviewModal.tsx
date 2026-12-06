@@ -134,7 +134,8 @@ const EvidencePreviewModalContent: React.FC = () => {
   };
 
   return (
-    <DialogOverlay onClose={() => setPreviewEvidence(null)} className="no-print fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 animate-fadeIn">
+    // Opened over the export dialog and other z-50 dialogs, hence z-[60]
+    <DialogOverlay onClose={() => setPreviewEvidence(null)} className="no-print fixed inset-0 z-[60] overflow-y-auto bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 animate-fadeIn">
       <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-scaleUp">
         
         {/* Header */}
