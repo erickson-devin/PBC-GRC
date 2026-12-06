@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileSearch } from 'lucide-react';
 import { ApiClient } from '../../services/apiClient';
-import { cmmcNumberOf } from '../../data/cmmcGuide/guide';
-import { checklistLetterOf, uncoveredChecklistLetters, uncoveredChecklistText } from '../../data/cmmcGuide/importLetters';
+import { checklistLetterOf, importLettersDiffer, uncoveredChecklistLetters, uncoveredChecklistText } from '../../data/cmmcGuide/importLetters';
 import type { ObjectiveStatus, SspImportJob, StagedControlView } from '../../types/sspImport';
 
 interface Props {
@@ -98,7 +97,7 @@ export const ImportAnalysisPanel: React.FC<Props> = ({ controlId, tenantId, prog
           })}
         </ul>
       )}
-      {objectives.length > 0 && cmmcNumberOf(controlId) && (
+      {objectives.length > 0 && importLettersDiffer(controlId, staged.framework, objectives) && (
         <p className="text-[11px] text-slate-400">The import compares the document with its own list of objectives (NIST SP 800-171A), so its letters can differ from the CMMC Assessment Guide checklist below. Match objectives by their wording.</p>
       )}
       {uncovered && <p className="text-[11px] text-slate-400">{uncovered}</p>}

@@ -3,6 +3,10 @@ import { mapDocumentToControls } from '../server/ssp/controlMapper';
 import { buildExtractiveGapAnalysis, buildGapAnalysis, isWeakMatch, objectivesFor, sentencesOf, sharedTerms, snapToSentence, termOverlap } from '../server/ssp/gapAnalysis';
 import { OllamaClient, OllamaError, __resetOllamaCacheForTests, type OllamaConfig } from '../server/ssp/ollama';
 import { candidatesForSection, controlSupport, retrievalOptionsFromEnv } from '../server/ssp/retrieval';
+import { CMMC_L2_GUIDE, cmmcNumberOf, guideObjectives } from '../src/data/cmmcGuide/guide';
+import { checklistLetterOf } from '../src/data/cmmcGuide/importLetters';
+import { NIST_800_171A_REGISTRY } from '../src/data/frameworks/assessmentObjectives';
+import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
 import { startFakeOllama } from './fakeOllama';
 import { scriptedModel } from './fakeSspModel';
 
@@ -272,6 +276,62 @@ async function main() {
 
   const dup = buildExtractiveGapAnalysis({ answers: [{ letter: 'a', sentence: 'Authorized users are identified by a unique account.' }, { letter: 'a', sentence: 'NONE' }] }, objDefs.slice(0, 1), EXC);
   assert(dup.objectives![0].status === 'ADDRESSED', 'if the model answers an objective twice the first answer counts');
+
+  console.log('\n--- SSP_AI_GAP_OBJECTIVES=guide (#284): the checklist\'s own objectives, off by default ---');
+  const prevObjectives = process.env.SSP_AI_GAP_OBJECTIVES;
+  const toDef = (o: { letter: string; text: string }) => ({ letter: o.letter, text: o.text });
+  try {
+    delete process.env.SSP_AI_GAP_OBJECTIVES;
+    const registryDefs = NIST_800_171A_REGISTRY['3.1.3'].objectives.map((o) => ({ letter: o.letter.toLowerCase(), text: o.text }));
+    const unsetL2 = getFrameworkControls('CMMC_L2').map((c) => objectivesFor(c.id, 'CMMC_L2'));
+    const unsetBare = objectivesFor('3.1.1', 'CMMC_L2');
+    const unsetAc2 = objectivesFor('AC-2', 'NIST_800_53_REV5');
+    assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(registryDefs), 'unset: the registry objectives, as before');
+    for (const off of ['', 'registry', 'Guides', '0']) {
+      process.env.SSP_AI_GAP_OBJECTIVES = off;
+      assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(registryDefs), `a value other than "guide" (${JSON.stringify(off)}) changes nothing`);
+    }
+    process.env.SSP_AI_GAP_OBJECTIVES = ' Guide ';
+    assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(guideObjectives('3.1.3', 'CMMC_L2').map(toDef)) && objectivesFor('AC.L2-3.1.3', 'CMMC_L2').length > registryDefs.length, 'guide (trimmed, any case): 3.1.3 uses the guide objectives');
+    assert(JSON.stringify(objectivesFor('AC.L1-3.1.20', 'CMMC_L1')) === JSON.stringify(guideObjectives('3.1.20', 'CMMC_L1').map(toDef)) && objectivesFor('AC.L1-3.1.20', 'CMMC_L1').length > 0, 'guide: a Level 1 control uses the Level 1 guide objectives');
+    assert(guideObjectives('3.8.3', 'CMMC_L1')[0].text !== guideObjectives('3.8.3', 'CMMC_L2')[0].text && objectivesFor('MP.L1-3.8.3', 'CMMC_L1')[0].text === guideObjectives('3.8.3', 'CMMC_L1')[0].text && objectivesFor('MP.L2-3.8.3', 'CMMC_L2')[0].text === guideObjectives('3.8.3', 'CMMC_L2')[0].text, 'guide: Level 1 and Level 2 keep their own wording for 3.8.3');
+    const guideL2 = getFrameworkControls('CMMC_L2').map((c) => ({ c, defs: objectivesFor(c.id, 'CMMC_L2') }));
+    assert(guideL2.every(({ c, defs }) => defs.length === guideObjectives(cmmcNumberOf(c.id)!, 'CMMC_L2').length && defs.length > 0), 'guide: every Level 2 control gets as many objectives as the guide lists');
+    assert(guideL2.reduce((s, { defs }) => s + defs.length, 0) === CMMC_L2_GUIDE.requirements.reduce((s, r) => s + r.objectives.length, 0), 'guide: the Level 2 total is the guide\'s total');
+    assert(guideL2.every(({ c, defs }) => defs.every((o) => checklistLetterOf(c.id, 'CMMC_L2', o.text) === o.letter)), 'guide: every objective has the checklist letter its own wording has');
+    console.log(`  (objectives per full Level 2 analysis: ${unsetL2.reduce((s, d) => s + d.length, 0)} registry, ${guideL2.reduce((s, { defs }) => s + defs.length, 0)} guide)`);
+    assert(JSON.stringify(objectivesFor('AC-2', 'NIST_800_53_REV5')) === JSON.stringify(unsetAc2) && unsetAc2.length > 0, 'guide: SP 800-53 objectives are unchanged');
+    assert(JSON.stringify(objectivesFor('3.1.1', 'CMMC_L2')) === JSON.stringify(unsetBare), 'guide: a bare number (not a CMMC control id) keeps the registry objectives');
+
+    // retrieval does not read the objectives
+    const accessPara = 'Access to company systems is limited to authorized users. Accounts are created by the IT lead after manager approval and reviewed every quarter.';
+    const candGuide = candidatesForSection(accessPara, 'CMMC_L1');
+    delete process.env.SSP_AI_GAP_OBJECTIVES;
+    const candUnset = candidatesForSection(accessPara, 'CMMC_L1');
+    assert(candUnset.length > 0 && JSON.stringify(candGuide.map((c) => [c.id, c.score])) === JSON.stringify(candUnset.map((c) => [c.id, c.score])), 'retrieval returns the same candidates and scores with the switch on');
+
+    // end to end: only the objectives, and the gap step that follows from them, change
+    const extractiveCalls = () => fake.chats.filter((c) => c.system.startsWith('You find one sentence')).length;
+    const before = extractiveCalls();
+    const base = await run(DOC, { options: { gapMode: 'extractive' } });
+    const baseCalls = extractiveCalls() - before;
+    __resetOllamaCacheForTests();
+    process.env.SSP_AI_GAP_OBJECTIVES = 'guide';
+    const mid = extractiveCalls();
+    const g = await run(DOC, { options: { gapMode: 'extractive' } });
+    const guideCalls = extractiveCalls() - mid;
+    delete process.env.SSP_AI_GAP_OBJECTIVES;
+    const pick = (r: typeof base) => r.mapping.staged.map((s) => ({ id: s.controlId, confidence: s.confidence, origin: s.origin, quotes: s.sourceQuotes, notes: s.suggestedNotes }));
+    assert(JSON.stringify(pick(g)) === JSON.stringify(pick(base)) && JSON.stringify(g.stats.rejected) === JSON.stringify(base.stats.rejected), 'end to end: staged ids, confidence, quotes, notes and rejections are identical with the switch on');
+    const gAc = g.mapping.staged.find((s) => s.controlId === 'AC.L1-3.1.1')!.gapAnalysis.objectives!;
+    const guideAc = guideObjectives('3.1.1', 'CMMC_L1');
+    assert(gAc.map((o) => o.letter).join() === guideAc.map((o) => o.letter).join() && gAc.map((o) => o.text).join() === guideAc.map((o) => o.text).join(), 'end to end: the staged objectives of AC.L1-3.1.1 are the guide\'s');
+    const countObjectives = (r: typeof base) => r.mapping.staged.reduce((s, x) => s + (x.origin === 'AI' ? x.gapAnalysis.objectives?.length ?? 0 : 0), 0);
+    assert(baseCalls === countObjectives(base) && guideCalls === countObjectives(g) && guideCalls > 0, 'end to end: one gap-step question per objective, so the call count follows the objective source', { baseCalls, guideCalls });
+  } finally {
+    if (prevObjectives === undefined) delete process.env.SSP_AI_GAP_OBJECTIVES;
+    else process.env.SSP_AI_GAP_OBJECTIVES = prevObjectives;
+  }
 
   __resetOllamaCacheForTests();
   await fake.close();

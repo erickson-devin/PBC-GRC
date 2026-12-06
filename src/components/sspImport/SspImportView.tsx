@@ -16,8 +16,8 @@ import { aiErrorForUser, aiNoticeCopy } from '../../data/aiAvailabilityView';
 import { isCrossReferenceOnly } from '../../utils/sspImportHints';
 import { ApiClient } from '../../services/apiClient';
 import { getFrameworkControls } from '../../data/frameworks';
-import { cmmcNumberOf, withGuideTitle } from '../../data/cmmcGuide/guide';
-import { checklistLetterOf, uncoveredChecklistLetters, uncoveredChecklistText } from '../../data/cmmcGuide/importLetters';
+import { withGuideTitle } from '../../data/cmmcGuide/guide';
+import { checklistLetterOf, importLettersDiffer, uncoveredChecklistLetters, uncoveredChecklistText } from '../../data/cmmcGuide/importLetters';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { frameworkLabel } from '../../data/tenantFrameworkPolicy';
 import { canRoleReviewSspImports } from '../../utils/roles';
@@ -735,7 +735,7 @@ export const SspImportView: React.FC = () => {
                                       })}
                                     </ul>
                                   )}
-                                  {current.gapAnalysis.objectives && current.gapAnalysis.objectives.length > 0 && cmmcNumberOf(current.controlId) && (
+                                  {current.gapAnalysis.objectives && current.gapAnalysis.objectives.length > 0 && importLettersDiffer(current.controlId, current.framework, current.gapAnalysis.objectives) && (
                                     <p className="mt-2 text-xs text-slate-400">The import compares the document with its own list of objectives (NIST SP 800-171A), so its letters can differ from the control's objective checklist (CMMC Assessment Guide). Match objectives by their wording.</p>
                                   )}
                                   {current.gapAnalysis.objectives && current.gapAnalysis.objectives.length > 0 && (() => {
