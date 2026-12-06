@@ -110,7 +110,7 @@ assert(
   matrix.includes('const metMismatches = useMemo(') && matrix.includes('objectivesReady && notesEditable ?'),
   'X3 the mismatches are computed only once the server objectives are merged and the notes are loaded'
 );
-assert(matrix.includes('setMetMismatchFilter(null)') && matrix.includes('matrixEmptyFilterMessage({ catalog: catalogUpdateFilter !== null, metMismatch: metMismatchFilter !== null })'), 'X4 the filter resets with the others and the empty state names it');
+assert(matrix.includes('setMetMismatchFilter(null)') && matrix.includes('matrixEmptyFilterMessage({\n              catalog: catalogUpdateFilter !== null,\n              metMismatch: metMismatchFilter !== null,\n              responsibility:'), 'X4 the filter resets with the others and the empty state names it');
 assert(
   matrix.includes('aria-pressed={metMismatchFilter !== null}') && matrix.includes('{item.id === \'ALL\' ? \'All\' : statusDisplayLabel(item.id)}') && matrix.includes('aria-pressed={isSelected}'),
   'X5 the chips are toggle buttons and the status chips use the display label'

@@ -1,7 +1,7 @@
 import type { GeneratedR2R3Entry } from '../frameworks/nist171r3/types';
 import type {
-  FrameworkCopyInclude, FrameworkCopyItem, FrameworkCopyKind, FrameworkCopyOp, FrameworkCopyPlan, FrameworkCopySourceRef,
-  R3StatusSource, R3StatusSuggestion, R3SuggestedStatus, R3SuggestionReason,
+  FrameworkCopyInclude, FrameworkCopyItem, FrameworkCopyKind, FrameworkCopyLabelCarry, FrameworkCopyOp, FrameworkCopyPlan, FrameworkCopyResponsibilityPlan,
+  FrameworkCopySourceRef, R3StatusSource, R3StatusSuggestion, R3SuggestedStatus, R3SuggestionReason,
 } from '../../types/frameworkCopy';
 
 /**
@@ -15,7 +15,7 @@ import type {
 export const COPY_MAX_EVIDENCE_FILES = 200;
 export const COPY_MAX_EVIDENCE_BYTES = 1024 ** 3;
 
-export const DEFAULT_COPY_INCLUDE: FrameworkCopyInclude = { notes: true, objectives: true, evidence: true, tools: true, documents: true };
+export const DEFAULT_COPY_INCLUDE: FrameworkCopyInclude = { notes: true, objectives: true, evidence: true, tools: true, documents: true, responsibility: true };
 
 /** The database patterns of program_framework_copy_items (kind and source key); the key's PostgreSQL class "[][A-Za-z0-9._-]" is spelled "[\][...]" in JavaScript. */
 export const MARKER_KIND_RE = /^[A-Z][A-Z_]{0,15}$/;
@@ -32,6 +32,7 @@ export function normalizeCopyInclude(include?: Partial<FrameworkCopyInclude> | n
     evidence: i.evidence !== false,
     tools: i.tools !== false,
     documents: i.documents !== false,
+    responsibility: i.responsibility !== false,
   };
 }
 
@@ -126,6 +127,8 @@ export interface FrameworkCopyPlanInput {
   include?: Partial<FrameworkCopyInclude> | null;
   /** Removes the delimited machine blocks (VM snapshots) from notes: pass stripDelimitedBlocks from server/vm/snapshot. */
   stripNotes?: (notes: string) => string;
+  /** What the label carry needs (#334). Left out: no labels are planned. */
+  responsibility?: ResponsibilityCarryInput;
 }
 
 function markerHas(markers: FrameworkCopyPlanInput['markers'], key: string): boolean {
@@ -137,6 +140,96 @@ function markerSha(markers: FrameworkCopyPlanInput['markers'], key: string): str
 }
 
 const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+// ----- responsibility labels (#334)
+
+export interface ResponsibilitySourceObjective {
+  objectiveId: string;
+  controlId: string;
+  status: string;
+  responsibility: string;
+  providerVendorId: string | null;
+}
+
+export interface ResponsibilityCarryInput {
+  /** The source program's objective rows (an objective with no row counts as Own). */
+  sourceObjectives: readonly ResponsibilitySourceObjective[];
+  /** The catalog objective ids of a stored source control ("AC.L2-3.1.1"). */
+  sourceObjectiveIds: (sourceControlId: string) => readonly string[];
+  /** The Rev. 3 objective ids of a target control. */
+  targetObjectiveIds: (targetControlId: string) => readonly string[];
+  /** Rev. 3 objectives that already have a Shared / Inherited label in the target program: kept, never overwritten. */
+  targetLabelled: ReadonlySet<string>;
+}
+
+type SourceLabelState = { kind: 'own' } | { kind: 'mixed' } | { kind: 'uniform'; responsibility: 'SHARED' | 'INHERITED'; providerVendorId: string | null };
+
+/**
+ * The "unanimous control label" rule. A Rev. 2 source control is uniform when all its applicable (not Not applicable) catalog objectives carry the
+ * same Shared / Inherited label and provider (an objective with no row counts as Own). A Rev. 3 target gets the label only when every source that
+ * maps to it is uniform with the same label and provider; a target with a labelled source that does not agree goes on `mixed` and gets nothing.
+ * The label goes to each Rev. 3 objective of the target except one already labelled (`targetLabelled`), which is kept and counted.
+ */
+export function planResponsibilityCarry(input: {
+  mapping: Record<string, GeneratedR2R3Entry>;
+  targetCatalog: ReadonlySet<string>;
+} & ResponsibilityCarryInput): FrameworkCopyResponsibilityPlan {
+  const rows = new Map<string, ResponsibilitySourceObjective>();
+  const cmmcByR2 = new Map<string, Set<string>>();
+  for (const o of input.sourceObjectives) {
+    rows.set(o.objectiveId, o);
+    const r2 = rev2NumberOf(o.controlId);
+    if (!r2) continue;
+    const set = cmmcByR2.get(r2) ?? new Set<string>();
+    set.add(o.controlId);
+    cmmcByR2.set(r2, set);
+  }
+
+  // the state of one source control: null when it has no applicable objective (ignored)
+  const stateOf = (sourceControlId: string): SourceLabelState | null => {
+    const labels: string[] = [];
+    let first: SourceLabelState | null = null;
+    for (const id of input.sourceObjectiveIds(sourceControlId)) {
+      const row = rows.get(id);
+      if (row && row.status === 'NOT_APPLICABLE') continue;
+      const responsibility = row?.responsibility === 'SHARED' || row?.responsibility === 'INHERITED' ? row.responsibility : null;
+      const provider = responsibility && row ? row.providerVendorId ?? null : null;
+      labels.push(JSON.stringify([responsibility, provider]));
+      if (!first) first = responsibility ? { kind: 'uniform', responsibility, providerVendorId: provider } : { kind: 'own' };
+    }
+    if (!first) return null;
+    return labels.every((l) => l === labels[0]) ? first : { kind: 'mixed' };
+  };
+
+  const byTarget = new Map<string, { source: string; state: SourceLabelState }[]>();
+  for (const [r2, entry] of Object.entries(input.mapping)) {
+    for (const target of entry.targets) {
+      if (!input.targetCatalog.has(target.id)) continue;
+      const list = byTarget.get(target.id) ?? [];
+      const cmmcIds = cmmcByR2.get(r2);
+      if (!cmmcIds) list.push({ source: r2, state: { kind: 'own' } });
+      else for (const id of [...cmmcIds].sort(cmpStr)) { const state = stateOf(id); if (state) list.push({ source: id, state }); }
+      byTarget.set(target.id, list);
+    }
+  }
+
+  const carry: FrameworkCopyLabelCarry[] = [];
+  const mixed: string[] = [];
+  let keptExisting = 0;
+  for (const [targetId, list] of [...byTarget.entries()].sort((a, b) => cmpStr(a[0], b[0]))) {
+    if (!list.some((s) => s.state.kind !== 'own')) continue;
+    const first = list[0].state;
+    const agree = first.kind === 'uniform' && list.every((s) => s.state.kind === 'uniform' && s.state.responsibility === first.responsibility && s.state.providerVendorId === first.providerVendorId);
+    if (!agree || first.kind !== 'uniform') { mixed.push(targetId); continue; }
+    const sourceControlIds = list.map((s) => s.source).sort(cmpStr);
+    for (const objectiveId of input.targetObjectiveIds(targetId)) {
+      if (input.targetLabelled.has(objectiveId)) { keptExisting++; continue; }
+      carry.push({ objectiveId, controlId: targetId, responsibility: first.responsibility, providerVendorId: first.providerVendorId, sourceControlIds });
+    }
+  }
+  carry.sort((a, b) => cmpStr(a.objectiveId, b.objectiveId));
+  return { carry, mixed, keptExisting };
+}
 
 export function planFrameworkCopy(input: FrameworkCopyPlanInput): FrameworkCopyPlan {
   const include = normalizeCopyInclude(input.include);
@@ -296,6 +389,9 @@ export function planFrameworkCopy(input: FrameworkCopyPlanInput): FrameworkCopyP
     copiedKeys: [...copiedKeys].sort(cmpStr),
     changedKeys: [...changedKeys].sort(cmpStr),
     totals,
+    responsibility: include.responsibility && input.responsibility
+      ? planResponsibilityCarry({ mapping, targetCatalog, ...input.responsibility })
+      : { carry: [], mixed: [], keptExisting: 0 },
   };
 }
 
@@ -322,6 +418,9 @@ export function planDigestInput(plan: FrameworkCopyPlan): string {
   for (const m of plan.mergedInto) lines.push(JSON.stringify(['mergedInto', m.r2, m.cmmcId, [...m.targets].sort(cmpStr)]));
   for (const id of plan.newInR3) lines.push(JSON.stringify(['newInR3', id]));
   for (const s of plan.skippedTargets) lines.push(JSON.stringify(['skipped', s.controlId, s.targetId]));
+  // label lines only when there are some, so a plan without labels keeps the digest text it always had
+  for (const c of plan.responsibility?.carry ?? []) lines.push(JSON.stringify(['resp', c.objectiveId, c.responsibility, c.providerVendorId]));
+  for (const id of plan.responsibility?.mixed ?? []) lines.push(JSON.stringify(['respMixed', id]));
   lines.push(JSON.stringify(['unavailableTotal', plan.totals.evidenceUnavailable]));
   return ['frameworkCopyPlan.v1', ...lines.sort(cmpStr)].join('\n');
 }

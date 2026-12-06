@@ -6,6 +6,7 @@ import {
   RESPONSIBILITY_TEXT,
   providerDraftOf,
   providerOptions,
+  providerAddedAnnouncement,
   providerPickerNote,
   responsibilityAnnouncement,
   responsibilityChip,
@@ -53,11 +54,13 @@ console.log('\n--- OR1: responsibilityChip ---');
 console.log('\n--- OR2: providerPickerNote ---');
 {
   const T = RESPONSIBILITY_TEXT;
-  assert(eq(providerPickerNote('unsupported', 0, ''), { text: T.browserOnly, alert: false }), 'OR2 unsupported');
-  assert(eq(providerPickerNote('loading', 0, ''), { text: T.vendorsLoading, alert: false }), 'OR2 loading');
-  assert(eq(providerPickerNote('error', 0, ''), { text: T.vendorsError, alert: true }), 'OR2 error');
-  assert(eq(providerPickerNote('ready', 0, ''), { text: T.noVendors, alert: false }), 'OR2 no vendors');
-  assert(eq(providerPickerNote('ready', 3, ''), { text: T.noProviderHint, alert: false }), 'OR2 none chosen');
+  assert(eq(providerPickerNote('unsupported', 0, ''), { text: T.browserOnly, alert: false, kind: 'browserOnly' }), 'OR2 unsupported');
+  assert(eq(providerPickerNote('loading', 0, ''), { text: T.vendorsLoading, alert: false, kind: 'loading' }), 'OR2 loading');
+  assert(eq(providerPickerNote('error', 0, ''), { text: T.vendorsError, alert: true, kind: 'error' }), 'OR2 error');
+  assert(eq(providerPickerNote('ready', 0, ''), { text: T.noVendors, alert: false, kind: 'noVendors' }), 'OR2 no vendors');
+  assert(eq(providerPickerNote('ready', 3, ''), { text: T.noProviderHint, alert: false, kind: 'noProvider' }), 'OR2 none chosen');
+  assert(T.addProvider === 'Add a provider to the vendor register', 'OR2 the add-provider button text');
+  assert(providerAddedAnnouncement('Acme Cloud') === 'Acme Cloud was added to the vendor register and chosen as the provider. Select Save to keep the label.', 'OR2 the announcement after adding a provider');
   assert(providerPickerNote('ready', 3, 'v1') === null, 'OR2 chosen: no note');
   assert(T.noVendors.includes('Tools & Services page'), 'OR2 the page name is the sidebar label', T.noVendors);
 }
@@ -202,6 +205,25 @@ console.log('\n--- OR9: source rules ---');
   const overview = read('src', 'components', 'dashboard', 'ComplianceOverview.tsx');
   assert(overview.includes('objectiveInheritanceBreakdown(') && overview.includes('objectivesReady ?'), 'OR9 the dashboard counts once the objectives are loaded');
   assert(read('src', 'components', 'audit', 'AuditTrailViewer.tsx').includes('value="OBJECTIVE_RESPONSIBILITY_UPDATED"'), 'OR9 the audit filter lists the action');
+
+  // #334 4b: add a provider from the editor (the Add vendor form, lazy and stacked over the control dialog)
+  const vendorDialog = read('src', 'components', 'inventory', 'VendorDialog.tsx');
+  assert(control.includes('onAddProvider') && control.includes('providerRef') && control.includes('RESPONSIBILITY_TEXT.addProvider'), 'OR9 the editor offers to add a provider and moves focus to the provider select');
+  assert(checklist.includes('onAddProvider={onAddProvider}'), 'OR9 the checklist passes the add-provider callback through');
+  assert(modal.includes("lazyScreen(() => import('../inventory/VendorDialog')") && modal.includes('<LazyVendorDialog') && modal.includes('stacked'), 'OR9 the modal loads the Add vendor form on demand and stacks it');
+  assert(modal.indexOf('const [addProvider') > 0 && modal.indexOf('const [addProvider') < guard, 'OR9 the add-provider state is above the early return');
+  assert(vendorDialog.includes("stacked ? 'z-[60]' : 'z-50'"), 'OR9 the vendor dialog sits above the control dialog when stacked');
+
+  // #334 4c: an archived program locks the objective statuses and the starter templates
+  assert(checklist.includes('canEdit && !statusLocked ? (') && checklist.includes('{OBJECTIVE_STATUS_ARCHIVED}'), 'OR9 archived: status buttons are replaced and the banner shows');
+  const clickAt = checklist.indexOf('const handleStatusClick');
+  assert(clickAt > 0 && checklist.slice(clickAt, checklist.indexOf('const handleConfirmNotApplicable')).includes('statusLocked'), 'OR9 archived: handleStatusClick refuses');
+  const naAt = checklist.indexOf('const handleConfirmNotApplicable');
+  assert(naAt > 0 && checklist.slice(naAt, checklist.indexOf('const afterTemplate')).includes('statusLocked'), 'OR9 archived: the Not applicable submit refuses');
+  const prefAt = checklist.indexOf('const handleApplyPrefilled');
+  assert(prefAt > 0 && checklist.slice(prefAt, checklist.indexOf('const applyAll')).includes('statusLocked'), 'OR9 archived: handleApplyPrefilled refuses');
+  assert(checklist.slice(checklist.indexOf('const handleBulkApplyAll'), checklist.indexOf('const handleNarrativeChange')).split('statusLocked').length === 3, 'OR9 archived: the bulk fill and its confirmation refuse');
+  assert(checklist.includes('disabled={!canEdit || statusLocked}') && (checklist.match(/disabled=\{!canEdit \|\| statusLocked\}/g) ?? []).length === 3, 'OR9 archived: the bulk button and both per-objective template buttons are disabled');
 
   const files: [string, string][] = [
     ['objectiveResponsibilityView.ts', read('src', 'data', 'objectiveResponsibilityView.ts')],

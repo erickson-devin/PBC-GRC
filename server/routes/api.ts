@@ -8,6 +8,7 @@ import objectivesRouter from './objectives';
 import sspMetadataRouter from './sspMetadata';
 import controlPoamRouter from './controlPoam';
 import deviceLifecycleRouter from './deviceLifecycle';
+import responsibilityImportsRouter from './responsibilityImports';
 import programInventoryRouter from './programInventory';
 import programDocumentsRouter from './programDocuments';
 import assignmentsRouter from './assignments';
@@ -143,6 +144,8 @@ router.use('/ssp-metadata', authMiddleware, programContext, sspMetadataRouter);
 router.use('/control-poam', authMiddleware, programContext, controlPoamRouter);
 // A program's user devices by operating system, unmanaged counts and staged end-of-life POA&M drafts (#245)
 router.use('/device-lifecycle', authMiddleware, programContext, deviceLifecycleRouter);
+// A provider's responsibility matrix (CSV) read into suggested objective labels that a person accepts one by one (#334); accepting sets a label only
+router.use('/responsibility-imports', authMiddleware, programContext, responsibilityImportsRouter);
 // A program's side of the Tools and Services register: boundary tools, control links, data inventory, vendor documents
 router.use('/program-inventory', authMiddleware, programContext, programInventoryRouter);
 // A program's side of the document register: declared documents, control links, attachments, expected-document links

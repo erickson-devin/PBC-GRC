@@ -10,6 +10,8 @@ interface DomainStatusChartProps {
   /** The objective inheritance counts (#252); null until the program's objectives are loaded. */
   inheritance: InheritanceView | null;
   onOpenDomain: (code: string) => void;
+  /** A domain row of the inheritance counts was chosen (#334): opens that domain in the matrix filtered to Shared or Inherited. */
+  onOpenInheritance?: (code: string) => void;
 }
 
 const ORDER: DomainChartStatus[] = ['MET', 'IN_PROGRESS', 'NOT_MET', 'NOT_STARTED'];
@@ -25,7 +27,7 @@ const SEGMENT_STYLE: Record<DomainChartStatus, React.CSSProperties> = {
 const countOf = (r: DomainChartRow, s: DomainChartStatus): number => r.segments.find((x) => x.status === s)?.count ?? 0;
 
 /** Controls per domain by status (#252): stacked bars in plain HTML and CSS, each row with its text, and the same numbers as a table. */
-export const DomainStatusChart: React.FC<DomainStatusChartProps> = ({ rows, summary, inheritance, onOpenDomain }) => {
+export const DomainStatusChart: React.FC<DomainStatusChartProps> = ({ rows, summary, inheritance, onOpenDomain, onOpenInheritance }) => {
   const capId = useId();
   return (
     <figure aria-labelledby={capId} className="stitch-card p-5 sm:p-6 shadow-xl border-slate-800 space-y-4">
@@ -92,7 +94,7 @@ export const DomainStatusChart: React.FC<DomainStatusChartProps> = ({ rows, summ
           </table>
         </div>
       </details>
-      <InheritanceBreakdownSection view={inheritance} />
+      <InheritanceBreakdownSection view={inheritance} onOpenRow={onOpenInheritance} />
     </figure>
   );
 };

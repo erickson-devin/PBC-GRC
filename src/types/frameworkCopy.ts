@@ -15,6 +15,8 @@ export interface FrameworkCopyInclude {
   evidence: boolean;
   tools: boolean;
   documents: boolean;
+  /** Shared / Inherited labels and providers (#334). */
+  responsibility: boolean;
 }
 
 /** Marker kinds: they match the database pattern ^[A-Z][A-Z_]{0,15}$. */
@@ -78,6 +80,24 @@ export interface FrameworkCopyTotals {
   tooLarge: boolean;
 }
 
+/** One Rev. 3 objective that would get a Shared / Inherited label (and provider) from its Rev. 2 source controls (#334). Ids only. */
+export interface FrameworkCopyLabelCarry {
+  objectiveId: string;
+  controlId: string;
+  responsibility: 'SHARED' | 'INHERITED';
+  providerVendorId: string | null;
+  sourceControlIds: string[];
+}
+
+/** What the copy would do with responsibility labels: label-only, never a status. */
+export interface FrameworkCopyResponsibilityPlan {
+  carry: FrameworkCopyLabelCarry[];
+  /** Rev. 3 controls with a labelled Rev. 2 source whose sources do not all carry the same label and provider: nothing is carried. */
+  mixed: string[];
+  /** Rev. 3 objectives that already have a Shared / Inherited label and are left as they are. */
+  keptExisting: number;
+}
+
 /** The planner's output. */
 export interface FrameworkCopyPlan {
   items: FrameworkCopyItem[];
@@ -93,6 +113,7 @@ export interface FrameworkCopyPlan {
   copiedKeys: string[];
   changedKeys: string[];
   totals: FrameworkCopyTotals;
+  responsibility: FrameworkCopyResponsibilityPlan;
 }
 
 /** 200 body of POST /framework-copy/preview. */
@@ -129,6 +150,9 @@ export interface FrameworkCopySummary {
   newInR3: number;
   notCarried: number;
   mergedInto: number;
+  /** Objective labels set and labels kept (#334). Optional: runs recorded before it have neither. */
+  responsibilityCarried?: number;
+  responsibilityKept?: number;
 }
 
 /** 200 body of POST /framework-copy/commit. */

@@ -20,17 +20,18 @@ import { cmmcDisplayId } from '../cmmcGuide/displayId';
 
 export const R3_FRAMEWORK = 'NIST_800_171_R3';
 
-export type CopyIncludeKey = 'notes' | 'objectives' | 'evidence' | 'tools' | 'documents';
+export type CopyIncludeKey = 'notes' | 'objectives' | 'evidence' | 'tools' | 'documents' | 'responsibility';
 export type CopyInclude = Record<CopyIncludeKey, boolean>;
-export const INCLUDE_KEYS: readonly CopyIncludeKey[] = ['notes', 'objectives', 'evidence', 'tools', 'documents'];
-export const DEFAULT_INCLUDE: CopyInclude = { notes: true, objectives: true, evidence: true, tools: true, documents: true };
+export const INCLUDE_KEYS: readonly CopyIncludeKey[] = ['notes', 'objectives', 'evidence', 'tools', 'documents', 'responsibility'];
+export const DEFAULT_INCLUDE: CopyInclude = { notes: true, objectives: true, evidence: true, tools: true, documents: true, responsibility: true };
 
 export const INCLUDE_COPY: Record<CopyIncludeKey, { label: string; hint: string }> = {
   notes: { label: 'Implementation notes', hint: 'Appended under a dated "Copied from NIST SP 800-171 Rev. 2" header. Existing text is kept.' },
-  objectives: { label: 'Objective narratives', hint: 'Each Rev. 2 objective narrative is appended to the control notes. Rev. 3 objectives are not filled in.' },
+  objectives: { label: 'Objective narratives', hint: 'Each Rev. 2 objective narrative is appended to the control notes. Rev. 3 objective narratives are not filled in.' },
   evidence: { label: 'Evidence files', hint: 'A separate copy of each file (at most 200 files or 1 GiB per copy). Inherited and vulnerability-snapshot files are skipped.' },
   tools: { label: 'Tool links', hint: 'Links from the Tools and Services register to the control.' },
   documents: { label: 'Document links', hint: 'Links from the Document Register to the control.' },
+  responsibility: { label: 'Responsibility labels', hint: 'Shared / Inherited labels and providers go to the Rev. 3 objectives of a control whose Rev. 2 objectives all carry the same label. A label already set in Rev. 3 is kept. Labels never change a status.' },
 };
 
 export type CopyRelation = R3Relation;
@@ -166,32 +167,52 @@ export function formatCopyBytes(n: number): string {
   return `${Number.isInteger(r) ? String(r) : r.toFixed(1)} ${units[i]}`;
 }
 
-export function previewAnnouncement(t: CopyTotals, total: number): string {
-  return `Preview ready: ${t.controls} of ${total} Rev. 3 controls have something to copy.`;
+/** `labels` is the number of objective labels the preview would carry (left out or 0: no sentence about them). */
+export function previewAnnouncement(t: CopyTotals, total: number, labels = 0): string {
+  const base = `Preview ready: ${t.controls} of ${total} Rev. 3 controls have something to copy.`;
+  return labels > 0 ? `${base} ${labels} objective ${labels === 1 ? 'label' : 'labels'} would be carried.` : base;
 }
 
-export function confirmLines(a: { totals: CopyTotals; include: CopyInclude; targetName: string; sourceName: string }): string[] {
+/** The one line of the preview about responsibility labels: how many are carried, how many are kept, how many controls are mixed. */
+export function responsibilityTotalsLine(r: { carried: number; kept: number; mixed: number }): string {
+  if (r.carried === 0 && r.kept === 0 && r.mixed === 0) {
+    return 'Responsibility labels: nothing to carry. No Rev. 2 control has the same Shared or Inherited label on all its objectives.';
+  }
+  return `Responsibility labels: ${r.carried} objective ${r.carried === 1 ? 'label' : 'labels'} carried, ${r.kept} kept, ${r.mixed} ${r.mixed === 1 ? 'control' : 'controls'} with mixed labels.`;
+}
+
+export function confirmLines(a: { totals: CopyTotals; include: CopyInclude; targetName: string; sourceName: string; labels?: { carried: number; kept: number } }): string[] {
   const { totals: t, include: inc } = a;
-  const lines = [`Append to ${t.controls} Rev. 3 ${t.controls === 1 ? 'control' : 'controls'} of "${a.targetName}" from "${a.sourceName}".`];
+  const carried = a.labels?.carried ?? 0;
+  const lines = [
+    t.controls === 0 && inc.responsibility && carried > 0
+      ? `Set responsibility labels in "${a.targetName}" from "${a.sourceName}".`
+      : `Append to ${t.controls} Rev. 3 ${t.controls === 1 ? 'control' : 'controls'} of "${a.targetName}" from "${a.sourceName}".`,
+  ];
   if (inc.notes && t.notes > 0) lines.push(`Notes: ${t.notes} ${t.notes === 1 ? 'block' : 'blocks'}`);
   if (inc.objectives && t.objectives > 0) lines.push(`Objective narratives: ${t.objectives}`);
   if (inc.evidence && t.evidence > 0) lines.push(`Evidence files: ${t.evidence} (${formatCopyBytes(t.evidenceBytes)})`);
   if (inc.tools && t.tools > 0) lines.push(`Tool links: ${t.tools}`);
   if (inc.documents && t.documents > 0) lines.push(`Document links: ${t.documents}`);
+  if (inc.responsibility && carried > 0) lines.push(`Responsibility labels: ${carried} Rev. 3 objectives set to Shared or Inherited, ${a.labels?.kept ?? 0} already labelled and kept. Labels never change a status.`);
   lines.push('Existing text is never changed or removed: copied text is added after it under a dated header. Nothing is copied twice.');
   lines.push('Statuses are not changed. Suggested statuses from Rev. 2 appear on the controls afterwards, for you to decide.');
   lines.push('Each change is recorded in the control history under your name.');
   return lines;
 }
 
-export function confirmButtonLabel(n: number): string {
+/** `labels`: the objective labels the copy would set; with no control to append to, the button names them instead. */
+export function confirmButtonLabel(n: number, labels = 0): string {
+  if (n === 0 && labels > 0) return `Set ${labels} objective ${labels === 1 ? 'label' : 'labels'}`;
   return `Append to ${n} ${n === 1 ? 'control' : 'controls'}`;
 }
 
 export function summaryHeadline(s: FrameworkCopySummary): string {
-  const nothing = s.notesAppended === 0 && s.objectivesAppended === 0 && s.evidenceCopied === 0 && s.toolLinksAdded === 0 && s.documentLinksAdded === 0;
+  const labels = s.responsibilityCarried ?? 0;
+  const nothing = s.notesAppended === 0 && s.objectivesAppended === 0 && s.evidenceCopied === 0 && s.toolLinksAdded === 0 && s.documentLinksAdded === 0 && labels === 0;
   if (nothing) return 'Nothing new to copy: everything in this selection was copied before.';
   const n = s.controls.length;
+  if (n === 0) return `Set responsibility labels on ${labels} Rev. 3 ${labels === 1 ? 'objective' : 'objectives'}.`;
   return `Copied into ${n} ${n === 1 ? 'control' : 'controls'}.`;
 }
 
@@ -208,6 +229,8 @@ export function summaryRows(s: FrameworkCopySummary): { key: string; label: stri
     row('documentLinksAdded', 'Document links added', s.documentLinksAdded),
     row('documentLinksSkipped', 'Document links skipped', s.documentLinksSkipped ?? 0, 'The Document Register refused the link for this program. Link these by hand.'),
     row('alreadyCopied', 'Already copied before (skipped)', s.alreadyCopied),
+    row('responsibilityCarried', 'Objective labels carried', s.responsibilityCarried ?? 0),
+    row('responsibilityKept', 'Labels kept (already set in Rev. 3)', s.responsibilityKept ?? 0),
   ];
 }
 

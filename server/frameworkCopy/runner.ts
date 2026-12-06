@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getTenantFrameworkPolicy, queryWithProgram, type ProgramScope } from '../db';
 import { notesDigest, readControlAssessments, writeControlAssessment, memoryEventsCheckpoint } from '../controlAssessments';
-import { readObjectives } from '../controlObjectives';
+import { readObjectives, writeObjectiveLabels } from '../controlObjectives';
 import { programCatalogIds, getProgram, type Program } from '../programs';
 import { readProgramInventory, putToolControls } from '../inventory/programInventoryStore';
 import { InventoryError } from '../inventory/registerStore';
@@ -22,11 +22,13 @@ import {
   planDigestInput,
   planFrameworkCopy,
   type PlanSourceControl,
+  type ResponsibilityCarryInput,
   type PlanSourceEvidence,
   type PlanSourceObjective,
 } from '../../src/data/frameworkCopy/plan';
 import { R2R3_PROVENANCE, newInR3, r2r3Mapping, r2r3MappingSha256 } from '../../src/data/frameworks/nist171r3/r2r3';
 import { cmmcDisplayId } from '../../src/data/cmmcGuide/displayId';
+import { getControlObjectives } from '../../src/data/cmmcGuide/objectives';
 import type { ObjectiveRecord } from '../../src/types/controlObjectives';
 import type {
   FrameworkCopyCommitResult,
@@ -166,12 +168,25 @@ async function snapshotOf(target: Program, source: Program, includeIn: Partial<F
 
   const objectives = new Map<string, ObjectiveRecord>();
   const planObjectives: PlanSourceObjective[] = [];
+  const sourceObjectiveRows = include.objectives || include.responsibility ? await readObjectives(sourceScope) : [];
   if (include.objectives) {
-    for (const o of await readObjectives(sourceScope)) {
+    for (const o of sourceObjectiveRows) {
       objectives.set(o.objectiveId, o);
       const text = copyableText(o.narrative);
       planObjectives.push({ objectiveId: o.objectiveId, controlId: o.controlId, narrative: o.narrative, updatedAt: o.updatedAt, ...(text ? { narrativeSha256: sha256Hex(text) } : {}) });
     }
+  }
+  // labels only: the Rev. 3 objective ids come from the objective catalogs, the already labelled ones from the target's own rows
+  let responsibility: ResponsibilityCarryInput | undefined;
+  if (include.responsibility) {
+    const targetLabelled = new Set<string>();
+    for (const o of await readObjectives(targetScope)) if (o.responsibility !== 'OWN') targetLabelled.add(o.objectiveId);
+    responsibility = {
+      sourceObjectives: sourceObjectiveRows.map((o) => ({ objectiveId: o.objectiveId, controlId: o.controlId, status: o.status, responsibility: o.responsibility, providerVendorId: o.providerVendorId })),
+      sourceObjectiveIds: (id) => getControlObjectives(id, undefined, undefined, undefined, source.frameworkId).map((o) => o.id),
+      targetObjectiveIds: (id) => getControlObjectives(id, undefined, undefined, undefined, FRAMEWORK_COPY_TARGET).map((o) => o.id),
+      targetLabelled,
+    };
   }
 
   const evidence = new Map<string, EvidenceRow>();
@@ -208,6 +223,7 @@ async function snapshotOf(target: Program, source: Program, includeIn: Partial<F
       markers,
       include,
       stripNotes: stripDelimitedBlocks,
+      responsibility,
     });
 
   // First with every file assumed to be there: too large a copy is reported without reading a single file.
@@ -386,6 +402,15 @@ export async function commitCopy(
     const tools = await linkTools(scope, ops.filter((o) => o.kind === 'TOOL'), catalog, who);
     const docs = await linkDocuments(scope, ops.filter((o) => o.kind === 'DOCUMENT'), catalog, who);
 
+    // 2b. Responsibility labels (#334), label only and never over an existing Shared / Inherited label: additive and idempotent like the links, so
+    // they are written before the transaction (the plan digest already caught a target that changed since the preview).
+    let labelsCarried = 0;
+    for (let i = 0; i < plan.responsibility.carry.length; i += 500) {
+      const chunk = plan.responsibility.carry.slice(i, i + 500).map((c) => ({ objectiveId: c.objectiveId, controlId: c.controlId, responsibility: c.responsibility, providerVendorId: c.providerVendorId }));
+      const results = await writeObjectiveLabels(scope, chunk, { source: 'clone', actor: who.actor, userId: who.userId }, { replace: false, dropUnknownProvider: true });
+      labelsCarried += results.filter((r) => r.result === 'written').length;
+    }
+
     // 3. One transaction: markers first, then the notes, the evidence rows and the run record.
     const summary: FrameworkCopySummary = {
       notesAppended: 0,
@@ -401,6 +426,8 @@ export async function commitCopy(
       newInR3: plan.newInR3.length,
       notCarried: plan.notCarried.length,
       mergedInto: plan.mergedInto.length,
+      responsibilityCarried: labelsCarried,
+      responsibilityKept: plan.responsibility.keptExisting,
     };
     const usedFiles = new Set<string>();
     await withCopyTx(scope, async (tx: CopyTx) => {

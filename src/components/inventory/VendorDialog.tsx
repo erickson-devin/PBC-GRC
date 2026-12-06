@@ -26,6 +26,8 @@ interface VendorDialogProps {
   /** The vendor as the register holds it now (after a reload), or null when it is gone. */
   latest: (id: string) => InventoryVendor | null;
   onClose: () => void;
+  /** Opened over another dialog (the control dialog): sits one layer above it. */
+  stacked?: boolean;
 }
 
 const inputClass = 'w-full bg-slate-800/80 border border-slate-700 rounded-lg px-3 py-2 text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-cyan-500';
@@ -34,7 +36,7 @@ const labelClass = 'block font-semibold text-slate-300 mb-1.5';
 const NOTES_MAX = 4000;
 
 /** Add / edit dialog of the vendor register. Names, services and notes may be CUI: nothing here is logged or stored in the browser. */
-export const VendorDialog: React.FC<VendorDialogProps> = ({ initial, toolNames, onSave, latest, onClose }) => {
+export const VendorDialog: React.FC<VendorDialogProps> = ({ initial, toolNames, onSave, latest, onClose, stacked }) => {
   const [form, setForm] = useState<VendorForm>(() => vendorFormFrom(initial));
   const [base, setBase] = useState<InventoryVendor | null>(initial);
   const [errors, setErrors] = useState<Partial<Record<VendorFormField, string>>>({});
@@ -126,7 +128,7 @@ export const VendorDialog: React.FC<VendorDialogProps> = ({ initial, toolNames, 
   );
 
   return (
-    <DialogOverlay onClose={saving ? undefined : onClose} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn">
+    <DialogOverlay onClose={saving ? undefined : onClose} className={`fixed inset-0 ${stacked ? 'z-[60]' : 'z-50'} flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn`}>
       <div aria-hidden="true" className="absolute inset-0" onClick={saving ? undefined : onClose} />
       <div className="relative w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl p-6 text-slate-100 z-10 space-y-5 max-h-[85vh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-800">

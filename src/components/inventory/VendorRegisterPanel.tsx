@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Building2, CheckCircle2, Edit2, FileDown, Lock, Plus, Search, Trash2 } from 'lucide-react';
+import { Building2, CheckCircle2, Edit2, FileDown, FileUp, ListChecks, Lock, Plus, Search, Trash2 } from 'lucide-react';
 import { usePendingFocus, findByDataId, scrollAndFocus, PENDING_FOCUS_MISSED } from '../../hooks/usePendingFocus';
 import { useTenant } from '../../context/TenantContext';
 import { useVendorRegister } from '../../hooks/useVendorRegister';
@@ -21,9 +21,14 @@ import type { VendorInput } from '../../data/inventory/inventorySchema';
 import { vendorRegisterCsv } from '../../data/reports/inventoryRegisterCsv';
 import { VENDOR_KINDS, type InventoryVendor, type VendorKind } from '../../types/inventory';
 import { ErrorNotice } from '../common/ErrorNotice';
+import { lazyScreen } from '../common/LazyScreen';
+import { providerNameMap } from '../../data/objectiveResponsibility';
 import { downloadCsv } from './downloadCsv';
 import { VendorDialog } from './VendorDialog';
 import { VendorDocumentsDialog } from './VendorDocumentsDialog';
+
+// The provider responsibility matrix import (#334) loads on demand, so the entry chunk does not grow
+const ResponsibilityImportDialog = lazyScreen(() => import('../responsibilityImport/ResponsibilityImportDialog').then((m) => m.ResponsibilityImportDialog), { name: 'Responsibility matrix import', kind: 'dialog' });
 
 const secondaryButton = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
 const fieldClass = 'bg-slate-800/80 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-cyan-500';
@@ -49,6 +54,7 @@ export const VendorRegisterPanel: React.FC = () => {
   const [kind, setKind] = useState<VendorKind | 'ALL'>('ALL');
   const [dialog, setDialog] = useState<{ initial: InventoryVendor | null; key: number } | null>(null);
   const [docsFor, setDocsFor] = useState<string | null>(null);
+  const [importFor, setImportFor] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -56,6 +62,7 @@ export const VendorRegisterPanel: React.FC = () => {
 
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const docButtons = useRef(new Map<string, HTMLButtonElement>());
+  const importButtons = useRef(new Map<string, HTMLButtonElement>());
   const searchRef = useRef<HTMLInputElement>(null);
   const dialogCounter = useRef(0);
   const notifyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -82,6 +89,10 @@ export const VendorRegisterPanel: React.FC = () => {
     return out;
   }, [inv.vendorDocuments]);
   const docsVendor = docsFor ? reg.vendors.find((v) => v.id === docsFor) ?? null : null;
+  const importVendor = importFor ? reg.vendors.find((v) => v.id === importFor) ?? null : null;
+  // every role may open the imports of the program (the dialog is read-only for a read-only role or an archived program)
+  const importEntry = Boolean(activeProgram) && reg.status === 'ready';
+  const showActions = canEdit || importEntry;
 
   // Another organization's or program's dialogs, confirmations and messages must not carry over
   useEffect(() => {
@@ -89,6 +100,7 @@ export const VendorRegisterPanel: React.FC = () => {
     setKind('ALL');
     setDialog(null);
     setDocsFor(null);
+    setImportFor(null);
     setPendingDelete(null);
     setActionError(null);
     setNotification(null);
@@ -146,7 +158,7 @@ export const VendorRegisterPanel: React.FC = () => {
     }
   };
 
-  const columnCount = 8 + (programReady ? 1 : 0) + (canEdit ? 1 : 0);
+  const columnCount = 8 + (programReady ? 1 : 0) + (showActions ? 1 : 0);
 
   return (
     <section aria-labelledby={headingId} className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 space-y-5">
@@ -256,7 +268,7 @@ export const VendorRegisterPanel: React.FC = () => {
                   <th scope="col" className="py-2.5 px-3">Last review</th>
                   <th scope="col" className="py-2.5 px-3">Tools</th>
                   {programReady && <th scope="col" className="py-2.5 px-3">{`Documents in ${programName}`}</th>}
-                  {canEdit && <th scope="col" className="py-2.5 px-3 text-right">Actions</th>}
+                  {showActions && <th scope="col" className="py-2.5 px-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
@@ -314,33 +326,51 @@ export const VendorRegisterPanel: React.FC = () => {
                               </button>
                             </td>
                           )}
-                          {canEdit && (
+                          {showActions && (
                             <td className="py-3 px-3 text-right">
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
-                                  disabled={!editorsReady}
-                                  aria-label={`Edit ${v.name}`}
-                                  onClick={() => setDialog({ initial: v, key: ++dialogCounter.current })}
+                                  disabled={!importEntry}
+                                  ref={(el) => {
+                                    if (el) importButtons.current.set(v.id, el);
+                                    else importButtons.current.delete(v.id);
+                                  }}
+                                  onClick={() => setImportFor(v.id)}
+                                  aria-label={canEdit ? `Import the responsibility matrix (CSV) of ${v.name} into ${programName}` : `Responsibility matrix imports for ${v.name} in ${programName}`}
+                                  title={canEdit ? 'Import its responsibility matrix (CSV)' : 'View responsibility matrix imports'}
                                   className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
                                 >
-                                  <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {canEdit ? <FileUp className="w-3.5 h-3.5" aria-hidden="true" /> : <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />}
                                 </button>
-                                <button
-                                  type="button"
-                                  disabled={!editorsReady}
-                                  aria-label={`Remove ${v.name}`}
-                                  aria-expanded={pendingDelete === v.id}
-                                  aria-controls={pendingDelete === v.id ? `${baseId}-confirm-${v.id}` : undefined}
-                                  ref={(el) => {
-                                    if (el) removeButtons.current.set(v.id, el);
-                                    else removeButtons.current.delete(v.id);
-                                  }}
-                                  onClick={() => setPendingDelete(v.id)}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800 transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                </button>
+                                {canEdit && (
+                                  <>
+                                  <button
+                                    type="button"
+                                    disabled={!editorsReady}
+                                    aria-label={`Edit ${v.name}`}
+                                    onClick={() => setDialog({ initial: v, key: ++dialogCounter.current })}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!editorsReady}
+                                    aria-label={`Remove ${v.name}`}
+                                    aria-expanded={pendingDelete === v.id}
+                                    aria-controls={pendingDelete === v.id ? `${baseId}-confirm-${v.id}` : undefined}
+                                    ref={(el) => {
+                                      if (el) removeButtons.current.set(v.id, el);
+                                      else removeButtons.current.delete(v.id);
+                                    }}
+                                    onClick={() => setPendingDelete(v.id)}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800 transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                  </>
+                                )}
                               </div>
                             </td>
                           )}
@@ -399,6 +429,17 @@ export const VendorRegisterPanel: React.FC = () => {
             const id = docsVendor.id;
             setDocsFor(null);
             setTimeout(() => docButtons.current.get(id)?.focus(), 0);
+          }}
+        />
+      )}
+      {importFor && importVendor && activeProgram && (
+        <ResponsibilityImportDialog
+          vendor={{ id: importVendor.id, name: importVendor.name }}
+          providerNames={providerNameMap(reg.vendors)}
+          onClose={() => {
+            const id = importFor;
+            setImportFor(null);
+            setTimeout(() => importButtons.current.get(id)?.focus(), 0);
           }}
         />
       )}

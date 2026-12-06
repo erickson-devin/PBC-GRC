@@ -22,6 +22,7 @@ import {
   filterPreviewRows,
   includeValid,
   previewAnnouncement,
+  responsibilityTotalsLine,
   rowsShownText,
   summaryHeadline,
   type CopyInclude,
@@ -119,6 +120,9 @@ export const CopyFromRev2Dialog: React.FC<CopyFromRev2DialogProps> = ({ onClose,
   const totals = plan ? copyTotals(plan.items, include) : null;
   const tooLarge = Boolean(plan?.totals.tooLarge) && include.evidence;
   const unsaved = Object.keys(notesNotSaved).length;
+  // a copy of labels alone is a copy: the preview and the commit are not blocked when no control has text to append
+  const labelCount = include.responsibility ? plan?.responsibility?.carry.length ?? 0 : 0;
+  const nothing = (totals?.controls ?? 0) === 0 && labelCount === 0;
 
   const changeSource = (id: string): void => { setSourceId(id); setPlan(null); setError(null); };
   const toggleInclude = (k: CopyIncludeKey, on: boolean): void => { setInclude((i) => ({ ...i, [k]: on })); setPlan(null); setError(null); };
@@ -134,7 +138,7 @@ export const CopyFromRev2Dialog: React.FC<CopyFromRev2DialogProps> = ({ onClose,
       setPlan(next);
       setQuery('');
       setStep('preview');
-      setAnnouncement(previewAnnouncement(copyTotals(next.items, include2), next.items.length));
+      setAnnouncement(previewAnnouncement(copyTotals(next.items, include2), next.items.length, include2.responsibility ? next.responsibility?.carry.length ?? 0 : 0));
     } catch (err: unknown) {
       if (!mounted.current || request !== seq.current) return;
       setError(copyErrorView(err, 'preview'));
@@ -268,6 +272,11 @@ export const CopyFromRev2Dialog: React.FC<CopyFromRev2DialogProps> = ({ onClose,
               {`From "${plan.source.name}" · ${INCLUDE_KEYS.filter((k) => include[k]).map((k) => INCLUDE_COPY[k].label).join(', ')}`}{' '}
               <button type="button" onClick={() => { setStep('source'); setError(null); }} className="font-semibold text-cyan-300 underline underline-offset-2">Change</button>
             </p>
+            {include.responsibility && (
+              <p className="text-xs text-slate-300">
+                {responsibilityTotalsLine({ carried: plan.responsibility?.carry.length ?? 0, kept: plan.responsibility?.keptExisting ?? 0, mixed: plan.responsibility?.mixed.length ?? 0 })}
+              </p>
+            )}
             {tooLarge && <ErrorNotice message={TOO_LARGE_TEXT} />}
             {tooLarge && (
               <button type="button" disabled={busy !== null} className={secondaryButton}
@@ -285,10 +294,10 @@ export const CopyFromRev2Dialog: React.FC<CopyFromRev2DialogProps> = ({ onClose,
             </div>
             <CopyPreviewTable rows={rows} include={include} />
             <CopyPreviewLists plan={plan} />
-            {totals.controls === 0 && <p className="text-xs text-slate-400">Nothing new to copy with these settings.</p>}
+            {nothing && <p className="text-xs text-slate-400">Nothing new to copy with these settings.</p>}
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
               <button type="button" onClick={() => { setStep('source'); setError(null); }} disabled={busy !== null} className={secondaryButton}>Back</button>
-              <button type="button" onClick={() => { setStep('confirm'); setError(null); }} disabled={totals.controls === 0 || tooLarge || busy !== null} className={primaryButton}>Continue</button>
+              <button type="button" onClick={() => { setStep('confirm'); setError(null); }} disabled={nothing || tooLarge || busy !== null} className={primaryButton}>Continue</button>
             </div>
           </div>
         )}
@@ -296,7 +305,7 @@ export const CopyFromRev2Dialog: React.FC<CopyFromRev2DialogProps> = ({ onClose,
         {step === 'confirm' && plan && totals && (
           <div role="group" aria-labelledby={stepHeadingId} className="space-y-3 text-xs text-slate-300">
             <h3 id={stepHeadingId} className={headingClass}>Confirm the copy</h3>
-            {confirmLines({ totals, include, targetName: activeProgram.name, sourceName: plan.source.name }).map((l, i) => <p key={i}>{l}</p>)}
+            {confirmLines({ totals, include, targetName: activeProgram.name, sourceName: plan.source.name, labels: { carried: labelCount, kept: plan.responsibility?.keptExisting ?? 0 } }).map((l, i) => <p key={i}>{l}</p>)}
             {unsaved > 0 && (
               <p className="rounded-xl border border-amber-800/40 bg-amber-950/30 px-3 py-2 text-amber-200">
                 {`${unsaved} ${unsaved === 1 ? 'control has' : 'controls have'} notes that are not saved yet. Save or retry them first.`}
@@ -305,8 +314,8 @@ export const CopyFromRev2Dialog: React.FC<CopyFromRev2DialogProps> = ({ onClose,
             {busy === 'commit' && <p role="status" className="text-xs text-slate-400">Copying. Evidence files are copied one at a time; this can take a few minutes.</p>}
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
               <button type="button" onClick={() => { setStep('preview'); setError(null); }} disabled={busy !== null} className={secondaryButton}>Back to preview</button>
-              <button type="button" autoFocus onClick={() => void runCommit()} disabled={busy !== null || unsaved > 0 || totals.controls === 0} className={primaryButton}>
-                {busy === 'commit' ? <><Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />Copying…</> : confirmButtonLabel(totals.controls)}
+              <button type="button" autoFocus onClick={() => void runCommit()} disabled={busy !== null || unsaved > 0 || nothing} className={primaryButton}>
+                {busy === 'commit' ? <><Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />Copying…</> : confirmButtonLabel(totals.controls, labelCount)}
               </button>
             </div>
           </div>
@@ -316,6 +325,9 @@ export const CopyFromRev2Dialog: React.FC<CopyFromRev2DialogProps> = ({ onClose,
           <div className="space-y-3">
             <h3 ref={stepHeadingRef} tabIndex={-1} className={headingClass}>{summaryHeadline(summary)}</h3>
             <CopySummaryView summary={summary} />
+            {(summary.responsibilityCarried ?? 0) > 0 && (
+              <p className="text-xs text-slate-300">{`Responsibility labels were set on ${summary.responsibilityCarried} Rev. 3 objectives. Statuses were not changed.`}</p>
+            )}
             <p className="text-xs text-slate-300">
               Review the copied text in each control: it is marked &quot;Copied from NIST SP 800-171 Rev. 2 … review against Rev. 3&quot;. Suggested statuses from Rev. 2 now show on the controls. Nothing was set.
             </p>

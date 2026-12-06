@@ -93,6 +93,13 @@ assert(
     matrixEmptyFilterMessage({ catalog: false, metMismatch: false }) === 'Try clearing your search query or switching family and status filters.',
   'M4: the four empty-filter messages'
 );
+assert(
+  matrixEmptyFilterMessage({ catalog: false, metMismatch: false, responsibility: 'Shared or inherited' }) === 'The filter "Responsibility: Shared or inherited" is on. Clear it or the other filters to see more controls.' &&
+    matrixEmptyFilterMessage({ catalog: true, metMismatch: false, responsibility: 'Own' }) === 'The filters "Changed by the objective update" and "Responsibility: Own" are on. Clear them or the other filters to see more controls.' &&
+    matrixEmptyFilterMessage({ catalog: true, metMismatch: true, responsibility: 'Shared or inherited' }) === 'The filters "Met with open objectives", "Changed by the objective update" and "Responsibility: Shared or inherited" are on. Clear them or the other filters to see more controls.' &&
+    matrixEmptyFilterMessage({ catalog: false, metMismatch: false, responsibility: null }) === 'Try clearing your search query or switching family and status filters.',
+  'M5: the responsibility filter is named in the empty-filter message, alone or with the others'
+);
 
 console.log('--- Overview pointer and narrative search ---');
 assert(metMismatchOverviewText(0, { sprs: true }) === '' && metMismatchOverviewText(-1, { sprs: false }) === '', 'O1: nothing open: empty');

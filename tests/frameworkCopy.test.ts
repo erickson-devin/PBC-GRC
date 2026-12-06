@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { server } from '../server/index';
 import { getFrameworkControls } from '../src/data/frameworks';
+import { getControlObjectives } from '../src/data/cmmcGuide/objectives';
 import { archiveProgram } from '../server/programs';
 import { updateTenantSettings, queryWithProgram } from '../server/db';
 import { writeControlAssessment } from '../server/controlAssessments';
@@ -216,7 +217,9 @@ async function run() {
   const pvAgain = await preview(R3A, { sourceProgramId: SRC });
   assert(/^[0-9a-f]{64}$/.test(digest) && pvAgain.body?.planDigest === digest, 'the plan digest is a SHA-256 hex and is the same for the same rows');
   assert(pv.body?.source?.id === SRC && pv.body?.source?.frameworkId === 'CMMC_L2' && pv.body?.targetProgramId === R3A && /^[0-9a-f]{64}$/.test(pv.body?.mapping?.sha256) && typeof pv.body?.mapping?.provenance === 'string' && pv.body.mapping.provenance.length > 0, 'the preview names the source, the target, the mapping digest and its provenance');
-  assert(!pv.text.includes('SECRET') && !pv.text.includes('alpha') && !pv.text.includes('Existing'), 'the preview holds no narrative and no file name');
+  // the key "keptExisting" (#334) is a field name, not the note text 'Existing'
+  const pvValues = pv.text.replace(/"keptExisting"/g, '');
+  assert(!pvValues.includes('SECRET') && !pvValues.includes('alpha') && !pvValues.includes('Existing'), 'the preview holds no narrative and no file name');
   const before = await getControls(R3A);
   assert(before['03.01.01']?.implementationNotes === EXISTING && noMarkers().markers === 0 && noMarkers().runs === 0 && (await call('GET', '/framework-copy/runs', owner, T, undefined, R3A)).body?.runs.length === 0, 'the preview wrote nothing: the target note is unchanged, no marker, no run');
   assert(((await call('GET', '/evidence', owner, T, undefined, R3A)).body?.evidence as Json[]).length === 0, 'and no evidence row in the target');
@@ -367,6 +370,63 @@ async function run() {
   assert(__frameworkCopyRowsForTests(scopeOf(R3C)).markers === 0 && ((await call('GET', '/evidence', owner, T, undefined, R3C)).body?.evidence as Json[]).length === 0 && vaultFiles() === filesBefore, 'nothing was written: no marker, no evidence row, no file');
   const evidenceOnly = await preview(R3C, { sourceProgramId: BIG, include: { evidence: false } });
   assert(evidenceOnly.status === 200 && evidenceOnly.body?.totals?.tooLarge === false && evidenceOnly.body?.totals?.evidenceFiles === 0, 'without the evidence the same source is not too large');
+
+  console.log('\n--- Responsibility labels (#334) ---');
+  // a Rev. 2 control that is the only source of its Rev. 3 targets, so the "unanimous control label" rule applies to it alone
+  const r2map = r2r3Mapping();
+  const r2Of = (id: string) => /(3\.\d{1,2}\.\d{1,2})$/.exec(id)?.[1] ?? '';
+  const r3Catalog = new Set(getFrameworkControls(R3).map((c) => c.id));
+  const sourcesOf = (target: string) => Object.entries(r2map).filter(([, e]) => e.targets.some((t) => t.id === target)).map(([r2]) => r2);
+  const l2Ids = getFrameworkControls('CMMC_L2').map((c) => c.id);
+  const labelSource = l2Ids.find((id) => {
+    const e = r2map[r2Of(id)];
+    return Boolean(e) && !e.withdrawn && e.targets.length > 0 && e.targets.every((t) => r3Catalog.has(t.id) && sourcesOf(t.id).length === 1);
+  }) as string;
+  const labelTargets = r2map[r2Of(labelSource)].targets.map((t) => t.id);
+  const r3ObjectiveIds = (target: string) => getControlObjectives(target, undefined, undefined, undefined, R3).map((o) => o.id);
+  const expectedLabels = labelTargets.reduce((n, t) => n + r3ObjectiveIds(t).length, 0);
+  const VL = (await call('POST', `/tenants/${T}/inventory/vendors`, owner, T, { name: 'Label Provider Cloud' })).body?.vendor?.id as string;
+  const SRC_L = await mkProgram(T, 'Source Labels', 'CMMC_L2');
+  const R3L = await mkProgram(T, 'Rev 3 Labels', R3);
+  assert(Boolean(labelSource) && labelTargets.length > 0 && expectedLabels > 0 && Boolean(VL) && Boolean(SRC_L) && Boolean(R3L), 'labels setup: a sole-source Rev. 2 control, its Rev. 3 targets, a vendor and two programs', [labelSource, labelTargets]);
+  for (const o of getControlObjectives(labelSource, undefined, undefined, undefined, 'CMMC_L2')) {
+    await call('PUT', `/objectives/${encodeURIComponent(o.id)}`, owner, T, { controlId: labelSource, responsibility: 'INHERITED', providerVendorId: VL }, SRC_L);
+  }
+  const keptId = r3ObjectiveIds(labelTargets[0])[0];
+  const keptPut = await call('PUT', `/objectives/${encodeURIComponent(keptId)}`, owner, T, { controlId: labelTargets[0], responsibility: 'SHARED' }, R3L);
+  assert(keptPut.status === 200, 'a Rev. 3 objective already labelled Shared in the target', keptPut.body);
+  const onlyLabels = { notes: false, objectives: false, evidence: false, tools: false, documents: false };
+  const pvL = await preview(R3L, { sourceProgramId: SRC_L, include: onlyLabels });
+  const respL = pvL.body?.responsibility as Json;
+  assert(pvL.status === 200 && respL?.carry.length === expectedLabels - 1 && respL?.keptExisting === 1 && JSON.stringify(respL?.mixed) === '[]' && pvL.body?.items.length === 0, 'preview: every Rev. 3 objective of the mapped targets but the already labelled one is carried, one is kept, nothing is mixed, no control has text to append', respL);
+  assert(respL?.carry.every((c: Json) => c.responsibility === 'INHERITED' && c.providerVendorId === VL && c.sourceControlIds.join() === labelSource) && !respL?.carry.some((c: Json) => c.objectiveId === keptId), 'each carry is INHERITED with the vendor and names its source control; the kept objective is not in it');
+  assert(!pvL.text.includes('Label Provider Cloud'), 'the preview holds ids only: no vendor name');
+  const doneL = await commit(R3L, { sourceProgramId: SRC_L, include: onlyLabels, planDigest: pvL.body?.planDigest });
+  const objsL = ((await call('GET', '/objectives', owner, T, undefined, R3L)).body?.objectives ?? []) as Json[];
+  const byIdL = (id: string) => objsL.find((o) => o.objectiveId === id);
+  assert(doneL.status === 200 && doneL.body?.summary?.responsibilityCarried === expectedLabels - 1 && doneL.body?.summary?.responsibilityKept === 1 && doneL.body?.summary?.notesAppended === 0, 'commit: the summary counts the carried and the kept labels', doneL.body?.summary);
+  const carriedRows = labelTargets.flatMap((t) => r3ObjectiveIds(t)).filter((id) => id !== keptId).map(byIdL);
+  assert(carriedRows.length === expectedLabels - 1 && carriedRows.every((o) => o?.responsibility === 'INHERITED' && o?.providerVendorId === VL && o?.status === 'NOT_STARTED' && o?.narrative === ''), 'every carried objective is INHERITED with the vendor, NOT_STARTED, with no narrative');
+  assert(byIdL(keptId)?.responsibility === 'SHARED' && byIdL(keptId)?.providerVendorId === null, 'the objective that was Shared before stays Shared');
+  const carriedId = r3ObjectiveIds(labelTargets[labelTargets.length - 1]).find((id) => id !== keptId) as string;
+  const histL = ((await call('GET', `/objectives/${encodeURIComponent(carriedId)}/history`, owner, T, undefined, R3L)).body?.events ?? []) as Json[];
+  assert(histL.length === 1 && histL[0].source === 'clone' && histL[0].newResponsibility === 'INHERITED' && histL[0].newStatus === 'NOT_STARTED' && !JSON.stringify(histL).includes('Label Provider Cloud'), 'the history records one clone event, with no vendor name');
+  const ctlL = await getControls(R3L);
+  assert(labelTargets.every((t) => (ctlL[t]?.status ?? 'NOT_STARTED') === 'NOT_STARTED' && !String(ctlL[t]?.implementationNotes ?? '').length), 'no control status or note was written');
+  const pvL2 = await preview(R3L, { sourceProgramId: SRC_L, include: onlyLabels });
+  assert(pvL2.status === 200 && pvL2.body?.responsibility?.carry.length === 0 && pvL2.body?.responsibility?.keptExisting === expectedLabels, 'a second preview carries nothing: every objective is labelled now, so all are kept', pvL2.body?.responsibility);
+  const doneL2 = await commit(R3L, { sourceProgramId: SRC_L, include: onlyLabels, planDigest: pvL2.body?.planDigest });
+  assert(doneL2.status === 200 && doneL2.body?.summary?.responsibilityCarried === 0 && ((await call('GET', '/objectives', owner, T, undefined, R3L)).body?.objectives as Json[]).length === objsL.length, 'a second commit writes no label');
+  // a Rev. 3 target with a second, unlabelled Rev. 2 source is mixed and gets nothing
+  const MIXED_SRC = await mkProgram(T, 'Source Mixed', 'CMMC_L2');
+  const R3M = await mkProgram(T, 'Rev 3 Mixed', R3);
+  const twoSourceTarget = [...r3Catalog].find((t) => sourcesOf(t).length >= 2 && sourcesOf(t).some((r2) => l2Ids.some((id) => r2Of(id) === r2))) as string;
+  const mixedSource = l2Ids.find((id) => r2Of(id) === sourcesOf(twoSourceTarget).find((r2) => l2Ids.some((id2) => r2Of(id2) === r2))) as string;
+  for (const o of getControlObjectives(mixedSource, undefined, undefined, undefined, 'CMMC_L2')) {
+    await call('PUT', `/objectives/${encodeURIComponent(o.id)}`, owner, T, { controlId: mixedSource, responsibility: 'SHARED' }, MIXED_SRC);
+  }
+  const pvM = await preview(R3M, { sourceProgramId: MIXED_SRC, include: onlyLabels });
+  assert(pvM.status === 200 && pvM.body?.responsibility?.mixed.includes(twoSourceTarget) && !pvM.body?.responsibility?.carry.some((c: Json) => c.controlId === twoSourceTarget), 'a target whose other Rev. 2 source is unlabelled is listed as mixed and gets no label', pvM.body?.responsibility?.mixed);
 
   console.log('\n--- What the server logged ---');
   const logged = serverLog.join('\n');

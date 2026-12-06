@@ -4,9 +4,9 @@ import catalogJson from '../src/data/frameworks/nist171r3/catalog.generated.json
 import type { GeneratedR2R3File, GeneratedR3CatalogFile } from '../src/data/frameworks/nist171r3/types';
 import {
   COPY_MAX_EVIDENCE_BYTES, COPY_MAX_EVIDENCE_FILES, MARKER_KIND_RE, MARKER_SOURCE_KEY_RE, appendCopiedBlock, buildR3Suggestions, copyBlock,
-  copyableText, markerKey, normalizeCopyInclude, planDigestInput, planFrameworkCopy, rev2NumberOf, suggestR3Status,
+  copyableText, markerKey, normalizeCopyInclude, planDigestInput, planFrameworkCopy, planResponsibilityCarry, rev2NumberOf, suggestR3Status,
 } from '../src/data/frameworkCopy/plan';
-import type { FrameworkCopyPlanInput, PlanSourceControl } from '../src/data/frameworkCopy/plan';
+import type { FrameworkCopyPlanInput, PlanSourceControl, ResponsibilitySourceObjective } from '../src/data/frameworkCopy/plan';
 import { CMMC_LEVEL_2_CONTROLS } from '../src/data/frameworks/cmmcLevel2Controls';
 import { CMMC_LEVEL_1_CONTROLS } from '../src/data/cmmcLevel1Controls';
 
@@ -126,7 +126,7 @@ assert(allOps.every((o) => MARKER_KIND_RE.test(o.kind) && MARKER_SOURCE_KEY_RE.t
 assert(MARKER_SOURCE_KEY_RE.test('AC.L2-3.1.1[a]') && !MARKER_SOURCE_KEY_RE.test('a b') && !MARKER_SOURCE_KEY_RE.test('') && !MARKER_KIND_RE.test('notes'), 'O5 the patterns accept brackets and refuse spaces, empty and lower case');
 assert(planFrameworkCopy(input({ source: { controls: new Map(), objectives: [], evidence: [], toolLinks: [{ toolId: 't1', controlId: 'AC.L2-3.1.1' }], documentLinks: [] }, include: { tools: false } })).items.length === 0, 'O6 include.tools false: no tool op');
 assert(planFrameworkCopy(input({ source: { controls: new Map(), objectives: [], evidence: [], toolLinks: [], documentLinks: [{ documentId: 'd1', controlId: 'AC.L2-3.1.1' }] }, include: { documents: false } })).items.length === 0, 'O7 include.documents false: no document op');
-assert(same(normalizeCopyInclude(undefined), { notes: true, objectives: true, evidence: true, tools: true, documents: true }) && normalizeCopyInclude({ evidence: false }).evidence === false && normalizeCopyInclude({ evidence: false }).notes === true, 'O8 normalizeCopyInclude defaults every flag to true');
+assert(same(normalizeCopyInclude(undefined), { notes: true, objectives: true, evidence: true, tools: true, documents: true, responsibility: true }) && normalizeCopyInclude({ evidence: false }).evidence === false && normalizeCopyInclude({ evidence: false }).notes === true && normalizeCopyInclude({ responsibility: false }).responsibility === false, 'O8 normalizeCopyInclude defaults every flag to true');
 // the same tool linked from two Rev. 2 controls that merge into one Rev. 3 control: one op
 const twoIn = Object.entries(mapping).filter(([, e]) => e.targets.length === 1).reduce<Record<string, string[]>>((acc, [r2, e]) => { (acc[e.targets[0].id] ??= []).push(r2); return acc; }, {});
 const mergePair = Object.entries(twoIn).find(([, list]) => list.length >= 2 && list.every((r2) => CMMC_LEVEL_2_CONTROLS.some((c) => rev2NumberOf(c.id) === r2)));
@@ -214,6 +214,64 @@ const keys = real.items.flatMap((i) => i.ops.map((o) => markerKey(o.kind, o.targ
 assert(new Set(keys).size === keys.length, 'R10 marker keys are unique across the plan');
 const again = planFrameworkCopy(input({ controls: allControls, markers: new Set(keys) }));
 assert(again.items.length === 0 && again.totals.alreadyCopied === keys.length, 'R11 with every marker present the plan is empty (a re-run copies nothing)', again.totals);
+
+// ---- responsibility labels (#334): the unanimous control label rule
+const r2Sources: Record<string, string[]> = {};
+for (const [r2, e] of Object.entries(mapping)) for (const t of e.targets) (r2Sources[t.id] ??= []).push(r2);
+const soleR2 = Object.entries(mapping).find(([r2, e]) => e.targets.length > 0 && !e.withdrawn && e.targets.every((t) => r3Ids.has(t.id) && r2Sources[t.id].length === 1) && CMMC_LEVEL_2_CONTROLS.some((c) => rev2NumberOf(c.id) === r2))!;
+const soleId = idOf(soleR2[0]);
+const soleTargets = soleR2[1].targets.map((t) => t.id).filter((id) => r3Ids.has(id));
+const srcIds = (id: string) => [`${id}[a]`, `${id}[b]`, `${id}[c]`];
+const tgtIds = (id: string) => [`${id}[a01]`, `${id}[b01]`];
+const labelRow = (controlId: string, i: number, over: Partial<ResponsibilitySourceObjective> = {}): ResponsibilitySourceObjective =>
+  ({ objectiveId: `${controlId}[${'abc'[i]}]`, controlId, status: 'NOT_STARTED', responsibility: 'INHERITED', providerVendorId: 'v1', ...over });
+const allLabelled = (controlId: string, over: Partial<ResponsibilitySourceObjective> = {}) => [0, 1, 2].map((i) => labelRow(controlId, i, over));
+const rcInput = (sourceObjectives: ResponsibilitySourceObjective[], over: { targetLabelled?: ReadonlySet<string>; targetCatalog?: ReadonlySet<string> } = {}) => ({
+  mapping, targetCatalog: over.targetCatalog ?? r3Ids, sourceObjectives, sourceObjectiveIds: srcIds, targetObjectiveIds: tgtIds, targetLabelled: over.targetLabelled ?? new Set<string>(),
+});
+
+const rc1 = planResponsibilityCarry(rcInput(allLabelled(soleId)));
+assert(soleTargets.length > 0 && rc1.carry.length === 2 * soleTargets.length && rc1.carry.every((c) => c.responsibility === 'INHERITED' && c.providerVendorId === 'v1' && c.sourceControlIds.join() === soleId) && rc1.mixed.length === 0 && rc1.keptExisting === 0, 'RC1 every objective of a source control INHERITED with v1: each Rev. 3 objective of its targets gets it', rc1);
+assert(same(rc1.carry.map((c) => c.objectiveId), [...rc1.carry.map((c) => c.objectiveId)].sort()) && rc1.carry.every((c) => c.controlId === c.objectiveId.slice(0, c.objectiveId.indexOf('['))), 'RC1a the carry is sorted by objective id and names its target control');
+// 3.1.1 shares its only target with 3.13.3: labelled alone it is mixed, labelled together (same label and provider) it is carried
+const shared311 = planResponsibilityCarry(rcInput(allLabelled('AC.L2-3.1.1')));
+assert(shared311.carry.length === 0 && shared311.mixed.includes('03.01.01'), 'RC1b a target with a second, unlabelled source is mixed, nothing carried', shared311);
+const both311 = planResponsibilityCarry(rcInput([...allLabelled('AC.L2-3.1.1'), ...allLabelled(idOf('3.13.3'))]));
+assert(both311.carry.length === 2 && both311.carry.every((c) => c.controlId === '03.01.01' && c.sourceControlIds.length === 2) && !both311.mixed.includes('03.01.01'),'RC1c two sources with the same label and provider carry to their shared target', both311);
+const rc2 = planResponsibilityCarry(rcInput([labelRow(soleId, 0, { responsibility: 'SHARED' })]));
+assert(rc2.carry.length === 0 && same(rc2.mixed, [...soleTargets].sort()), 'RC2 one source objective SHARED and the rest Own: nothing carried, the targets are mixed', rc2);
+const rc2b = planResponsibilityCarry(rcInput([...allLabelled(soleId).slice(0, 2), labelRow(soleId, 2, { providerVendorId: 'v2' })]));
+assert(rc2b.carry.length === 0 && rc2b.mixed.length === soleTargets.length, 'RC2a the same label with another provider on one objective is mixed too');
+assert(planResponsibilityCarry(rcInput([])).carry.length === 0 && planResponsibilityCarry(rcInput([])).mixed.length === 0, 'RC2b no labels at all: nothing carried and nothing mixed');
+assert(planResponsibilityCarry(rcInput(allLabelled(soleId, { responsibility: 'OWN', providerVendorId: null }))).mixed.length === 0, 'RC2c all Own is not mixed');
+const labelled = new Set([`${soleTargets[0]}[a01]`]);
+const rc3 = planResponsibilityCarry(rcInput(allLabelled(soleId), { targetLabelled: labelled }));
+assert(!rc3.carry.some((c) => labelled.has(c.objectiveId)) && rc3.keptExisting === 1 && rc3.carry.length === 2 * soleTargets.length - 1, 'RC3 a Rev. 3 objective that already has a label is left out and counted as kept', rc3);
+const sharedPair = Object.entries(r2Sources).find(([id, list]) => r3Ids.has(id) && list.length >= 2 && list.every((r2) => CMMC_LEVEL_2_CONTROLS.some((c) => rev2NumberOf(c.id) === r2)));
+if (sharedPair) {
+  const [pairTarget, pairList] = sharedPair;
+  const rc4 = planResponsibilityCarry(rcInput([...allLabelled(idOf(pairList[0])), ...allLabelled(idOf(pairList[1]), { providerVendorId: 'v2' })]));
+  assert(rc4.mixed.includes(pairTarget) && !rc4.carry.some((c) => c.controlId === pairTarget), 'RC4 two sources with providers v1 and v2 feed one target: it is mixed, nothing carried', rc4);
+  const rc4b = planResponsibilityCarry(rcInput([...allLabelled(idOf(pairList[0])), ...allLabelled(idOf(pairList[1]), { responsibility: 'SHARED' })]));
+  assert(rc4b.mixed.includes(pairTarget), 'RC4a two sources with different labels: mixed');
+}
+const rc5 = planResponsibilityCarry(rcInput([labelRow(soleId, 0), labelRow(soleId, 1), labelRow(soleId, 2, { status: 'NOT_APPLICABLE', responsibility: 'OWN', providerVendorId: null })]));
+assert(rc5.carry.length === 2 * soleTargets.length && rc5.mixed.length === 0, 'RC5 a Not applicable source objective is ignored', rc5);
+const allNa = planResponsibilityCarry(rcInput(allLabelled(soleId, { status: 'NOT_APPLICABLE' })));
+assert(allNa.carry.length === 0 && allNa.mixed.length === 0, 'RC5a a source with only Not applicable objectives is ignored');
+const rc6 = planResponsibilityCarry(rcInput(allLabelled(soleId), { targetCatalog: new Set([...r3Ids].filter((id) => !soleTargets.includes(id))) }));
+assert(rc6.carry.length === 0 && rc6.mixed.length === 0 && rc6.keptExisting === 0, 'RC6 a target that is not in the catalog gets nothing', rc6);
+const noLab = planFrameworkCopy(input({ controls: { [soleId]: ctrl('A') } }));
+const resp: FrameworkCopyPlanInput['responsibility'] = { sourceObjectives: allLabelled(soleId), sourceObjectiveIds: srcIds, targetObjectiveIds: tgtIds, targetLabelled: new Set<string>() };
+const withLab = planFrameworkCopy(input({ controls: { [soleId]: ctrl('A') }, responsibility: resp }));
+assert(same(noLab.responsibility, { carry: [], mixed: [], keptExisting: 0 }) && withLab.responsibility.carry.length === 2 * soleTargets.length, 'RC7a planFrameworkCopy attaches the carry only when given the input', withLab.responsibility);
+assert(planDigestInput(noLab) === planDigestInput(planFrameworkCopy(input({ controls: { [soleId]: ctrl('A') }, responsibility: { ...resp, sourceObjectives: [] } }))) && !planDigestInput(noLab).includes('"resp"'), 'RC7 the digest input is the old text when nothing is carried');
+assert(planDigestInput(withLab) !== planDigestInput(noLab) && planDigestInput(withLab).includes('"resp"'), 'RC7b the digest changes when labels are carried');
+const mixedPlan = planFrameworkCopy(input({ controls: { [soleId]: ctrl('A') }, responsibility: { ...resp, sourceObjectives: [labelRow(soleId, 0)] } }));
+assert(planDigestInput(mixedPlan).includes('"respMixed"') && planDigestInput(mixedPlan) !== planDigestInput(noLab), 'RC7c a mixed target changes the digest');
+const off = planFrameworkCopy(input({ controls: { [soleId]: ctrl('A') }, responsibility: resp, include: { responsibility: false } }));
+assert(off.responsibility.carry.length === 0 && planDigestInput(off) === planDigestInput(noLab), 'RC7d include.responsibility false: nothing carried');
+assert(withLab.items.length === noLab.items.length && same(withLab.totals, noLab.totals), 'RC7e labels do not change the items or the totals');
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 if (passed !== total) process.exitCode = 1;

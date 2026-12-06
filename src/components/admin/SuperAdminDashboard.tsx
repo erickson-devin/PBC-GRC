@@ -355,6 +355,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             getSspProfile: (t, p) => ApiClient.getSspProfile(t, p),
             getControlPoam: async (t, p) => (await ApiClient.listControlPoam(t, p)).entries,
             getObjectives: (t, p) => ApiClient.getObjectives(t, undefined, p),
+            getVendors: async (t) => (await ApiClient.listInventoryVendors(t)).vendors,
           });
         } catch (err: unknown) {
           // The membership check in authMiddleware answers 403 for an administrator who is not a member of the tenant.

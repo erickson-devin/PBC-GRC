@@ -43,7 +43,7 @@ import { refusedMetControls } from '../../data/cmmcGuide/controlStatusGuard';
 import { metMismatchesInView, metMismatchOverviewText } from '../../data/cmmcGuide/controlStatusView';
 
 export const ComplianceOverview: React.FC = () => {
-  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, objectivesReady, notesEditable, getObjectivesForControl } = useAssessment();
+  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, setSelectedStatusFilter, setSelectedResponsibilityFilter, objectivesReady, notesEditable, getObjectivesForControl } = useAssessment();
   const { currentTenant, canEdit, currentRole, activeFramework, activeProgram, canManagePrograms, updateProgram } = useTenant();
   const storageConfig = useStorageConfig(currentTenant);
   const catalogUpdate = useCatalogUpdateChanges();
@@ -534,7 +534,7 @@ export const ComplianceOverview: React.FC = () => {
           </button>
         </div>
 
-        <DomainStatusChart rows={chartRows} summary={domainChartSummary(chartRows)} inheritance={inheritance} onOpenDomain={(code) => { setSelectedDomainFilter(code); setActiveTab('controls'); }} />
+        <DomainStatusChart rows={chartRows} summary={domainChartSummary(chartRows)} inheritance={inheritance} onOpenDomain={(code) => { setSelectedDomainFilter(code); setActiveTab('controls'); }} onOpenInheritance={(code) => { setSelectedDomainFilter(code); setSelectedResponsibilityFilter('PROVIDER'); setSelectedStatusFilter('ALL'); setActiveTab('controls'); }} />
 
         <DomainCards />
       </div>

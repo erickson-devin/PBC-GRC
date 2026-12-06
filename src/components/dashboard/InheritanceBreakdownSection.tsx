@@ -10,7 +10,8 @@ const INHERITANCE_STYLE: Record<InheritanceKind, React.CSSProperties> = {
 };
 
 /** Objectives per domain by who implements them (#252): counts, stacked bars with their text, and the same numbers as a table. A label count only. */
-export const InheritanceBreakdownSection: React.FC<{ view: InheritanceView | null }> = ({ view }) => {
+/** `onOpenRow` (optional): a domain row with Shared or Inherited objectives becomes a button that opens that domain in the matrix. */
+export const InheritanceBreakdownSection: React.FC<{ view: InheritanceView | null; onOpenRow?: (code: string) => void }> = ({ view, onOpenRow }) => {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="space-y-3 pt-4 border-t border-slate-800">
@@ -46,6 +47,23 @@ export const InheritanceBreakdownSection: React.FC<{ view: InheritanceView | nul
                     <li key={r.code} className="grid grid-cols-[minmax(0,12rem)_1fr] items-center gap-3 px-2 py-1.5 text-xs text-slate-500">
                       <span className="truncate"><span className="font-mono mr-1.5">{r.code}</span>{r.name}</span>
                       <span>{INHERITANCE_TEXT.noObjectivesRow}</span>
+                    </li>
+                  ) : onOpenRow && r.inherited + r.shared > 0 ? (
+                    <li key={r.code}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenRow(r.code)}
+                        aria-label={`${r.srText}. Show the controls with shared or inherited objectives in the matrix`}
+                        className="w-full grid grid-cols-[minmax(0,12rem)_1fr_auto] items-center gap-3 px-2 py-1.5 rounded-lg text-left hover:bg-slate-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+                      >
+                        <span aria-hidden="true" className="truncate text-xs text-slate-200"><span className="font-mono text-slate-400 mr-1.5">{r.code}</span>{r.name}</span>
+                        <span aria-hidden="true" className="flex h-3.5 w-full gap-px overflow-hidden rounded bg-slate-800 forced-colors:border">
+                          {r.segments.filter((s) => s.count > 0).map((s) => (
+                            <span key={s.kind} className="h-full" style={{ ...INHERITANCE_STYLE[s.kind], width: `${s.pct}%` }} />
+                          ))}
+                        </span>
+                        <span aria-hidden="true" className="text-xs font-mono text-slate-300 whitespace-nowrap">{r.short}</span>
+                      </button>
                     </li>
                   ) : (
                     <li key={r.code} className="grid grid-cols-[minmax(0,12rem)_1fr_auto] items-center gap-3 px-2 py-1.5">

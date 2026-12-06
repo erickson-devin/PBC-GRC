@@ -33,7 +33,7 @@ const actorOf = (req: Request): InventoryActor => ({
   userId: req.user?.uid ?? null,
 });
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const INCLUDE_KEYS: (keyof FrameworkCopyInclude)[] = ['notes', 'objectives', 'evidence', 'tools', 'documents'];
+const INCLUDE_KEYS: (keyof FrameworkCopyInclude)[] = ['notes', 'objectives', 'evidence', 'tools', 'documents', 'responsibility'];
 
 /** The error body of this router: `code` and `reason` carry the same value. */
 function refuse(res: Response, status: number, code: string, error: string, extra: Record<string, unknown> = {}): void {
@@ -66,7 +66,7 @@ router.post('/preview', copyLimiter, async (req: Request, res: Response): Promis
   res.set('Cache-Control', 'no-store');
   const body = isRecord(req.body) ? req.body : {};
   const include = parseInclude(body.include);
-  if (!include.ok) return refuse(res, 400, 'invalid_request', 'include is an object of booleans (notes, objectives, evidence, tools, documents)');
+  if (!include.ok) return refuse(res, 400, 'invalid_request', 'include is an object of booleans (notes, objectives, evidence, tools, documents, responsibility)');
   try {
     res.json(await previewCopy(req.program!, body.sourceProgramId, include.include));
   } catch (err) {
@@ -78,7 +78,7 @@ router.post('/commit', copyLimiter, async (req: Request, res: Response): Promise
   res.set('Cache-Control', 'no-store');
   const body = isRecord(req.body) ? req.body : {};
   const include = parseInclude(body.include);
-  if (!include.ok) return refuse(res, 400, 'invalid_request', 'include is an object of booleans (notes, objectives, evidence, tools, documents)');
+  if (!include.ok) return refuse(res, 400, 'invalid_request', 'include is an object of booleans (notes, objectives, evidence, tools, documents, responsibility)');
   if (typeof body.planDigest !== 'string' || !/^[0-9a-f]{64}$/.test(body.planDigest)) return refuse(res, 400, 'invalid_request', 'planDigest is the digest the preview returned');
   try {
     const result = await commitCopy(req.program!, body.sourceProgramId, include.include, body.planDigest, actorOf(req));

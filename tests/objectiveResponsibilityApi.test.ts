@@ -1,8 +1,8 @@
 import './testEnv';
 import { server } from '../server/index';
-import { __seedLegacyObjectivesForTests } from '../server/controlObjectives';
+import { __seedLegacyObjectivesForTests, ObjectiveVendorError, writeObjectiveLabels } from '../server/controlObjectives';
 import { cmmcNumberOf, guideObjectives } from '../src/data/cmmcGuide/guide';
-import type { ObjectiveRecord } from '../src/types/controlObjectives';
+import { MAX_OBJECTIVE_BULK, type ObjectiveRecord } from '../src/types/controlObjectives';
 
 /**
  * Objective responsibility over HTTP (#252, #96): the label (Own, Shared, Inherited) and the provider from the vendor register on an objective.
@@ -215,6 +215,54 @@ async function run() {
   __seedLegacyObjectivesForTests({ tenantId: T, programId: P13 }, [legacy]);
   const a13 = find(await list(P13), 'CA.L2-3.12.4[a]');
   assert(a13?.status === 'IN_PROGRESS' && a13?.responsibility === 'SHARED' && a13?.narrative === 'N1', 'A13 a legacy row is re-flagged by the catalog update and keeps its SHARED label', a13);
+
+  console.log('\n--- L1-L7: writeObjectiveLabels (#334), the label-only writer used by the Rev. 2 copy and the matrix import ---');
+  const V3 = await mkVendor(T, 'Second Cloud');
+  const lItem = (objectiveId: string, controlId: string, responsibility: 'SHARED' | 'INHERITED', providerVendorId: string | null) => ({ objectiveId, controlId, responsibility, providerVendorId });
+  const lWho = { source: 'clone' as const, actor: 'Label Writer', userId: 'u_or_admin' };
+  const lScope = (programId: string) => ({ tenantId: T, programId });
+  const strict = { replace: false, dropUnknownProvider: false };
+
+  const PL1 = (await newProgram(T, 'Resp Labels 1')).id;
+  const l1 = await writeObjectiveLabels(lScope(PL1), [lItem(OBJ, CTRL, 'INHERITED', V1)], lWho, strict);
+  const l1row = find(await list(PL1), OBJ);
+  assert(l1.length === 1 && l1[0].result === 'written' && l1[0].objectiveId === OBJ && l1row?.responsibility === 'INHERITED' && l1row?.providerVendorId === V1 && l1row?.status === 'NOT_STARTED', 'L1 no row: INHERITED with V1 is written, the status stays NOT_STARTED', [l1, l1row]);
+
+  const PL2 = (await newProgram(T, 'Resp Labels 2')).id;
+  await put(PL2, OBJ, { controlId: CTRL, responsibility: 'SHARED', providerVendorId: V3 });
+  const l2before = find(await list(PL2), OBJ);
+  const l2events = (await history(PL2, OBJ)).length;
+  const l2 = await writeObjectiveLabels(lScope(PL2), [lItem(OBJ, CTRL, 'INHERITED', V1)], lWho, strict);
+  const l2after = find(await list(PL2), OBJ);
+  assert(l2[0].result === 'kept_existing' && JSON.stringify(l2before) === JSON.stringify(l2after) && (await history(PL2, OBJ)).length === l2events, 'L2 a different Shared / Inherited label is kept without replace: the record and the history are unchanged', [l2, l2before, l2after]);
+
+  const l3 = await writeObjectiveLabels(lScope(PL2), [lItem(OBJ, CTRL, 'INHERITED', V1)], lWho, { replace: true, dropUnknownProvider: false });
+  const l3row = find(await list(PL2), OBJ);
+  const l3last = (await history(PL2, OBJ))[0];
+  assert(l3[0].result === 'written' && l3row?.responsibility === 'INHERITED' && l3row?.providerVendorId === V1 && l3last?.oldResponsibility === 'SHARED' && l3last?.newResponsibility === 'INHERITED' && l3last?.source === 'clone' && l3last?.providerChanged === true, 'L3 with replace the label is written; the last event is SHARED -> INHERITED, source clone', [l3, l3last]);
+
+  const PL4 = (await newProgram(T, 'Resp Labels 4')).id;
+  await put(PL4, OBJ, { controlId: CTRL, status: 'MET', narrative: 'Narrative N4' });
+  const l4ctl = async () => (((await call('GET', '/controls', owner, T, undefined, PL4)).body?.controls ?? []) as Json[]).find((c) => c.id === CTRL)?.status;
+  const l4ctlBefore = await l4ctl();
+  const l4 = await writeObjectiveLabels(lScope(PL4), [lItem(OBJ, CTRL, 'INHERITED', V1)], lWho, strict);
+  const l4row = find(await list(PL4), OBJ);
+  assert(l4[0].result === 'written' && l4row?.status === 'MET' && l4row?.narrative === 'Narrative N4' && l4row?.responsibility === 'INHERITED' && (await l4ctl()) === l4ctlBefore, 'L4 an objective that is Met keeps its status and narrative, and its control does not move', [l4row, l4ctlBefore]);
+
+  const PL5 = (await newProgram(T, 'Resp Labels 5')).id;
+  const l5drop = await writeObjectiveLabels(lScope(PL5), [lItem(OBJ, CTRL, 'INHERITED', 'no-such-vendor')], lWho, { replace: false, dropUnknownProvider: true });
+  const l5row = find(await list(PL5), OBJ);
+  assert(l5drop[0].result === 'written' && l5row?.responsibility === 'INHERITED' && l5row?.providerVendorId === null, 'L5 an unknown provider with dropUnknownProvider is written with no provider', [l5drop, l5row]);
+  const PL5b = (await newProgram(T, 'Resp Labels 5b')).id;
+  const l5err: unknown = await writeObjectiveLabels(lScope(PL5b), [lItem(OBJ2, CTRL2, 'SHARED', V1), lItem(OBJ, CTRL, 'INHERITED', 'no-such-vendor')], lWho, strict).then(() => null, (e: unknown) => e);
+  assert(l5err instanceof ObjectiveVendorError && ((await list(PL5b)).body?.objectives ?? []).length === 0, 'L5 without dropUnknownProvider an unknown provider rejects with ObjectiveVendorError and the other item of the call is not written', l5err instanceof Error ? l5err.name : l5err);
+
+  const l6 = await writeObjectiveLabels(lScope(PL1), [lItem(OBJ, CTRL, 'INHERITED', V1)], lWho, strict);
+  assert(l6[0].result === 'unchanged' && (await history(PL1, OBJ)).length === 1, 'L6 the same label and provider again is unchanged and records no new event', [l6, (await history(PL1, OBJ)).length]);
+
+  const tooMany = Array.from({ length: MAX_OBJECTIVE_BULK + 1 }, (_, i) => lItem(`${CTRL}[x${i}]`, CTRL, 'SHARED', null));
+  const l7err: unknown = await writeObjectiveLabels(lScope(PL1), tooMany, lWho, strict).then(() => null, (e: unknown) => e);
+  assert(l7err instanceof Error && !(l7err instanceof ObjectiveVendorError) && ((await list(PL1)).body?.objectives ?? []).length === 1, 'L7 more than MAX_OBJECTIVE_BULK items throws and writes nothing', l7err instanceof Error ? l7err.message : l7err);
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);
