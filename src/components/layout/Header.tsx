@@ -53,6 +53,22 @@ export const Header: React.FC<HeaderProps> = () => {
     hasActiveProgram: !!activeProgram,
     gate: programGate({ programsStatus, programs, canManagePrograms }),
   });
+
+  // The sidebar sticks just below the header (#358): publish the header's height, which grows with its notices, as a CSS variable
+  const headerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty('--app-header-h', `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty('--app-header-h');
+    };
+  }, []);
   // The server could not confirm the session on load: the app shows this browser's data, so the badge must not say "live"
   const { sessionCheck } = useAuth();
   const totalCount = metrics.totalControls || frameworkControls.length || 1;
@@ -95,7 +111,7 @@ export const Header: React.FC<HeaderProps> = () => {
   };
 
   return (
-    <header className="no-print bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 px-3 sm:px-6 py-2.5 transition-colors">
+    <header ref={headerRef} className="no-print bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40 px-3 sm:px-6 py-2.5 transition-colors">
       <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3 sm:gap-4">
         
         {/* Left: Brand + Multi-Tenant Switcher + Program Switcher + Overlays */}
