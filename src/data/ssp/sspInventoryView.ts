@@ -13,6 +13,7 @@ import {
   R3_NEEDS_CUI_CATEGORY,
   INVENTORY_NOT_AVAILABLE,
   NO_TOOLS_RECORDED,
+  informationTypeFlagItems,
   type SspInventorySnapshot,
 } from '../inventory/sspInventory';
 
@@ -25,6 +26,13 @@ export const SSP_INVENTORY_TEXT = {
   detailsFailed: 'The tools could not be loaded.',
   dataIntro: 'What information this system handles: Federal Contract Information (FCI) and the CUI categories from the NARA CUI Registry, with the tools that store, process or transmit each (SSP 1.4).',
   fciQuestion: 'Does this system process, store or transmit Federal Contract Information (FCI)?',
+  fciDefinition: 'FAR 52.204-21: information not intended for public release, provided by or generated for the Government under a contract to develop or deliver a product or service; it excludes information the Government provides to the public and simple transactional information such as that needed to process payments.',
+  itarQuestion: 'Does this system process, store or transmit ITAR-controlled technical data (22 CFR 120-130)?',
+  itarDefinition: 'The ITAR, 22 CFR parts 120-130, control defense articles and services on the U.S. Munitions List and their technical data; releasing that data to a foreign person, even inside the United States, is an export that needs State Department authorization.',
+  earQuestion: 'Does this system process, store or transmit technology or software controlled under the EAR (15 CFR 730-774)?',
+  earDefinition: 'The EAR, 15 CFR parts 730-774, control dual-use and some military items on the Commerce Control List, including their technology and software; releasing controlled technology to a foreign person can be a deemed export that needs a Commerce Department license.',
+  exptSuggestion: 'Export-controlled information is CUI in the Export Controlled category (EXPT). Add it to the CUI categories of this SSP.',
+  exptAdd: 'Add Export Controlled',
   l1FciNo: 'A CMMC Level 1 program exists to protect FCI: check this answer.',
   l2Required: CMMC_L2_NEEDS_CUI_CATEGORY,
   r3Required: R3_NEEDS_CUI_CATEGORY,
@@ -63,12 +71,23 @@ export function registryNote(meta: CuiRegistry['_meta']): string {
 
 // ---------------------------------------------------------------- the data inventory record
 
-export function fciValue(b: boolean | null): 'yes' | 'no' | 'unset' {
+export function answerValue(b: boolean | null): 'yes' | 'no' | 'unset' {
   return b === true ? 'yes' : b === false ? 'no' : 'unset';
 }
 
-export function setFci(r: DataInventoryRecord, v: 'yes' | 'no' | 'unset'): DataInventoryRecord {
-  return { ...r, handlesFci: v === 'yes' ? true : v === 'no' ? false : null };
+export type DataFlagField = 'handlesFci' | 'handlesItar' | 'handlesEar';
+
+/** Sets one yes / no answer of 1.4 and nothing else (the categories are never touched). */
+export function setAnswer(r: DataInventoryRecord, field: DataFlagField, v: 'yes' | 'no' | 'unset'): DataInventoryRecord {
+  return { ...r, [field]: v === 'yes' ? true : v === 'no' ? false : null };
+}
+
+/** The CUI Registry category for export controlled information (ITAR and EAR data). */
+export const EXPORT_CONTROLLED_CATEGORY_ID = 'EXPT';
+
+/** True when ITAR or EAR is answered yes and the Export Controlled category is not selected yet: the editor then suggests it (nothing is added by itself). */
+export function exptSuggested(r: DataInventoryRecord): boolean {
+  return (r.handlesItar === true || r.handlesEar === true) && !r.categories.some((c) => c.categoryId === EXPORT_CONTROLLED_CATEGORY_ID);
 }
 
 const rowsOf = (r: DataInventoryRecord, id: string): CuiToolRole[] => r.categories.find((c) => c.categoryId === id)?.tools ?? [];
@@ -229,10 +248,6 @@ export function systemDetailsRows(s: SspInventorySnapshot): SystemDetailsRowView
   }));
 }
 
-export function yesNoLabel(b: boolean | null): string {
-  return b === true ? 'Yes' : b === false ? 'No' : NOT_RECORDED;
-}
-
 /** The plain-text copy lines of 1.3.1 (one per tool). Unavailable or empty: a single line saying so. */
 export function systemDetailsCopyLines(s: SspInventorySnapshot): string[] {
   if (!s.supported) return [`- ${INVENTORY_NOT_AVAILABLE}`];
@@ -240,8 +255,9 @@ export function systemDetailsCopyLines(s: SspInventorySnapshot): string[] {
   return systemDetailsRows(s).map((r) => `- ${r.name}: ${r.endUsers} end users, ${r.privileged} privileged`);
 }
 
-/** The plain-text copy line of 1.4: the FCI answer and the CUI category ids (ids only, as in the picker). */
+/** The plain-text copy line of 1.4: the FCI, ITAR and EAR answers and the CUI category ids (ids only, as in the picker). */
 export function informationTypesCopyLine(s: SspInventorySnapshot): string {
   if (!s.supported) return INVENTORY_NOT_AVAILABLE;
-  return `FCI ${yesNoLabel(s.handlesFci)}; CUI: ${s.categories.length === 0 ? 'none' : s.categories.map((c) => c.id).join(', ')}`;
+  const [fci, itar, ear] = informationTypeFlagItems(s);
+  return `FCI ${fci.value}; ITAR ${itar.value}; EAR ${ear.value}; CUI: ${s.categories.length === 0 ? 'none' : s.categories.map((c) => c.id).join(', ')}`;
 }

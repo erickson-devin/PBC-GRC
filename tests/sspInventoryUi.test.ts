@@ -6,15 +6,17 @@ import { computeSspCompleteness } from '../src/data/ssp/sspCompleteness';
 import { navEntriesView } from '../src/data/ssp/sspBuilderView';
 import {
   DESIGNATION_LABELS,
+  EXPORT_CONTROLLED_CATEGORY_ID,
   SSP_INVENTORY_TEXT,
+  answerValue,
   assignmentCount,
   bannerText,
   canUntick,
   cuiRequirementLine,
   dataInventorySaveErrorText,
   designationView,
+  exptSuggested,
   fciHint,
-  fciValue,
   filterRegistry,
   informationTypesCopyLine,
   inventoryNavText,
@@ -23,14 +25,13 @@ import {
   removeCategory,
   removeCategoryConfirmText,
   roleValue,
-  setFci,
+  setAnswer,
   setToolRole,
   systemDetailsCopyLines,
   systemDetailsRows,
   toggleCategory,
-  yesNoLabel,
 } from '../src/data/ssp/sspInventoryView';
-import { buildSspInventorySnapshot, CMMC_L2_NEEDS_CUI_CATEGORY, INVENTORY_NOT_AVAILABLE, type SspInventoryCompletenessInput } from '../src/data/inventory/sspInventory';
+import { buildSspInventorySnapshot, CMMC_L2_NEEDS_CUI_CATEGORY, INVENTORY_NOT_AVAILABLE, informationTypeFlagItems, type SspInventoryCompletenessInput } from '../src/data/inventory/sspInventory';
 import { groupCategories, categoryLink, type CuiRegistry } from '../src/data/cui/cuiRegistry';
 import { NOT_RECORDED } from '../src/data/reports/documentDefaults';
 import { SspDataInventorySection } from '../src/components/ssp/SspDataInventorySection';
@@ -65,7 +66,7 @@ const tool = (over: Partial<InventoryTool> & Pick<InventoryTool, 'id' | 'name'>)
   fedrampVerifiedOn: null, crmOnFile: null, endUsers: null, privilegedUsers: null, recoveryRank: null, renewalDate: null, origin: 'MANUAL',
   seedKey: null, notes: '', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z', updatedBy: null, ...over,
 });
-const blank = (): DataInventoryRecord => ({ handlesFci: null, categories: [], updatedAt: null, updatedBy: null });
+const blank = (): DataInventoryRecord => ({ handlesFci: null, handlesItar: null, handlesEar: null, categories: [], updatedAt: null, updatedBy: null });
 const withCti = (rows: { toolId: string; stores: boolean; processes: boolean; transmits: boolean }[] = []): DataInventoryRecord => ({ ...blank(), categories: [{ categoryId: 'CTI', tools: rows }] });
 const role = (toolId: string, stores = true, processes = false, transmits = false) => ({ toolId, stores, processes, transmits });
 
@@ -79,8 +80,12 @@ assert(cuiRequirementLine('CMMC_L2', 2) === null, 'SI1b a Level 2 program with a
 assert(cuiRequirementLine('CMMC_L1', 1)?.tone === 'amber' && cuiRequirementLine('CMMC_L1', 0) === null, 'SI1c Level 1: amber when CUI is selected, nothing otherwise');
 assert(cuiRequirementLine('SOC_2_TYPE_II', 0)?.tone === 'slate' && cuiRequirementLine('SOC_2_TYPE_II', 0)?.text === SSP_INVENTORY_TEXT.cuiOptional, 'SI1d other frameworks: optional');
 assert(fciHint('CMMC_L1', false) === SSP_INVENTORY_TEXT.l1FciNo && fciHint('CMMC_L2', false) === null && fciHint('CMMC_L1', true) === null && fciHint('CMMC_L1', null) === null, 'SI2 only a Level 1 No answer is questioned');
-assert(fciValue(true) === 'yes' && fciValue(false) === 'no' && fciValue(null) === 'unset', 'SI2b fciValue');
-assert(setFci(blank(), 'yes').handlesFci === true && setFci(blank(), 'no').handlesFci === false && setFci({ ...blank(), handlesFci: true }, 'unset').handlesFci === null, 'SI2c setFci writes the answer and nothing else');
+assert(answerValue(true) === 'yes' && answerValue(false) === 'no' && answerValue(null) === 'unset', 'SI2b answerValue');
+assert(setAnswer(blank(), 'handlesFci', 'yes').handlesFci === true && setAnswer(blank(), 'handlesItar', 'yes').handlesItar === true && setAnswer(blank(), 'handlesItar', 'yes').handlesFci === null && setAnswer({ ...blank(), handlesEar: true }, 'handlesEar', 'unset').handlesEar === null, 'SI2c setAnswer writes the one answer named and nothing else');
+assert(setAnswer({ ...blank(), handlesItar: true, categories: [{ categoryId: 'EXPT', tools: [] }] }, 'handlesItar', 'no').categories.map((c) => c.categoryId).join() === 'EXPT', 'SI2d clearing an answer never removes a category');
+const exptRec = { categoryId: 'EXPT', tools: [] };
+assert(!exptSuggested(blank()) && exptSuggested({ ...blank(), handlesItar: true }) && exptSuggested({ ...blank(), handlesEar: true }) && !exptSuggested({ ...blank(), handlesItar: true, categories: [exptRec] }) && !exptSuggested({ ...blank(), handlesItar: false, handlesEar: null }), 'SI2e Export Controlled is suggested only for a yes to ITAR or EAR while the category is not selected');
+assert(EXPORT_CONTROLLED_CATEGORY_ID === 'EXPT' && registry.categories.some((c) => c.id === EXPORT_CONTROLLED_CATEGORY_ID) && JSON.stringify(toggleCategory({ ...blank(), handlesItar: true }, EXPORT_CONTROLLED_CATEGORY_ID, true).categories) === JSON.stringify([exptRec]), 'SI2f the Export Controlled id is in the shipped registry and adding it adds the category with no tools');
 
 // ---------------------------------------------------------------- record edits
 console.log('--- Data inventory edits ---');
@@ -132,8 +137,9 @@ const noTools = buildSspInventorySnapshot({ supported: true, tools: [], program:
 const off = buildSspInventorySnapshot({ supported: false, tools: [], program: null, data: null, registry: null });
 assert(systemDetailsCopyLines(noTools)[0].includes('No tools') && systemDetailsCopyLines(off)[0].includes(INVENTORY_NOT_AVAILABLE), 'SI5e empty and unavailable copy lines');
 const withData = buildSspInventorySnapshot({ supported: true, tools, program: null, data: { ...withCti([role('a')]), handlesFci: true }, registry });
-assert(informationTypesCopyLine(withData) === 'FCI Yes; CUI: CTI' && informationTypesCopyLine(noTools) === 'FCI Not recorded; CUI: none' && informationTypesCopyLine(off) === INVENTORY_NOT_AVAILABLE, 'SI5f the information types line');
-assert(yesNoLabel(true) === 'Yes' && yesNoLabel(false) === 'No' && yesNoLabel(null) === NOT_RECORDED, 'SI5g yesNoLabel');
+const withFlags = buildSspInventorySnapshot({ supported: true, tools, program: null, data: { ...withCti([role('a')]), handlesFci: true, handlesItar: true, handlesEar: false }, registry });
+assert(informationTypesCopyLine(withData) === 'FCI Yes; ITAR Not recorded; EAR Not recorded; CUI: CTI' && informationTypesCopyLine(noTools) === 'FCI Not recorded; ITAR Not recorded; EAR Not recorded; CUI: none' && informationTypesCopyLine(withFlags) === 'FCI Yes; ITAR Yes; EAR No; CUI: CTI' && informationTypesCopyLine(off) === INVENTORY_NOT_AVAILABLE, 'SI5f the information types line');
+assert(informationTypeFlagItems({ handlesFci: true, handlesItar: false, handlesEar: null }).map((i) => i.value).join() === `Yes,No,${NOT_RECORDED}`, 'SI5g the FCI, ITAR and EAR values come from one helper');
 
 assert(
   inventoryNavText('unsupported') === 'Not available' && inventoryNavText('loading') === 'Loading…' && inventoryNavText('error') === 'Could not load' && inventoryNavText('ready') === null,
@@ -191,6 +197,13 @@ assert(diHtml({ boundaryTools: [], data: { status: 'ready', record: withCti(), s
 assert(diHtml({ data: { status: 'ready', record: { ...blank(), categories: [{ categoryId: 'NOPE', tools: [] }] }, saving: false, saveError: null } }).includes(SSP_INVENTORY_TEXT.notInRegistry), 'SI8f an id the registry does not list is flagged');
 assert(!diHtml({ registry: null, registryStatus: 'error', data: { status: 'ready', record: withCti(), saving: false, saveError: null } }).includes(SSP_INVENTORY_TEXT.notInRegistry) && diHtml({ registry: null, registryStatus: 'error' }).includes(SSP_INVENTORY_TEXT.registryFailed), 'SI8g with the registry list down the ids are shown without a "not in registry" claim, and it says why');
 assert(!diHtml({ framework: 'CMMC_L1', data: { status: 'ready', record: { ...blank(), handlesFci: false }, saving: false, saveError: null } }).includes('select at least one') && diHtml({ framework: 'CMMC_L1', data: { status: 'ready', record: { ...blank(), handlesFci: false }, saving: false, saveError: null } }).includes(SSP_INVENTORY_TEXT.l1FciNo), 'SI8h Level 1: the FCI No hint and no CUI requirement');
+const di2 = diHtml();
+assert(di2.includes(SSP_INVENTORY_TEXT.itarQuestion) && di2.includes(SSP_INVENTORY_TEXT.earQuestion) && di2.includes('FAR 52.204-21') && di2.includes('22 CFR 120-130') && di2.includes('15 CFR 730-774') && count(di2, '<fieldset') === 3 && count(di2, 'type="radio"') === 9, 'SI8i the editor asks FCI, ITAR and EAR, each with its definition: three fieldsets, nine radios');
+const itarRec = { data: { status: 'ready' as const, record: { ...blank(), handlesItar: true }, saving: false, saveError: null } };
+const exptEdit = diHtml(itarRec);
+const exptRead = diHtml({ ...itarRec, editable: false });
+const exptDone = diHtml({ data: { ...itarRec.data, record: { ...itarRec.data.record, categories: [exptRec] } } });
+assert(exptEdit.includes(SSP_INVENTORY_TEXT.exptSuggestion) && exptEdit.includes(`>${SSP_INVENTORY_TEXT.exptAdd}<`) && exptRead.includes(SSP_INVENTORY_TEXT.exptSuggestion) && !exptRead.includes(`>${SSP_INVENTORY_TEXT.exptAdd}<`) && !exptDone.includes(SSP_INVENTORY_TEXT.exptSuggestion) && !exptDone.includes(`>${SSP_INVENTORY_TEXT.exptAdd}<`), 'SI8j a yes to ITAR suggests Export Controlled (with the add button only when editable) until the category is selected');
 
 const sdProps = (over: Record<string, unknown> = {}) => ({ status: 'ready' as const, snapshot: snap, section: undefined, onOpenRegister: noop, onRetry: noop, ...over });
 const sdHtml = (over?: Record<string, unknown>) => renderToStaticMarkup(React.createElement(SspSystemDetailsSection, sdProps(over) as never));
@@ -212,6 +225,7 @@ const lazySrc = read('src/data/cui/cuiRegistryLazy.ts');
 const navSrc = read('src/components/ssp/SspSectionNav.tsx');
 const bViewSrc = read('src/data/ssp/sspBuilderView.ts');
 assert(!dataSrc.includes('fetch(') && !sdSrc.includes('fetch(') && !dataSrc.includes('prefetch') && !dataSrc.includes('rel="preload"'), 'SI10 the data inventory section fetches nothing and prefetches nothing');
+assert(dataSrc.includes('toggleCategory(record, EXPORT_CONTROLLED_CATEGORY_ID, true)') && !dataSrc.includes('useEffect(() => { onChange('), 'SI10m the Export Controlled category is added only by a click, never by an effect');
 assert(count(dataSrc, 'target="_blank"') === 1 && count(dataSrc, 'rel="noreferrer noopener"') === 1 && count(dataSrc, '<a ') === 1, 'SI10b every registry link is one anchor with target blank and noreferrer noopener');
 assert(builderSrc.includes('{def.signable && (') && count(builderSrc, "setActiveTab('tools')") === 2, 'SI10c the builder signs off only signable sections and links to Tools & Services from both sections');
 assert(builderSrc.includes('useSspInventory({ enabled: true })') && builderSrc.includes('inventory: inv.completenessInput') && builderSrc.includes('navEntriesView(completeness, reviews, { inventoryStatus: inv.status, documentsStatus: docs.status })'), 'SI10d the builder feeds the register into the completeness and the nav');

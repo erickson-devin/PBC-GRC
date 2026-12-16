@@ -1257,14 +1257,14 @@ export const ApiClient = {
   async getDataInventory(tenantId: string, programId?: string | null): Promise<DataInventoryRecord> {
     const data = await authedJson<Partial<DataInventoryRecord>>('GET', '/program-inventory/data-inventory', { tenantId, programId });
     if (!Array.isArray(data?.categories)) throw new ApiError(502, 'The server returned an unexpected response.');
-    return { handlesFci: typeof data.handlesFci === 'boolean' ? data.handlesFci : null, categories: data.categories, updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null, updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : null };
+    return { handlesFci: typeof data.handlesFci === 'boolean' ? data.handlesFci : null, handlesItar: typeof data.handlesItar === 'boolean' ? data.handlesItar : null, handlesEar: typeof data.handlesEar === 'boolean' ? data.handlesEar : null, categories: data.categories, updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null, updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : null };
   },
 
   /** PUT /api/v1/program-inventory/data-inventory (write roles): replaces the whole data inventory; expectedUpdatedAt is null for the first write, else the stamp last read (409 stale_write). */
-  async putDataInventory(tenantId: string, input: Pick<DataInventoryRecord, 'handlesFci' | 'categories'>, expectedUpdatedAt: string | null, programId?: string | null): Promise<DataInventoryRecord & { changed: boolean }> {
-    const data = await authedJson<Partial<DataInventoryRecord> & { changed?: boolean }>('PUT', '/program-inventory/data-inventory', { tenantId, programId, body: { handlesFci: input.handlesFci, categories: input.categories, expectedUpdatedAt } });
+  async putDataInventory(tenantId: string, input: Pick<DataInventoryRecord, 'handlesFci' | 'handlesItar' | 'handlesEar' | 'categories'>, expectedUpdatedAt: string | null, programId?: string | null): Promise<DataInventoryRecord & { changed: boolean }> {
+    const data = await authedJson<Partial<DataInventoryRecord> & { changed?: boolean }>('PUT', '/program-inventory/data-inventory', { tenantId, programId, body: { handlesFci: input.handlesFci, handlesItar: input.handlesItar, handlesEar: input.handlesEar, categories: input.categories, expectedUpdatedAt } });
     if (!Array.isArray(data?.categories)) throw new ApiError(502, 'The server returned an unexpected response.');
-    return { handlesFci: typeof data.handlesFci === 'boolean' ? data.handlesFci : null, categories: data.categories, updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null, updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : null, changed: data.changed === true };
+    return { handlesFci: typeof data.handlesFci === 'boolean' ? data.handlesFci : null, handlesItar: typeof data.handlesItar === 'boolean' ? data.handlesItar : null, handlesEar: typeof data.handlesEar === 'boolean' ? data.handlesEar : null, categories: data.categories, updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null, updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : null, changed: data.changed === true };
   },
 
   /** POST /api/v1/program-inventory/vendor-documents (write roles): links an evidence file of this program to a vendor as a CRM, SRM, contract or other document. */

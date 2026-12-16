@@ -42,7 +42,7 @@ interface Snapshot {
 
 export const DATA_INVENTORY_SAVE_DELAY_MS = 600;
 
-const blankRecord = (): DataInventoryRecord => ({ handlesFci: null, categories: [], updatedAt: null, updatedBy: null });
+const blankRecord = (): DataInventoryRecord => ({ handlesFci: null, handlesItar: null, handlesEar: null, categories: [], updatedAt: null, updatedBy: null });
 const BLANK_RECORD: DataInventoryRecord = blankRecord();
 const BLANK: Entry = { record: BLANK_RECORD, status: 'loading', saving: false, saveError: null };
 
@@ -80,7 +80,7 @@ const debounced = createDebouncedSave<Snapshot>(
   (scope, snap) => {
     const run = saveChain
       .run(scope, () => entryOf(scope).record.updatedAt, (expected) =>
-        ApiClient.putDataInventory(snap.tenantId, { handlesFci: snap.record.handlesFci, categories: snap.record.categories }, expected ?? null, snap.programId)
+        ApiClient.putDataInventory(snap.tenantId, { handlesFci: snap.record.handlesFci, handlesItar: snap.record.handlesItar, handlesEar: snap.record.handlesEar, categories: snap.record.categories }, expected ?? null, snap.programId)
       )
       .then((saved) => {
         const pending = debounced.has(scope) || saveChain.busy(scope);

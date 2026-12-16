@@ -223,6 +223,8 @@ console.log('\n--- S: source pins on the wiring ---');
   assert(builder.split('composeImplementationStatement(').length - 1 === 2, 'S1 composeImplementationStatement( still appears twice');
   const hookAt = builder.indexOf('useSspDiagramImages(');
   assert(hookAt > 0 && hookAt < builder.indexOf('  return (\n'), 'S1 the hook is called before the first return');
+  const devicesAt = builder.indexOf('{userDevicesSub && (');
+  assert(builder.includes("useDeviceLifecycle({ enabled: viewMode === 'document' })") && builder.includes('userDevicesSubsection(deviceLc.summary, activeFramework)') && devicesAt > builder.indexOf('2.1 System Boundary') && devicesAt < blockAt && builder.indexOf('useDeviceLifecycle(') < builder.indexOf('  return (\n') && !builder.includes("'2.1.3 User Devices"), 'S1b the on-screen document shows 2.1.3 from the same helper as the export, between 2.1 and the diagrams, fed by a hook called before the first return');
 
   const env = read('src/components/ssp/SspEnvironmentSection.tsx');
   assert(!/diagram/i.test(env), 'S2 the environment section does not mention diagrams');

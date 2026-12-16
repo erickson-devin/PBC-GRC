@@ -16,6 +16,7 @@ import {
   buildSspInventoryCompletenessInput,
   buildSspInventorySnapshot,
   dataInventorySubsection,
+  informationTypeFlagItems,
   inventoryCompletenessItems,
   sspInventoryMarkdown,
   systemDetailsSubsections,
@@ -166,6 +167,8 @@ const y = tool({ id: 'y', name: 'Yankee', deployment: 'ON_PREM', assetCategory: 
 const z = tool({ id: 'z', name: 'Zulu', assetCategory: 'OUT_OF_SCOPE', endUsers: 1, privilegedUsers: 1 });
 const dataRec: DataInventoryRecord = {
   handlesFci: true,
+  handlesItar: null,
+  handlesEar: null,
   categories: [{ categoryId: 'CTI', tools: [{ toolId: 'x', stores: true, processes: false, transmits: false }, { toolId: 'y', stores: false, processes: false, transmits: true }] }, { categoryId: 'GONE-CAT', tools: [] }],
   updatedAt: '2026-11-19T00:00:00.000Z',
   updatedBy: 'u',
@@ -189,9 +192,18 @@ assert(systemDetailsSubsections(buildSspInventorySnapshot({ supported: true, too
 const dsub = dataInventorySubsection(snap, 'CMMC_L2');
 const drow = (dsub.table!.rows as string[][]).find((r) => r[0] === ctiCat.name)!;
 assert(dsub.items![0].value === 'Yes' && JSON.stringify(dsub.table!.headers) === JSON.stringify(DATA_INVENTORY_HEADERS) && drow[3] === 'Xray' && drow[4] === NOT_RECORDED && drow[5] === 'Yankee' && drow[1] !== NOT_RECORDED, 'V8 1.4: FCI Yes, the category row with its banner marking and the tool in "Stored in" and "Transmitted by"', drow);
-const emptyData = buildSspInventorySnapshot({ supported: true, tools: [x], program: null, data: { handlesFci: null, categories: [], updatedAt: null, updatedBy: null }, registry });
+const emptyData = buildSspInventorySnapshot({ supported: true, tools: [x], program: null, data: { handlesFci: null, handlesItar: null, handlesEar: null, categories: [], updatedAt: null, updatedBy: null }, registry });
 assert(dataInventorySubsection(emptyData, 'CMMC_L2').content!.includes('No CUI categories selected') && dataInventorySubsection(emptyData, 'CMMC_L2').content!.includes('Level 2') && !dataInventorySubsection(emptyData, 'SOC_2_TYPE_II').content!.includes('Level 2') && dataInventorySubsection(emptyData, 'CMMC_L2').items![0].value === NOT_RECORDED, 'V8b no categories: the sentence (with the Level 2 requirement only for CMMC L2), an unanswered FCI prints Not recorded');
 assert(dataInventorySubsection(unsupported, 'CMMC_L2').items![0].value.includes('server-backed'), 'V8c unsupported 1.4 says not available');
+const snapItar = buildSspInventorySnapshot({ supported: true, tools: [x], program: null, data: { ...dataRec, handlesItar: true, handlesEar: false }, registry });
+const itarItems = dataInventorySubsection(snapItar, 'CMMC_L2').items!;
+assert(snapItar.handlesItar === true && snapItar.handlesEar === false && itarItems[0].value === 'Yes' && itarItems[1].value === 'Yes' && itarItems[2].value === 'No' && itarItems.length === 4, 'V8d the snapshot carries the ITAR and EAR answers and 1.4 prints FCI, ITAR, EAR, then the registry date');
+const emptyItems = dataInventorySubsection(emptyData, 'CMMC_L2').items!;
+assert(emptyItems[1].value === NOT_RECORDED && emptyItems[2].value === NOT_RECORDED, 'V8e unanswered ITAR and EAR print Not recorded');
+const itarMd = sspInventoryMarkdown(snapItar, 'CMMC_L2');
+const flagItems = informationTypeFlagItems(snapItar);
+assert(itarMd.includes(`- **${flagItems[1].label}:** Yes`) && itarMd.indexOf(flagItems[0].label) < itarMd.indexOf(flagItems[1].label) && itarMd.indexOf(flagItems[1].label) < itarMd.indexOf(flagItems[2].label), 'V8f the Markdown prints the FCI, ITAR and EAR lines in that order');
+assert(unsupported.handlesItar === null && unsupported.handlesEar === null, 'V8g an unsupported snapshot has no ITAR or EAR answer');
 
 console.log('\n--- Completeness ---');
 const inputOf = (over: Partial<SspInventoryCompletenessInput> = {}): SspInventoryCompletenessInput => ({

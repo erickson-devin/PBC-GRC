@@ -1551,6 +1551,8 @@ export const TABLES_SQL = `
       CONSTRAINT pk_program_data_inventory PRIMARY KEY (tenant_id, program_id),
       CONSTRAINT fk_program_data_inventory_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE
   );
+  ALTER TABLE program_data_inventory ADD COLUMN IF NOT EXISTS handles_itar BOOLEAN;
+  ALTER TABLE program_data_inventory ADD COLUMN IF NOT EXISTS handles_ear BOOLEAN;
   CREATE TABLE IF NOT EXISTS program_cui_categories (
       tenant_id VARCHAR(64) NOT NULL,
       program_id VARCHAR(64) NOT NULL,

@@ -123,7 +123,7 @@ const confirmButton = 'px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 te
  */
 export const ToolRegisterPanel: React.FC = () => {
   const { currentTenant, canEdit, activeProgram, programsStatus, programs, setIsStackSurveyModalOpen, activeFramework } = useTenant();
-  const { frameworkControls, state, setSelectedControlId } = useAssessment();
+  const { frameworkControls, state, setSelectedControlId, openSspSection } = useAssessment();
   const tenantId = currentTenant.id;
   const headingId = useId();
   const baseId = useId();
@@ -668,6 +668,13 @@ export const ToolRegisterPanel: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {reg.supported && activeProgram && (
+            <button type="button" onClick={() => openSspSection('data_inventory')} className={secondaryButton}>
+              <FileCheck2 className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+              <span>{INVENTORY_UI_TEXT.dataInventoryButton}</span>
+              <span className="sr-only"> {INVENTORY_UI_TEXT.dataInventoryHint}</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={shown.length === 0 || reg.status !== 'ready'}

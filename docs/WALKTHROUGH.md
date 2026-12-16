@@ -55,7 +55,7 @@ Check: does the dialog tell you what happens next for a Not met control (a POA&M
 
 ### 4. POA&M
 
-1. Sidebar → Plan of Action & Milestones (POA&M). Find the entry for `AC.L2-3.1.1`.
+1. Sidebar → Deliverables, then the POA&M tab. Find the entry for `AC.L2-3.1.1`.
 2. Read its deficiency summary. Press **Edit**, fill in owner, date and remediation plan, save.
 3. Open Programs & Boundaries and compare its "Open POA&M" figure with the POA&M screen.
 

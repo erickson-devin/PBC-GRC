@@ -160,6 +160,24 @@ interface Group {
   assetIds: string[];
 }
 
+export type OsSortKey = { product: string; release: string; edition: string | null };
+
+/** A sortable number for a Windows feature release ("22H2", "21H1") or a four digit year ("2004"); null for any other release name. */
+function releaseKey(r: string): number | null {
+  const half = /^(\d{2})H([12])$/i.exec(r);
+  if (half) return Number(half[1]) * 100 + (half[2] === '1' ? 6 : 12);
+  return /^\d{4}$/.test(r) ? Number(r) : null;
+}
+
+const numericCompare = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
+
+/** Product by name, then release oldest to newest, then edition. The table has no release date, so the release name decides. */
+export function compareOsEntries(a: OsSortKey, b: OsSortKey): number {
+  const ka = releaseKey(a.release);
+  const kb = releaseKey(b.release);
+  return numericCompare(a.product, b.product) || (ka !== null && kb !== null ? ka - kb : numericCompare(a.release, b.release)) || numericCompare(a.edition ?? '', b.edition ?? '');
+}
+
 /** The user devices of a program (the caller passes the program boundary), counted by operating system. Counts and asset ids only. */
 export function buildUserDeviceSummary(
   input: { assets: AssetPick[]; observed: ObservedPick[] | null; unmanaged: { lifecycleId: string; count: number }[]; today: string },
@@ -274,8 +292,7 @@ export function buildUserDeviceSummary(
     };
   });
   const productName = (id: string) => productById.get(id)?.name ?? id;
-  const cmp = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
-  rows.sort((a, b) => cmp(productName(a.productId), productName(b.productId)) || cmp(a.release, b.release) || cmp(a.edition ?? '', b.edition ?? ''));
+  rows.sort((a, b) => compareOsEntries({ product: productName(a.productId), release: a.release, edition: a.edition }, { product: productName(b.productId), release: b.release, edition: b.edition }));
 
   return {
     asOf: input.today,

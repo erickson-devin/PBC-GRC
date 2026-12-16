@@ -11,8 +11,8 @@ import type { ReportMetadata } from '../../types/report';
 export const OS_POAM_COPY = {
   heading: 'Operating system end of life',
   intro: 'Operating systems in this program that are past their vendor end-of-life date can be staged as draft POA&M items. A draft is not a POA&M item: it prints in the POA&M exports only after a person accepts it.',
-  introNotPermitted: 'This framework permits no POA&M, so operating systems in this program that are past their vendor end-of-life date are not staged as draft POA&M items: they have to be upgraded or replaced. Drafts staged earlier are shown below.',
-  stageNotPermitted: 'POA&Ms are not permitted for this program\'s framework, so an operating system past end of life cannot be put on a plan: it has to be upgraded or replaced.',
+  introNotPermitted: 'This framework permits no POA&M, so operating systems in this program that are past their vendor end-of-life date are not staged as draft POA&M items: they have to be upgraded or replaced.',
+  introDraftsBelow: 'Drafts staged earlier are shown below.',
   proposedNotPermitted: 'These drafts cannot be accepted because this program\'s framework permits no POA&M. They can only be dismissed.',
   stage: 'Check for end-of-life operating systems', staging: 'Checking…',
   stageHint: 'Stages one draft for each operating system past end of life that has devices and no draft yet. Nothing is added to the POA&M until a draft is accepted.',
@@ -90,8 +90,14 @@ export function osPoamExportItems(drafts: OsLifecycleDraftView[]): NonNullable<R
 export function osPoamStageAvailability(i: { status: 'unsupported' | 'loading' | 'ready' | 'error'; tableVerified: boolean; controlIds: string[]; canEdit: boolean; archived: boolean; poamPermitted: boolean }): { show: boolean; reason: string | null } {
   // a framework that permits no POA&M never offers the button, whatever the role
   const show = i.status === 'ready' && i.canEdit && !i.archived && i.poamPermitted;
-  const reason = i.status !== 'ready' ? null : !i.poamPermitted ? OS_POAM_COPY.stageNotPermitted : !i.tableVerified ? OS_POAM_COPY.stageUnverified : i.controlIds.length === 0 ? OS_POAM_COPY.stageNoControls : null;
+  const reason = i.status !== 'ready' || !i.poamPermitted ? null : !i.tableVerified ? OS_POAM_COPY.stageUnverified : i.controlIds.length === 0 ? OS_POAM_COPY.stageNoControls : null;
   return { show, reason };
+}
+
+/** The one intro sentence under the heading; a framework that permits no POA&M adds a pointer to earlier drafts only when there are some. */
+export function osPoamIntroText(poamPermitted: boolean, draftCount: number): string {
+  if (poamPermitted) return OS_POAM_COPY.intro;
+  return draftCount > 0 ? `${OS_POAM_COPY.introNotPermitted} ${OS_POAM_COPY.introDraftsBelow}` : OS_POAM_COPY.introNotPermitted;
 }
 
 export function osPoamStageResultText(r: { staged: number; skipped: number }): string {

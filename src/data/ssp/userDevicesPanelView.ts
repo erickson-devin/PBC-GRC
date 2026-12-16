@@ -1,6 +1,6 @@
 import type { OsLifecycleTable, UnmanagedDeviceCount, UserDeviceRow, UserDeviceSummary } from '../../types/osLifecycle';
 import type { UnsavedTextEntry } from '../../services/unsavedText';
-import { lifecycleRowLabel, parseUnmanagedCountInput, verdictLabel } from '../lifecycle/osLifecycle';
+import { compareOsEntries, lifecycleRowLabel, parseUnmanagedCountInput, verdictLabel, type OsSortKey } from '../lifecycle/osLifecycle';
 import { OS_LIFECYCLE_TABLE } from '../lifecycle/osLifecycleTable';
 
 /**
@@ -160,13 +160,13 @@ export const pastEolNote = (poamPermitted: boolean): { text: string; showOpenPoa
 /** The releases a count can be added for: client and mobile rows of the table that have no row in the summary yet. */
 export function unmanagedPickerOptions(rows: UserDeviceRow[], t: OsLifecycleTable = OS_LIFECYCLE_TABLE): { id: string; label: string }[] {
   const taken = new Set(rows.map((r) => r.lifecycleId).filter((id): id is string => id !== null));
-  const options: { id: string; label: string }[] = [];
+  const options: (OsSortKey & { id: string; label: string })[] = [];
   for (const row of t.rows) {
     const product = t.products.find((p) => p.id === row.productId);
     if (!product || (product.deviceClass !== 'client' && product.deviceClass !== 'mobile') || taken.has(row.id)) continue;
-    options.push({ id: row.id, label: lifecycleRowLabel(row, product) });
+    options.push({ id: row.id, label: lifecycleRowLabel(row, product), product: product.name, release: row.release, edition: row.edition });
   }
-  return options.sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
+  return options.sort(compareOsEntries).map(({ id, label }) => ({ id, label }));
 }
 
 export const unmanagedButtonLabel = (kind: 'edit' | 'add' | 'view', label: string): string =>

@@ -43,6 +43,8 @@ const hasScope = (scope: ProgramScope): boolean => Boolean(scope.tenantId) && Bo
 
 interface MemoryData {
   handlesFci: boolean | null;
+  handlesItar: boolean | null;
+  handlesEar: boolean | null;
   updatedAt: string;
   updatedBy: string | null;
   categories: Map<string, Map<string, CuiToolRole>>; // categoryId -> toolId -> roles
@@ -410,7 +412,7 @@ export async function putToolControls(
 
 // ------------------------------------------------------------------------------------------------ data inventory
 
-const EMPTY_RECORD = (): DataInventoryRecord => ({ handlesFci: null, categories: [], updatedAt: null, updatedBy: null });
+const EMPTY_RECORD = (): DataInventoryRecord => ({ handlesFci: null, handlesItar: null, handlesEar: null, categories: [], updatedAt: null, updatedBy: null });
 
 /** Categories by id and tool rows by tool id, so two records with the same content compare equal. */
 function normalizeCategories(categories: DataInventoryInput['categories']): DataInventoryInput['categories'] {
@@ -422,7 +424,7 @@ function normalizeCategories(categories: DataInventoryInput['categories']): Data
     }));
 }
 
-const sameContent = (a: DataInventoryInput, b: DataInventoryInput): boolean => a.handlesFci === b.handlesFci && JSON.stringify(normalizeCategories(a.categories)) === JSON.stringify(normalizeCategories(b.categories));
+const sameContent = (a: DataInventoryInput, b: DataInventoryInput): boolean => a.handlesFci === b.handlesFci && a.handlesItar === b.handlesItar && a.handlesEar === b.handlesEar && JSON.stringify(normalizeCategories(a.categories)) === JSON.stringify(normalizeCategories(b.categories));
 
 function memoryRecord(scope: ProgramScope): DataInventoryRecord {
   const d = memoryPrograms.get(keyOf(scope))?.data;
@@ -430,6 +432,8 @@ function memoryRecord(scope: ProgramScope): DataInventoryRecord {
   const live = memoryToolIds(scope.tenantId);
   return {
     handlesFci: d.handlesFci,
+    handlesItar: d.handlesItar ?? null,
+    handlesEar: d.handlesEar ?? null,
     categories: normalizeCategories([...d.categories].map(([categoryId, rows]) => ({ categoryId, tools: [...rows.values()].filter((t) => live.has(t.toolId)) }))),
     updatedAt: d.updatedAt,
     updatedBy: d.updatedBy,
@@ -437,7 +441,7 @@ function memoryRecord(scope: ProgramScope): DataInventoryRecord {
 }
 
 async function recordTx(q: Q, scope: ProgramScope, forUpdate = false): Promise<DataInventoryRecord> {
-  const row = await q(`SELECT handles_fci, updated_by, updated_at FROM program_data_inventory WHERE tenant_id = $1 AND program_id = $2${forUpdate ? ' FOR UPDATE' : ''}`, [scope.tenantId, scope.programId]);
+  const row = await q(`SELECT handles_fci, handles_itar, handles_ear, updated_by, updated_at FROM program_data_inventory WHERE tenant_id = $1 AND program_id = $2${forUpdate ? ' FOR UPDATE' : ''}`, [scope.tenantId, scope.programId]);
   if (!row.rows[0]) return EMPTY_RECORD();
   const cats = await q('SELECT category_id FROM program_cui_categories WHERE tenant_id = $1 AND program_id = $2', [scope.tenantId, scope.programId]);
   const tools = await q('SELECT category_id, tool_id, stores, processes, transmits FROM program_cui_category_tools WHERE tenant_id = $1 AND program_id = $2', [scope.tenantId, scope.programId]);
@@ -445,6 +449,8 @@ async function recordTx(q: Q, scope: ProgramScope, forUpdate = false): Promise<D
   for (const r of tools.rows) byCategory.get(String(r.category_id))?.push({ toolId: String(r.tool_id), stores: r.stores === true, processes: r.processes === true, transmits: r.transmits === true });
   return {
     handlesFci: row.rows[0].handles_fci ?? null,
+    handlesItar: row.rows[0].handles_itar ?? null,
+    handlesEar: row.rows[0].handles_ear ?? null,
     categories: normalizeCategories([...byCategory].map(([categoryId, rows]) => ({ categoryId, tools: rows }))),
     updatedAt: iso(row.rows[0].updated_at),
     updatedBy: row.rows[0].updated_by ?? null,
@@ -467,6 +473,10 @@ function dataEventDetail(before: DataInventoryRecord, after: DataInventoryInput)
   return {
     handlesFci: after.handlesFci,
     handlesFciChanged: before.handlesFci !== after.handlesFci,
+    handlesItar: after.handlesItar,
+    handlesItarChanged: before.handlesItar !== after.handlesItar,
+    handlesEar: after.handlesEar,
+    handlesEarChanged: before.handlesEar !== after.handlesEar,
     categoriesAdded: a.ids,
     categoriesRemoved: r.ids,
     categoryCount: after.categories.length,
@@ -496,6 +506,8 @@ export async function writeDataInventory(scope: ProgramScope, input: DataInvento
     const m = memoryOf(scope);
     m.data = {
       handlesFci: input.handlesFci,
+      handlesItar: input.handlesItar,
+      handlesEar: input.handlesEar,
       updatedAt: nextStamp(m.data?.updatedAt),
       updatedBy: who.actor.slice(0, 255),
       categories: new Map(input.categories.map((c) => [c.categoryId, new Map(c.tools.map((t) => [t.toolId, { ...t }] as const))] as const)),
@@ -518,12 +530,12 @@ export async function writeDataInventory(scope: ProgramScope, input: DataInvento
     const actor = who.actor.slice(0, 255);
     const userId = who.userId ? who.userId.slice(0, 128) : null;
     if (before.updatedAt === null) {
-      await q('INSERT INTO program_data_inventory (tenant_id, program_id, handles_fci, updated_by, updated_by_user_id) VALUES ($1, $2, $3, $4, $5)', [scope.tenantId, scope.programId, input.handlesFci, actor, userId]);
+      await q('INSERT INTO program_data_inventory (tenant_id, program_id, handles_fci, handles_itar, handles_ear, updated_by, updated_by_user_id) VALUES ($1, $2, $3, $4, $5, $6, $7)', [scope.tenantId, scope.programId, input.handlesFci, input.handlesItar, input.handlesEar, actor, userId]);
     } else {
       await q(
-        `UPDATE program_data_inventory SET handles_fci = $3, updated_by = $4, updated_by_user_id = $5, updated_at = GREATEST(NOW(), updated_at + interval '1 millisecond')
+        `UPDATE program_data_inventory SET handles_fci = $3, handles_itar = $4, handles_ear = $5, updated_by = $6, updated_by_user_id = $7, updated_at = GREATEST(NOW(), updated_at + interval '1 millisecond')
          WHERE tenant_id = $1 AND program_id = $2`,
-        [scope.tenantId, scope.programId, input.handlesFci, actor, userId]
+        [scope.tenantId, scope.programId, input.handlesFci, input.handlesItar, input.handlesEar, actor, userId]
       );
       await q('DELETE FROM program_cui_categories WHERE tenant_id = $1 AND program_id = $2', [scope.tenantId, scope.programId]); // the tool rows cascade
     }

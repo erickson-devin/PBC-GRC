@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useId } from 'react';
 import {
   Shield,
   Lock,
@@ -19,6 +19,7 @@ import { RoleBadge } from '../common/RoleBadge';
 import { AccountSettingsModal } from './AccountSettingsModal';
 import { ApiTokensModal } from './ApiTokensModal';
 import { VmRemediationModal } from '../telemetry/VmRemediationModal';
+import { useEscapeKey } from '../../hooks/useEscapeKey';
 
 export const UserProfileDropdown: React.FC = () => {
   const { currentUser, logout, lockSession } = useAuth();
@@ -38,6 +39,17 @@ export const UserProfileDropdown: React.FC = () => {
   const [isRemediationOpen, setIsRemediationOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  // Closes the menu and puts focus back on its button: a dialog opened from an item then returns focus there when it closes
+  const closeMenu = () => {
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  // Escape closes the menu (a dialog opened on top registers later, so Escape closes that first)
+  useEscapeKey(closeMenu, isOpen);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -55,14 +67,20 @@ export const UserProfileDropdown: React.FC = () => {
       <div className="relative" ref={menuRef}>
         {/* User Button */}
         <button
+          type="button"
+          ref={triggerRef}
           onClick={() => setIsOpen(prev => !prev)}
-          className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-750 border border-slate-700 hover:border-slate-600 transition-all text-left shadow-sm"
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? menuId : undefined}
+          className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-750 border border-slate-700 hover:border-slate-600 transition-all text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
           title="User Profile & Identity Session"
         >
           {/* Avatar */}
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-brand-600 to-indigo-600 flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-sm">
+          <div aria-hidden="true" className="w-7 h-7 rounded-lg bg-gradient-to-tr from-brand-600 to-indigo-600 flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-sm">
             {currentUser.name ? currentUser.name.charAt(0).toUpperCase() : 'U'}
           </div>
+
+          <span className="sr-only lg:hidden">Account menu</span>
 
           {/* User Email & Role */}
           <div className="hidden lg:block text-left max-w-[170px]">
@@ -78,12 +96,12 @@ export const UserProfileDropdown: React.FC = () => {
             </div>
           </div>
 
-          <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+          <ChevronDown aria-hidden="true" className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
         </button>
 
         {/* Dropdown Menu */}
         {isOpen && (
-          <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl z-50 overflow-hidden animate-fadeIn">
+          <div id={menuId} className="absolute right-0 mt-2 w-72 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl z-50 overflow-hidden animate-fadeIn">
             {/* Header: User & Tenant Summary */}
             <div className="p-3.5 border-b border-slate-800 bg-slate-950/70">
               <p className="text-xs font-bold text-white flex items-center justify-between">
@@ -109,28 +127,30 @@ export const UserProfileDropdown: React.FC = () => {
             <div className="p-1.5 space-y-0.5">
               {/* Programs: the programs page (the header's switcher changes the active one) */}
               <button
+                type="button"
                 onClick={() => {
-                  setIsOpen(false);
+                  closeMenu();
                   if (typeof window !== 'undefined') {
                     window.location.hash = 'programs';
                   }
                 }}
                 className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
               >
-                <Layers className="w-4 h-4 text-slate-400" />
+                <Layers aria-hidden="true" className="w-4 h-4 text-slate-400" />
                 <span>Programs…</span>
               </button>
 
               {/* Team & Role Permissions (Tenant Owner / Admin) */}
               {canManageTenant && (
                 <button
+                  type="button"
                   onClick={() => {
-                    setIsOpen(false);
+                    closeMenu();
                     setIsTeamModalOpen(true);
                   }}
                   className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-purple-300 hover:text-white hover:bg-purple-950/40 flex items-center gap-2.5 transition-colors"
                 >
-                  <Users className="w-4 h-4 text-purple-400" />
+                  <Users aria-hidden="true" className="w-4 h-4 text-purple-400" />
                   <span>Team & Role Permissions</span>
                 </button>
               )}
@@ -138,35 +158,38 @@ export const UserProfileDropdown: React.FC = () => {
               {/* Super Admin Console (Pitch Black Cyber Operators) */}
               {isSuperAdmin && (
                 <button
+                  type="button"
                   onClick={() => {
-                    setIsOpen(false);
+                    closeMenu();
                     if (typeof window !== 'undefined') {
                       window.location.hash = 'admin';
                     }
                   }}
                   className="w-full px-3 py-2 rounded-xl text-left text-xs font-bold text-amber-300 hover:text-amber-200 hover:bg-amber-950/40 flex items-center gap-2.5 transition-colors"
                 >
-                  <Shield className="w-4 h-4 text-amber-400" />
+                  <Shield aria-hidden="true" className="w-4 h-4 text-amber-400" />
                   <span>Super Admin Console</span>
                 </button>
               )}
 
               {/* Account Settings */}
               <button
+                type="button"
                 onClick={() => {
-                  setIsOpen(false);
+                  closeMenu();
                   setIsAccountModalOpen(true);
                 }}
                 className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
               >
-                <Settings className="w-4 h-4 text-slate-400" />
+                <Settings aria-hidden="true" className="w-4 h-4 text-slate-400" />
                 <span>Account Settings</span>
               </button>
 
               {/* API Keys / Tokens */}
               <button
+                type="button"
                 onClick={() => {
-                  setIsOpen(false);
+                  closeMenu();
                   setIsTokensModalOpen(true);
                 }}
                 className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
@@ -178,8 +201,9 @@ export const UserProfileDropdown: React.FC = () => {
               {/* Vulnerability remediation policy and risk decisions (server-backed organizations only) */}
               {currentTenant.serverBacked && (
                 <button
+                  type="button"
                   onClick={() => {
-                    setIsOpen(false);
+                    closeMenu();
                     setIsRemediationOpen(true);
                   }}
                   className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
@@ -201,12 +225,12 @@ export const UserProfileDropdown: React.FC = () => {
               <div role="group" aria-labelledby="simulate-role-label" className="grid grid-cols-2 gap-1">
                 {SIMULATED_ROLES.map(role => (
                   <button
-                    key={role}
                     type="button"
+                    key={role}
                     aria-pressed={currentRole === role}
                     onClick={() => {
                       switchUserRole(role);
-                      setIsOpen(false);
+                      closeMenu();
                     }}
                     className={`px-2 py-1 rounded-lg text-xs font-bold transition-colors ${
                       currentRole === role
@@ -223,15 +247,16 @@ export const UserProfileDropdown: React.FC = () => {
 
             {/* Sign Out */}
             <div className="p-1.5 border-t border-slate-800 bg-slate-950/80">
-              <button type="button" onClick={() => { setIsOpen(false); void lockSession('idle'); }} className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-2.5 transition-colors"><Lock className="w-4 h-4 text-slate-400" aria-hidden="true" /><span>Lock now</span></button>
+              <button type="button" onClick={() => { closeMenu(); void lockSession('idle'); }} className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-2.5 transition-colors"><Lock className="w-4 h-4 text-slate-400" aria-hidden="true" /><span>Lock now</span></button>
               <button
+                type="button"
                 onClick={async () => {
-                  setIsOpen(false);
+                  closeMenu();
                   await logout();
                 }}
                 className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-950/30 flex items-center gap-2.5 transition-colors"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut aria-hidden="true" className="w-4 h-4" />
                 <span>Sign Out of Enclave</span>
               </button>
             </div>

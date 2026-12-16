@@ -164,7 +164,9 @@ def test_success_is_exit_0_and_sends_the_validated_bytes(monkeypatch):
     assert len(sent) == 1 and validate_payload(json.loads(sent[0])) is None
 
 
-BIG = {"agent_id": "999", "rows": [
+# Not a short number: "999" also turns up as the milliseconds of a log timestamp, which made these checks fail about one run in a thousand
+BIG_ID = "agent-over-limit"
+BIG = {"agent_id": BIG_ID, "rows": [
     {"vuln_id": f"CVE-2024-{i:04d}", "severity": "Low"} for i in range(1, 5002)
 ]}
 
@@ -175,8 +177,8 @@ def test_partial_export_is_exit_7_with_a_count_only(monkeypatch, caplog):
     monkeypatch.setattr(cli, "read_hosts", lambda cfg: RAW + [BIG])
     monkeypatch.setattr(cli, "IngestClient", lambda *a, **k: type("C", (), {"send_all": lambda self, b, m: []})())
     code, out, err = run([], ENV)
-    assert code == 7 and "999" not in err and "1 host(s) skipped" in err and "--skipped-report" in err
-    assert "999" not in caplog.text and "1 host(s) skipped whole" in caplog.text
+    assert code == 7 and BIG_ID not in err and "1 host(s) skipped" in err and "--skipped-report" in err
+    assert BIG_ID not in caplog.text and "1 host(s) skipped whole" in caplog.text
     assert out == ""
 
 
@@ -185,8 +187,8 @@ def test_skipped_report_holds_the_agent_ids_owner_only(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "IngestClient", lambda *a, **k: type("C", (), {"send_all": lambda self, b, m: []})())
     report = tmp_path / "skipped.txt"
     code, _, err = run(["--skipped-report", str(report)], ENV)
-    assert code == 7 and "999" not in err and str(report) in err
-    assert report.read_text(encoding="utf-8") == "999\n"
+    assert code == 7 and BIG_ID not in err and str(report) in err
+    assert report.read_text(encoding="utf-8") == f"{BIG_ID}\n"
     if sys.platform != "win32":
         assert stat.S_IMODE(report.stat().st_mode) == 0o600
     # a complete export writes no report
@@ -198,7 +200,7 @@ def test_skipped_report_holds_the_agent_ids_owner_only(monkeypatch, tmp_path):
 def test_dry_run_skipped_hosts_is_a_count_for_wazuh(monkeypatch):
     monkeypatch.setattr(cli, "read_hosts", lambda cfg: RAW + [BIG])
     code, out, _ = run(["--dry-run"], ENV)
-    assert code == 0 and json.loads(out)["skipped_hosts"] == 1 and "999" not in out
+    assert code == 0 and json.loads(out)["skipped_hosts"] == 1 and BIG_ID not in out
 
 
 def test_unexpected_error_is_exit_1_one_line(monkeypatch):

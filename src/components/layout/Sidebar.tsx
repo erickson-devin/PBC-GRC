@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import {
   LayoutDashboard,
   CheckSquare,
@@ -12,7 +12,6 @@ import {
   ExternalLink,
   Server,
   Boxes,
-  ClipboardList,
   Package,
   Settings,
   Lock,
@@ -23,6 +22,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAssessment, NavigationTab } from '../../context/AssessmentContext';
+import { useProgramSummary } from '../../hooks/useProgramSummary';
+import { sidebarRegisterStatus, type SidebarRegisterStatus } from '../../data/sidebarRegisterView';
 import { useTenant } from '../../context/TenantContext';
 import { FRAMEWORK_REGISTRY } from '../../data/frameworks';
 import { frameworkGuidance } from '../../data/frameworkGuidance';
@@ -58,18 +59,24 @@ const SidebarBadge: React.FC<SidebarBadgeProps> = ({ children, variant = 'neutra
 );
 
 // ─── Sidebar navigation item types ─────────────────────────────────────────
+type SidebarIcon = React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
+
 interface NavItem {
   id: NavigationTab;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: SidebarIcon;
   badge?: string | number;
   badgeVariant?: BadgeVariant;
+  /** Other tabs this entry is the current one for (Deliverables: the POA&M view that deep links open) */
+  activeFor?: readonly NavigationTab[];
+  /** The register's count and one-line status from the program summary (#358); absent while it is not loaded */
+  register?: SidebarRegisterStatus;
 }
 
 interface ExternalNavItem {
   kind: 'external';
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: SidebarIcon;
   href: string;
   badge?: string;
   badgeVariant?: BadgeVariant;
@@ -101,6 +108,10 @@ export const Sidebar: React.FC = () => {
     hasActiveProgram: !!activeProgram,
     gate: programGate({ programsStatus, programs, canManagePrograms }),
   });
+  const navId = useId();
+  // Counts per register (#358): read from the summary the journey bar and the dashboard load; the sidebar never asks the server itself
+  const summaryState = useProgramSummary({ passive: true });
+  const registers = sidebarRegisterStatus(summaryState.summary, { ready: summaryState.status === 'ready', inProgram: chrome === 'program' });
 
   const totalControls = frameworkControls.length || metrics.totalControls || 17;
   const guidance = frameworkGuidance(activeFramework);
@@ -146,6 +157,7 @@ export const Sidebar: React.FC = () => {
           id: 'tools',
           label: 'Tools & Services',
           icon: Boxes,
+          register: registers.tools,
         },
       ],
     },
@@ -176,6 +188,7 @@ export const Sidebar: React.FC = () => {
           id: 'documents',
           label: 'Document Register',
           icon: LibraryBig,
+          register: registers.documents,
         },
         {
           id: 'policies',
@@ -196,14 +209,10 @@ export const Sidebar: React.FC = () => {
           ? [{ id: 'sspimport' as const, label: 'SSP Import', icon: FileUp }]
           : []),
         {
-          id: 'poam',
-          label: 'Plan of Action & Milestones (POA&M)',
-          icon: ClipboardList,
-        },
-        {
           id: 'export',
-          label: 'Export Audit Package',
+          label: 'Deliverables',
           icon: Package,
+          activeFor: ['poam'],
         },
       ],
     },
@@ -216,6 +225,7 @@ export const Sidebar: React.FC = () => {
           icon: Users,
           badge: roleShortLabel(currentRole),
           badgeVariant: 'accent',
+          register: registers.rbac,
         },
         {
           id: 'audit_logs',
@@ -245,8 +255,8 @@ export const Sidebar: React.FC = () => {
   const isExternal = (item: SidebarItem): item is ExternalNavItem =>
     (item as ExternalNavItem).kind === 'external';
 
-  const isActiveTab = (tabId: NavigationTab): boolean =>
-    activeTab === tabId;
+  const isActiveItem = (item: NavItem): boolean =>
+    activeTab === item.id || (item.activeFor?.includes(activeTab) ?? false);
 
   const handleExternalClick = (href: string) => {
     window.open(href, '_blank', 'noopener,noreferrer');
@@ -254,10 +264,10 @@ export const Sidebar: React.FC = () => {
 
   // ── Render ──────────────────────────────────────────────────────────────
   return (
-    <aside className="no-print w-full md:w-64 bg-slate-900/60 border-r border-slate-800 flex flex-col justify-between p-4 shrink-0">
+    <aside className="no-print w-full md:w-64 bg-slate-900/60 border-r border-slate-800 flex flex-col justify-between p-4 shrink-0 md:sticky md:top-[var(--app-header-h,4.25rem)] md:self-start md:h-[calc(100vh_-_var(--app-header-h,4.25rem))] md:overflow-y-auto md:overscroll-contain">
       <div className="space-y-6">
         {/* Top Branding Block */}
-        <button type="button" 
+        <button type="button"
           onClick={() => setActiveTab('dashboard')}
           className="w-full text-left px-2 py-1.5 cursor-pointer group flex items-center gap-3 border-b border-slate-800/80 pb-4"
         >
@@ -272,80 +282,103 @@ export const Sidebar: React.FC = () => {
           </div>
         </button>
 
-        {/* Dynamic Navigation Sections */}
-        {sections.map((section) => (
-          <div key={section.title}>
-            <p className="text-xs font-semibold tracking-wider text-slate-400 uppercase px-3 mb-2">
-              {section.title}
-            </p>
-            <nav className="space-y-1">
-              {section.items.map((item) => {
-                if (isExternal(item)) {
-                  // ── External Link (opens in new tab) ──
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.label}
-                      type="button"
-                      aria-label={`${item.label} (opens in a new tab)`}
-                      onClick={() => handleExternalClick(item.href)}
-                      className="w-full flex items-center justify-between min-h-[36px] px-3 py-1.5 rounded-xl font-medium text-sm text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent transition-all text-left group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <Icon className="w-4 h-4 text-slate-400 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                        <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-cyan-400 transition-colors" />
-                      </div>
-                    </button>
-                  );
-                }
+        {/* Navigation: one landmark, a labelled group per section */}
+        <nav aria-label="Main" className="space-y-6">
+          {sections.map((section, sectionIndex) => {
+            const headingId = `${navId}-section-${sectionIndex}`;
+            return (
+              <div key={section.title} role="group" aria-labelledby={headingId}>
+                <p id={headingId} className="text-xs font-semibold tracking-wider text-slate-400 uppercase px-3 mb-2">
+                  {section.title}
+                </p>
+                <div className="space-y-1">
+                  {section.items.map((item) => {
+                    if (isExternal(item)) {
+                      // ── External Link (opens in new tab) ──
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          type="button"
+                          key={item.label}
+                          aria-label={`${item.label} (opens in a new tab)`}
+                          onClick={() => handleExternalClick(item.href)}
+                          className="w-full flex items-center justify-between min-h-[36px] px-3 py-1.5 rounded-xl font-medium text-sm text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent transition-all text-left group"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Icon className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{item.label}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                            <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-cyan-400 transition-colors" aria-hidden="true" />
+                          </div>
+                        </button>
+                      );
+                    }
 
-                // ── Internal Tab Navigation ──
-                const navItem = item as NavItem;
-                const Icon = navItem.icon;
-                const isActive = isActiveTab(navItem.id);
+                    // ── Internal Tab Navigation ──
+                    const navItem = item as NavItem;
+                    const Icon = navItem.icon;
+                    const isActive = isActiveItem(navItem);
+                    const register = navItem.register;
 
-                return (
-                  <button
-                    key={navItem.id}
-                    onClick={() => setActiveTab(navItem.id)}
-                    className={`w-full flex items-center justify-between min-h-[36px] px-3 py-1.5 rounded-xl font-medium text-sm transition-all text-left ${
-                      isActive
-                        ? 'bg-brand-600/15 text-brand-400 border border-brand-500/30 shadow-sm shadow-brand-500/10'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-brand-400' : 'text-slate-400'}`} />
-                      <span className="truncate">{navItem.label}</span>
-                    </div>
-                    {navItem.badge !== undefined && (
-                      <div className="shrink-0 ml-2">
-                        <SidebarBadge variant={navItem.badgeVariant}>
-                          {navItem.badge}
-                        </SidebarBadge>
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-        ))}
+                    return (
+                      <button
+                        type="button"
+                        key={navItem.id}
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => { if (!isActive) setActiveTab(navItem.id); }}
+                        className={`w-full flex items-center justify-between min-h-[36px] px-3 py-1.5 rounded-xl font-medium text-sm transition-all text-left ${
+                          isActive
+                            ? 'bg-brand-600/15 text-brand-400 border border-brand-500/30 shadow-sm shadow-brand-500/10'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-brand-400' : 'text-slate-400'}`} aria-hidden="true" />
+                          <span className="min-w-0 flex flex-col">
+                            <span className="truncate">{navItem.label}</span>
+                            {register && (
+                              <span className={`text-xs font-normal leading-snug ${register.attention ? 'text-amber-300' : 'text-slate-400'}`}>
+                                <span className="sr-only">, </span>{register.status}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        {register && register.count !== null ? (
+                          <div className="shrink-0 ml-2">
+                            <SidebarBadge>
+                              <span aria-hidden="true">{register.count}</span>
+                              <span className="sr-only">, {register.countText}</span>
+                            </SidebarBadge>
+                          </div>
+                        ) : navItem.badge !== undefined && (
+                          <div className="shrink-0 ml-2">
+                            <SidebarBadge variant={navItem.badgeVariant}>
+                              {navItem.badge}
+                            </SidebarBadge>
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
 
         {/* Super Admin Operator Access */}
         {isSuperAdmin && (
           <div>
             <button
+              type="button"
               onClick={() => {
                 if (typeof window !== 'undefined') window.location.hash = 'admin';
               }}
               className="w-full flex items-center justify-between min-h-[36px] px-3 py-1.5 rounded-xl font-bold text-xs text-amber-300 hover:text-amber-200 hover:bg-amber-950/40 border border-amber-500/30 transition-all text-left shadow-sm"
             >
               <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-amber-400" />
+                <ShieldCheck className="w-4 h-4 text-amber-400" aria-hidden="true" />
                 <span>Super Admin Portal</span>
               </div>
               <span className="inline-flex items-center justify-center shrink-0 rounded-full px-2.5 py-0.5 text-xs uppercase font-mono tracking-tight leading-none whitespace-nowrap bg-amber-500/20 text-amber-300 border border-amber-500/30">

@@ -27,9 +27,10 @@ export interface UseProgramSummary {
 /**
  * The active program's summary (GET /program-summary), shared by every screen that shows it (the journey bar, the dashboard): one request per program,
  * held in memory only. It refreshes when the register, the program's boundary or documents change, when the member list changes and when the tab changes
- * (which covers sign-offs and POA&M saves made on another tab).
+ * (which covers sign-offs and POA&M saves made on another tab). `passive` (the sidebar): reads what the shared store holds without asking the server, so a
+ * screen without the journey bar or the dashboard still requests nothing; those keep it fresh.
  */
-export function useProgramSummary(): UseProgramSummary {
+export function useProgramSummary({ passive = false }: { passive?: boolean } = {}): UseProgramSummary {
   const { currentTenant, activeProgram, programsStatus, teamMembers } = useTenant();
   const { activeTab } = useAssessment();
   const tenantId = currentTenant.id;
@@ -41,15 +42,15 @@ export function useProgramSummary(): UseProgramSummary {
   const entry = useSyncExternalStore(subscribeProgramSummary, getSnapshot, getSnapshot);
 
   useEffect(() => {
-    if (!live || !programId) return undefined;
+    if (!live || !programId || passive) return undefined;
     return watchProgramSummary(tenantId, programId);
-  }, [live, tenantId, programId]);
+  }, [live, tenantId, programId, passive]);
 
   // People and the tab: no notification exists for member changes, sign-offs or POA&M saves, so these ask again (the first run is the load above)
   const members = teamMembers[tenantId];
   const seen = useRef<{ scope: string; members: unknown; tab: string } | null>(null);
   useEffect(() => {
-    if (!live || !programId) {
+    if (!live || !programId || passive) {
       seen.current = null;
       return;
     }
@@ -57,7 +58,7 @@ export function useProgramSummary(): UseProgramSummary {
     const prev = seen.current;
     seen.current = { scope, members, tab: activeTab };
     if (prev && prev.scope === scope && (prev.members !== members || prev.tab !== activeTab)) invalidateProgramSummary(tenantId, programId);
-  }, [live, tenantId, programId, members, activeTab]);
+  }, [live, tenantId, programId, members, activeTab, passive]);
 
   const reload = useCallback(async (): Promise<void> => {
     if (!live || !programId) return;

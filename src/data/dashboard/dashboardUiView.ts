@@ -58,3 +58,20 @@ export function utcToday(nowMs: number): string {
 export function heroBarLabel(m: { met: number; inProgress: number; notMet: number; notStarted: number; total: number }): string {
   return `${m.met} met, ${m.inProgress} in progress, ${m.notMet} not met, ${m.notStarted} not started, of ${m.total} controls`;
 }
+
+/**
+ * The dashboard's evidence card (#357): where the files are kept and how many carry a SHA-256 digest recorded at upload. It never says a file was
+ * checked or how long it is kept: nothing on this screen checks either. The status is the notes status (the evidence list arrives with the controls).
+ */
+export function evidenceVaultCardView(
+  items: readonly { fileHash?: string }[],
+  status: 'browser' | 'loading' | 'loaded' | 'unavailable',
+  serverBacked: boolean
+): { storage: string; digest: string; count: string } {
+  const storage = serverBacked ? "This server's disk" : 'This browser only';
+  if (status === 'loading') return { storage, digest: 'Loading…', count: 'Loading…' };
+  if (status === 'unavailable') return { storage, digest: 'Not loaded from the server', count: 'Not loaded' };
+  if (items.length === 0) return { storage, digest: 'No evidence yet', count: '0' };
+  const recorded = items.filter((i) => typeof i.fileHash === 'string' && i.fileHash.trim() !== '').length;
+  return { storage, digest: `${recorded} of ${items.length} ${items.length === 1 ? 'has' : 'have'} a recorded SHA-256`, count: String(items.length) };
+}

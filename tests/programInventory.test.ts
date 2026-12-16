@@ -85,6 +85,10 @@ function pureTests() {
   assert(validateToolControlsInput({ controls: [{ controlId: 'AC.L2-3.1.1', evidenceSource: true }], expectedControlIds: [] }).ok && !validateToolControlsInput({ controls: [{ controlId: 'a b', evidenceSource: true }], expectedControlIds: [] }).ok && !validateToolControlsInput({ controls: [{ controlId: 'AC-1', evidenceSource: 1 }], expectedControlIds: [] }).ok && !validateToolControlsInput({ controls: [], expectedControlIds: ['AC-1', 'AC-1'] }).ok && !validateToolControlsInput({ controls: [] }).ok, 'PI-V6 control links: shape, ids, booleans, duplicates and the expected set');
   assert(validateToolIdChange({ add: ['a'] }).ok && !validateToolIdChange({}).ok && !validateToolIdChange({ add: ['a'], remove: ['a'] }).ok && !validateToolIdChange({ add: ['a'], force: 'yes' }).ok && !validateToolIdChange({ add: ['a', 'a'] }).ok, 'PI-V7 boundary change: deltas, not empty, no id in both, force is a boolean');
   assert(validateVendorDocumentInput({ vendorId: 'v', evidenceId: 'e', docKind: 'CRM' }).ok && !validateVendorDocumentInput({ vendorId: 'v', evidenceId: 'e', docKind: 'XYZ' }).ok && !validateVendorDocumentInput({ vendorId: 'v' }).ok, 'PI-V8 vendor document: ids and a known kind');
+  const flagOk = (extra: Record<string, unknown>) => validateDataInventoryInput({ handlesFci: null, categories: [], ...extra }, known, new Set());
+  const noFlags = flagOk({});
+  const bothFlags = flagOk({ handlesItar: true, handlesEar: false });
+  assert(noFlags.ok && noFlags.value.handlesItar === null && noFlags.value.handlesEar === null && bothFlags.ok && bothFlags.value.handlesItar === true && bothFlags.value.handlesEar === false && !flagOk({ handlesItar: 'yes' }).ok && !flagOk({ handlesEar: 1 }).ok, 'PI-V9 handlesItar and handlesEar are optional (absent = null): true, false or null, anything else is refused');
 }
 
 async function apiTests() {
@@ -163,7 +167,7 @@ async function apiTests() {
 
   origLog('\n--- Data inventory ---');
   const fresh = await in1('GET', '/data-inventory');
-  assert(fresh.status === 200 && JSON.stringify(fresh.body) === JSON.stringify({ handlesFci: null, categories: [], updatedAt: null, updatedBy: null }), 'PI9 a fresh GET -> {handlesFci:null, categories:[], updatedAt:null}', fresh.body);
+  assert(fresh.status === 200 && JSON.stringify(fresh.body) === JSON.stringify({ handlesFci: null, handlesItar: null, handlesEar: null, categories: [], updatedAt: null, updatedBy: null }), 'PI9 a fresh GET -> {handlesFci:null, handlesItar:null, handlesEar:null, categories:[], updatedAt:null}', fresh.body);
   const row = { toolId: A.id, stores: true, processes: false, transmits: false };
   const pi9 = await in1('PUT', '/data-inventory', { handlesFci: true, categories: [{ categoryId: cat, tools: [row] }], expectedUpdatedAt: null });
   assert(pi9.status === 200 && pi9.body?.changed === true && pi9.body?.handlesFci === true && pi9.body?.categories[0]?.categoryId === cat && pi9.body?.categories[0]?.tools[0]?.toolId === A.id && typeof pi9.body?.updatedAt === 'string', 'PI9 PUT with expectedUpdatedAt null -> 200 and the stored record', pi9.body);
@@ -185,6 +189,15 @@ async function apiTests() {
   assert(cleared.status === 200 && cleared.body?.changed === true && cleared.body?.handlesFci === false && cleared.body?.categories.length === 0, 'a whole replace can clear the categories');
   const refill = await in1('PUT', '/data-inventory', { handlesFci: true, categories: [{ categoryId: cat, tools: [row] }], expectedUpdatedAt: cleared.body?.updatedAt });
   assert(refill.status === 200 && (await in2('GET', '/data-inventory')).body?.updatedAt === null, 'the data inventory of P1 is invisible in P2');
+  const withCat = [{ categoryId: cat, tools: [row] }];
+  const itarPut = await in1('PUT', '/data-inventory', { handlesFci: true, handlesItar: true, handlesEar: false, categories: withCat, expectedUpdatedAt: refill.body?.updatedAt });
+  assert(itarPut.status === 200 && itarPut.body?.changed === true && itarPut.body?.handlesItar === true && itarPut.body?.handlesEar === false && itarPut.body?.categories.length === 1, 'PI9c PUT with handlesItar true and handlesEar false -> 200, changed, both stored', itarPut.body);
+  const itarGet = (await in1('GET', '/data-inventory')).body;
+  assert(itarGet?.handlesItar === true && itarGet?.handlesEar === false, 'PI9c a GET returns the same ITAR and EAR answers');
+  const itarSame = await in1('PUT', '/data-inventory', { handlesFci: true, handlesItar: true, handlesEar: false, categories: withCat, expectedUpdatedAt: itarPut.body?.updatedAt });
+  assert(itarSame.status === 200 && itarSame.body?.changed === false && itarSame.body?.updatedAt === itarPut.body?.updatedAt, 'PI9c the same answers with the new stamp -> changed false, the stamp stays');
+  const itarBare = await in1('PUT', '/data-inventory', { handlesFci: true, categories: withCat, expectedUpdatedAt: itarPut.body?.updatedAt });
+  assert(itarBare.status === 200 && itarBare.body?.changed === true && itarBare.body?.handlesItar === null && itarBare.body?.handlesEar === null, 'PI9c a PUT without handlesItar and handlesEar saves null for both', itarBare.body);
 
   origLog('\n--- Roles and an archived program ---');
   const inV = pi(P1, viewer);
@@ -230,6 +243,8 @@ async function apiTests() {
   const actions = new Set(events.map((e) => e.action));
   assert(['tools_changed', 'controls_changed', 'data_inventory_changed', 'vendor_document_linked', 'vendor_document_unlinked'].every((a) => actions.has(a)) && events[0].createdAt >= events[events.length - 1].createdAt, 'the history has boundary, link, data-inventory and document events, newest first', [...actions]);
   const di = events.find((e) => e.action === 'data_inventory_changed');
+  const diItar = events.find((e) => e.action === 'data_inventory_changed' && e.detail.handlesItar === true);
+  assert(typeof di?.detail.handlesItarChanged === 'boolean' && diItar?.detail.handlesItarChanged === true && diItar?.detail.handlesEar === false && diItar?.detail.handlesEarChanged === true, 'PI9c a data-inventory event holds the ITAR and EAR answers and whether each changed (booleans only)');
   assert(di?.detail.categoryCount === 1 && di?.detail.toolRowCount === 1 && (typeof di?.detail.handlesFci === 'boolean') && !JSON.stringify(events).includes('MARK'), 'a data-inventory event holds counts and flags, and nothing in the history holds a name');
   const forced = events.find((e) => e.action === 'tools_changed' && e.detail.forced === true);
   assert(forced?.detail.linksRemoved === 2 && forced?.detail.removed.length === 1, 'the forced removal is recorded with its link count');
