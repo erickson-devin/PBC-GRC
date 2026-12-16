@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import fs from 'fs';
 import path from 'path';
 import {
+  evidenceVaultCardView,
   GOAL_RANGE_TEXT,
   goalGapText,
   heroBarLabel,
@@ -175,7 +176,7 @@ console.log('\n--- DU8: source rules ---');
   assert(co.includes('<SprsGoalCard') && co.includes('<PoamTargetCard') && co.includes('<DomainStatusChart'), 'DU8 the dashboard mounts the three');
   assert(co.indexOf('<DomainStatusChart') < co.indexOf('<DomainCards />'), 'DU8 the chart comes before the domain cards');
   assert(co.includes('role="img" aria-label={heroBarLabel('), 'DU8 the hero bar has a text alternative');
-  assert(co.includes("const showSprs = activeFramework === 'CMMC_L2'") && co.includes('useStorageConfig(currentTenant)'), 'DU8 the existing pins are intact');
+  assert(co.includes("const showSprs = activeFramework === 'CMMC_L2'") && !co.includes('useStorageConfig'), 'DU8 the existing pins are intact; the dashboard no longer reads the storage config (#357)');
   assert(co.includes('{sprsResult && (') && co.includes('canEditGoal={serverBacked && canManagePrograms && !!activeProgram && !activeProgram.archived}'), 'DU8 the goal is for a CMMC Level 2 score and for write roles on an open program');
   const files: [string, string][] = [
     ['SprsGoalCard.tsx', read('src', 'components', 'dashboard', 'SprsGoalCard.tsx')],
@@ -188,6 +189,18 @@ console.log('\n--- DU8: source rules ---');
   for (const [n, s] of files) assert(!/\b(localStorage|sessionStorage|console\.|dangerouslySetInnerHTML|alert\()/.test(s) && !/javascript:/.test(s), `DU8 ${n} has no storage, console, alert or raw HTML`);
   assert(!/from 'react'|\/services\/|\/context\//.test(files[3][1]), 'DU8 dashboardUiView.ts imports nothing from react, services or context');
   assert(!/<form/.test(files[0][1]) && files[0][1].includes("e.key === 'Escape'") && files[0][1].includes('e.preventDefault()'), 'DU8 the goal editor is no form and Escape only cancels it');
+}
+
+console.log('\n--- DU9: evidence card (#357) ---');
+{
+  const j = JSON.stringify;
+  assert(j(evidenceVaultCardView([], 'loading', true)) === j({ storage: "This server's disk", digest: 'Loading…', count: 'Loading…' }), 'DU9a loading');
+  assert(j(evidenceVaultCardView([], 'unavailable', true)) === j({ storage: "This server's disk", digest: 'Not loaded from the server', count: 'Not loaded' }), 'DU9b unavailable');
+  assert(j(evidenceVaultCardView([], 'loaded', true)) === j({ storage: "This server's disk", digest: 'No evidence yet', count: '0' }), 'DU9c none yet');
+  assert(j(evidenceVaultCardView([{ fileHash: 'a'.repeat(64) }, {}, { fileHash: '  ' }], 'browser', false)) === j({ storage: 'This browser only', digest: '1 of 3 have a recorded SHA-256', count: '3' }), 'DU9d counts only recorded digests');
+  assert(evidenceVaultCardView([{ fileHash: 'b'.repeat(64) }], 'loaded', true).digest === '1 of 1 has a recorded SHA-256', 'DU9e singular');
+  const co = read('src', 'components', 'dashboard', 'ComplianceOverview.tsx');
+  assert(co.includes('evidenceVaultCardView(state.evidenceIndex, notesStatus, serverBacked)') && !['SHA-256 Validated', '3-Year', 'Verified Files', 'Air-Gapped Enclave', 'DFARS 252.204-7012', 'Files are stored on this server'].some((t) => co.includes(t)), 'DU9f the card shows real values only');
 }
 
 console.log('\n================================================================');

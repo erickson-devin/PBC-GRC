@@ -70,7 +70,7 @@ assert(mayFetchStorageConfig({ ...gate, tenantId: undefined }) === false, 'nothi
 const readSrc = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8').replace(/\r\n/g, '\n');
 const hookSrc = readSrc('src/hooks/useStorageConfig.ts');
 assert(hookSrc.includes('mayFetchStorageConfig(') && hookSrc.includes("tenantSync.status === 'synced'"), 'the hook gates on the shared rule and the tenant sync status');
-assert(readSrc('src/components/dashboard/ComplianceOverview.tsx').includes('useStorageConfig(currentTenant)') && readSrc('src/components/matrix/InspectDocumentModal.tsx').includes('useStorageConfig(currentTenant)'), 'both screens pass the whole tenant, not just its id');
+assert(!readSrc('src/components/dashboard/ComplianceOverview.tsx').includes('useStorageConfig') && readSrc('src/components/matrix/InspectDocumentModal.tsx').includes('useStorageConfig(currentTenant)'), 'the control dialog passes the whole tenant; the dashboard no longer reads the storage config (#357)');
 
 (async () => {
   console.log('\n--- getStorageInfo / fetchStorageConfig send the session reference they are given ---');

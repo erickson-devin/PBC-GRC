@@ -9,9 +9,9 @@ import {
   Building2,
   Lock,
   Target,
-  ShieldCheck,
   Database,
   ExternalLink,
+  Hash,
   HardDrive,
 } from 'lucide-react';
 import { useAssessment } from '../../context/AssessmentContext';
@@ -21,7 +21,6 @@ import { frameworkGuidance } from '../../data/frameworkGuidance';
 import { calculateSprsScore, formatSprsScore } from '../../data/reports/sprsCompiler';
 import { remediationPriorities } from '../../data/reports/remediationPriority';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
-import { useStorageConfig } from '../../hooks/useStorageConfig';
 import { DomainCards } from './DomainCards';
 import { SprsGoalCard } from './SprsGoalCard';
 import { PoamTargetCard } from './PoamTargetCard';
@@ -31,7 +30,7 @@ import { domainChartRows, domainChartSummary } from '../../data/dashboard/domain
 import { objectiveInheritanceBreakdown } from '../../data/dashboard/inheritanceBreakdown';
 import { inheritanceView } from '../../data/dashboard/inheritanceView';
 import { poamTargetSummary } from '../../data/dashboard/poamTarget';
-import { heroBarLabel, utcToday } from '../../data/dashboard/dashboardUiView';
+import { evidenceVaultCardView, heroBarLabel, utcToday } from '../../data/dashboard/dashboardUiView';
 import { LegacyTenantNotice } from '../common/LegacyTenantNotice';
 import { ROLE_LABELS } from '../../utils/roles';
 import { SspGateBanner } from './SspGateBanner';
@@ -43,15 +42,15 @@ import { refusedMetControls } from '../../data/cmmcGuide/controlStatusGuard';
 import { metMismatchesInView, metMismatchOverviewText } from '../../data/cmmcGuide/controlStatusView';
 
 export const ComplianceOverview: React.FC = () => {
-  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, setSelectedStatusFilter, setSelectedResponsibilityFilter, objectivesReady, notesEditable, getObjectivesForControl } = useAssessment();
+  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, setSelectedStatusFilter, setSelectedResponsibilityFilter, objectivesReady, notesEditable, getObjectivesForControl, notesStatus } = useAssessment();
   const { currentTenant, canEdit, currentRole, activeFramework, activeProgram, canManagePrograms, updateProgram } = useTenant();
-  const storageConfig = useStorageConfig(currentTenant);
   const catalogUpdate = useCatalogUpdateChanges();
 
   const frameworkTitle = getFrameworkTitle(activeFramework);
   const guidance = frameworkGuidance(activeFramework);
   const summary = useProgramSummary();
   const serverBacked = Boolean(currentTenant.serverBacked);
+  const evidenceCard = evidenceVaultCardView(state.evidenceIndex, notesStatus, serverBacked);
   const totalCount = metrics.totalControls || frameworkControls.length || 1;
 
   // Real-time CMMC L2 SPRS score (-203 to +110)
@@ -428,88 +427,63 @@ export const ComplianceOverview: React.FC = () => {
           </div>
         </div>
 
-        {/* Widget 2: Evidence Vault & Artifact Health */}
-        {(() => {
-          const storageProvider = storageConfig.provider;
-          const isLocal = storageProvider === 'local';
-
-          return (
-            <div className="stitch-card p-6 shadow-xl flex flex-col justify-between border-slate-800 hover:border-cyan-500/30 transition-all">
-              <div>
-                <div className="flex items-center justify-between gap-3 mb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center">
-                      <Database className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-white tracking-tight">Evidence Vault & Artifact Health</h3>
-                      <p className="text-xs text-slate-400">
-                        {isLocal
-                          ? 'Air-gapped enclave local storage posture & cryptographic integrity'
-                          : 'Cryptographic audit integrity and cloud storage posture'}
-                      </p>
-                    </div>
-                  </div>
-                  {isLocal ? (
-                    <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold bg-cyan-950/90 text-cyan-300 border border-cyan-500/50 flex items-center gap-1.5 shadow-sm shadow-cyan-950/40">
-                      <HardDrive className="w-3 h-3 text-cyan-400" />
-                      LOCAL ENCLAVE STORAGE
-                    </span>
-                  ) : (
-                    <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                      {state.evidenceIndex.length} VAULT FILES
-                    </span>
-                  )}
+        {/* Widget 2: Evidence Vault: where the files are and what is recorded about them, nothing this screen does not check (#357) */}
+        <div className="stitch-card p-6 shadow-xl flex flex-col justify-between border-slate-800 hover:border-cyan-500/30 transition-all">
+          <div>
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center">
+                  <Database className="w-4 h-4" aria-hidden="true" />
                 </div>
-
-                <div className="grid grid-cols-2 gap-2.5 my-3">
-                  <div className="p-3 rounded-xl bg-slate-850/80 border border-slate-800">
-                    <p className="text-xs font-mono uppercase text-slate-400">Integrity Digest</p>
-                    <div className="flex items-center gap-1.5 mt-1">
-                      <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                      <span className="text-xs font-bold text-white">SHA-256 Validated</span>
-                    </div>
-                    <p className="text-xs text-slate-400 mt-1 truncate">
-                      {isLocal ? 'Local disk zero-leakage hash' : 'Chained cryptographic proof'}
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-850/80 border border-slate-800">
-                    <p className="text-xs font-mono uppercase text-slate-400">Storage Retention</p>
-                    <div className="flex items-center gap-1.5 mt-1">
-                      <Lock className="w-4 h-4 text-cyan-400" />
-                      <span className="text-xs font-bold text-white">
-                        {isLocal ? 'Air-Gapped Enclave' : 'DFARS 252.204-7012'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {isLocal ? 'Persistent host volume' : '3-Year locked retention'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <Paperclip className="w-4 h-4 text-slate-400" />
-                    <span className="text-slate-300">Total Enclave Artifacts Attached:</span>
-                  </div>
-                  <span className="font-mono font-bold text-white">{state.evidenceIndex.length} Verified Files</span>
+                <div>
+                  <h3 className="text-sm font-bold text-white tracking-tight">Evidence Vault</h3>
+                  <p className="text-xs text-slate-400">Evidence files attached to this program's controls</p>
                 </div>
               </div>
+              <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                {serverBacked ? 'SERVER VAULT' : 'LOCAL VAULT'}
+              </span>
+            </div>
 
-              <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                <span className="text-slate-400 text-xs">Files are stored on this server.</span>
-                <button
-                  onClick={() => setActiveTab('vault')}
-                  className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5 hover:border-cyan-500/40 shrink-0"
-                >
-                  <span>Open Evidence Vault</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
+            <div className="grid grid-cols-2 gap-2.5 my-3">
+              <div className="p-3 rounded-xl bg-slate-850/80 border border-slate-800">
+                <p className="text-xs font-mono uppercase text-slate-400">Integrity Digest</p>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <Hash className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-bold text-white">{evidenceCard.digest}</span>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">Recorded at upload; not re-checked here</p>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-850/80 border border-slate-800">
+                <p className="text-xs font-mono uppercase text-slate-400">Storage</p>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <HardDrive className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-bold text-white">{evidenceCard.storage}</span>
+                </div>
               </div>
             </div>
-          );
-        })()}
+
+            <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <Paperclip className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                <span className="text-slate-300">Evidence items attached:</span>
+              </div>
+              <span className="font-mono font-bold text-white">{evidenceCard.count}</span>
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-800/80 flex items-center justify-end text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab('vault')}
+              className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5 hover:border-cyan-500/40 shrink-0"
+            >
+              <span>Open Evidence Vault</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
 
       </div>
 
