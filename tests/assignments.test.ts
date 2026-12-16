@@ -4,6 +4,7 @@ import path from 'path';
 import { server } from '../server/index';
 import { __setMembershipClockForTests } from '../server/db';
 import { __programAssignmentRowsForTests, __setAssignmentLimitForTests } from '../server/assignments/assignmentsStore';
+import { __setTeamLimitForTests } from '../server/assignments/teamsStore';
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
 import { SSP_SECTIONS, SSP_SIGNABLE_SECTION_IDS } from '../src/data/ssp/sspSections';
 import { utcToday } from '../src/utils/memberProfile';
@@ -258,6 +259,16 @@ async function apiTests() {
   const created = teamEvents.find((e) => e.action === 'created');
   assert(typeof created?.fields?.name?.sha256 === 'string' && typeof created?.fields?.name?.length === 'number' && !JSON.stringify(teamEvents).includes('Blue') && !JSON.stringify(teamEvents).includes('MARK'), 'AS19 name and description are digests ({ sha256, length }); no team text in the history', created?.fields);
   assert(teamEvents.some((e) => e.action === 'members_changed' && String(e.fields?.added).includes(S_ID)), 'member ids are recorded as values');
+  try {
+    const have = ((await teams('GET', '')).body?.teams ?? []).length as number;
+    __setTeamLimitForTests(have + 1);
+    const t1 = await teams('POST', '', { name: 'Limit Check One' });
+    assert(t1.status === 201, 'AS20 a team fits the lowered limit', t1.body);
+    const t2 = await teams('POST', '', { name: 'Limit Check Two' });
+    assert(t2.status === 429 && t2.body?.code === 'limit', 'AS20 one more team -> 429 limit', t2.body);
+  } finally {
+    __setTeamLimitForTests(null);
+  }
 
   origLog('\n--- Source and logs ---');
   const read = (...p: string[]) => fs.readFileSync(path.join(process.cwd(), ...p), 'utf8').replace(/\r\n/g, '\n');

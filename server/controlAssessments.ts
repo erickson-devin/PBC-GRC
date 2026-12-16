@@ -1,10 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { CONTROL_CHANGE_SOURCES, type ControlAssessmentEvent, type ControlChangeSource } from '../src/types/controlHistory';
-import { getDbMode, nextStamp, pool, queryWithProgram, type ProgramScope } from './db';
-
-// nextStamp lives in db.ts (the memory emulator there needs it and db.ts cannot import this file without a cycle); re-exported for callers of this module.
-export { nextStamp };
+import { getDbMode, pool, queryWithProgram, type ProgramScope } from './db';
 
 /**
  * Read and write access to a program's control_assessments rows (a program is a tenant's authorization boundary; see server/programs.ts), shared by the control PUT, the SSP commit and the vulnerability-management

@@ -70,10 +70,6 @@ type MemoryReview = SspSectionReview & { tenantId: string; programId: string };
 let memoryReviews: MemoryReview[] = []; // oldest first
 let memoryQueue: Promise<unknown> = Promise.resolve();
 
-export function __resetSspReviewsForTests(): void {
-  memoryReviews = [];
-}
-
 /** The sign-offs of a deleted program go with it (in PostgreSQL the foreign key cascades). */
 export function __deleteProgramSspReviewsForMemory(scope: ProgramScope): void {
   if (hasScope(scope)) memoryReviews = memoryReviews.filter((r) => !(r.tenantId === scope.tenantId && r.programId === scope.programId));

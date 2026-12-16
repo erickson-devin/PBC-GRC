@@ -161,11 +161,6 @@ const memoryEvents: MemoryEvent[] = []; // oldest first
 const rowKey = (scope: ProgramScope, controlId: string): string => `${scope.tenantId}__${scope.programId}__${controlId}`;
 let memoryQueue: Promise<unknown> = Promise.resolve();
 
-export function __resetControlPoamForTests(): void {
-  memoryRows.clear();
-  memoryEvents.length = 0;
-}
-
 /** The entries of a deleted program go with it (in PostgreSQL the foreign key cascades); the history events stay. */
 export function __deleteProgramControlPoamForMemory(scope: ProgramScope): void {
   if (!hasScope(scope)) return;

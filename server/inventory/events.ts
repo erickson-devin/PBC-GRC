@@ -98,11 +98,6 @@ interface MemoryEvent extends InventoryEvent {
 }
 const memoryEvents: MemoryEvent[] = [];
 
-/** Test hook. */
-export function __resetInventoryEventsForTests(): void {
-  memoryEvents.length = 0;
-}
-
 const iso = (v: unknown): string => new Date(v as string).toISOString();
 
 /** Records one event inside the writer's transaction (PostgreSQL). */

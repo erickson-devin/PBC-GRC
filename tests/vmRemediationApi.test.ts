@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { server } from '../server/index';
 import { vmIngestRateLimiter, vmTokenRateLimiter } from '../server/routes/vmIngest';
 import { __drainVmWorkerForTests } from '../server/vm/worker';
+import { __setVmVulnKevForTests } from '../server/vm/findingsStore';
 import { getDefaultRemediationPolicy, listDecisionStates, requestDecision } from '../server/vm/remediationStore';
 import { firstProgram } from './programFixture';
 import { VM_KEV_RULE_TEXT, computeRemediationTier } from '../src/data/vmRemediation';
@@ -228,6 +229,16 @@ async function run() {
   );
   assert(s11.body?.gapCritical === 1 && s11.body?.gapHigh === 1 && s11.body?.gapKev === 0 && same(s11.body?.warningBySeverity, { MEDIUM: 1, LOW: 1 }) && s11.body?.pendingDecisions === 0 && same(s11.body?.expiringSoon, []), 'R11 the breakdown: one Critical and one High gap, a Medium and a Low warning, nothing pending or expiring', s11.body);
   assert((await call('GET', `/tenants/${A}/vm/remediation/summary`, ownerB, A)).status === 403, 'R11 another tenant\'s owner cannot read the summary -> 403');
+  try {
+    __setVmVulnKevForTests(CVE.LOW, true);
+    const kevAll = await findingsOf(A, viewerA, '?limit=1000');
+    const kevLow = kevAll.find((f) => f.vulnId === CVE.LOW) as Json;
+    const kevSummary = await call('GET', `/tenants/${A}/vm/remediation/summary`, viewerA, A);
+    assert(kevLow?.kev === true && kevLow?.remediation?.tier === 'GAP' && kevLow?.remediation?.reason === 'kev_overdue', 'R11 a known-exploited finding past its deadline is a gap (kev_overdue) even where its severity is warn-only', kevLow?.remediation);
+    assert(kevSummary.body?.counts?.gap === 3 && kevSummary.body?.counts?.warning === 1 && kevSummary.body?.gapKev === 1 && same(kevSummary.body?.warningBySeverity, { MEDIUM: 1 }), 'R11 and the summary counts it as the third gap (gapKev 1), leaving only the Medium warning', kevSummary.body);
+  } finally {
+    __setVmVulnKevForTests(CVE.LOW, false);
+  }
 
   say('\n--- R09: a new deadline recomputes the open findings ---');
   const before09 = new Map(open08.map((f) => [f.vulnId as string, f.slaDueAt as string]));

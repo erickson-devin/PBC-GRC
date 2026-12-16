@@ -68,14 +68,6 @@ const memoryPolicyEvents: Array<VmPolicyEvent & { tenantId: string }> = [];
 const memoryDecisions: StoredDecision[] = [];
 const memoryDecisionEvents: StoredDecisionEvent[] = [];
 
-/** Test hook. */
-export function __resetVmRemediationForTests(): void {
-  memoryPolicies.clear();
-  memoryPolicyEvents.length = 0;
-  memoryDecisions.length = 0;
-  memoryDecisionEvents.length = 0;
-}
-
 // ------------------------------------------------------------------------------------------------ defaults
 
 /**

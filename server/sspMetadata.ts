@@ -83,10 +83,6 @@ const memoryRows = new Map<string, StoredRow>(); // by `${tenant}__${program}`
 const scopeKey = (scope: ProgramScope): string => `${scope.tenantId}__${scope.programId}`;
 let memoryQueue: Promise<unknown> = Promise.resolve();
 
-export function __resetSspMetadataForTests(): void {
-  memoryRows.clear();
-}
-
 /** The metadata of a deleted program goes with it (in PostgreSQL the foreign key cascades); the history events stay. */
 export function __deleteProgramSspMetadataForMemory(scope: ProgramScope): void {
   if (hasScope(scope)) memoryRows.delete(scopeKey(scope));

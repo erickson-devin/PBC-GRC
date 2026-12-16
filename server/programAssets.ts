@@ -25,11 +25,6 @@ const memoryMembership = new Map<string, Set<string>>(); // key: tenantId__progr
 
 const memoryKey = (tenantId: string, programId: string): string => `${tenantId}__${programId}`;
 
-/** Test hook. */
-export function __resetProgramAssetsForTests(): void {
-  memoryMembership.clear();
-}
-
 export interface ProgramAssetChange {
   add: string[];
   remove: string[];

@@ -28,12 +28,6 @@ interface MemoryTeam {
 }
 const memoryTeams = new Map<string, MemoryTeam>(); // key: team id
 
-/** Test hook. */
-export function __resetTeamsForTests(): void {
-  memoryTeams.clear();
-  limitOverride = null;
-}
-
 let limitOverride: number | null = null;
 /** Test hook: lowers the teams allowed per tenant (null restores MAX_TEAMS_PER_TENANT). */
 export function __setTeamLimitForTests(n: number | null): void {

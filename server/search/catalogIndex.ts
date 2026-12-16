@@ -52,8 +52,3 @@ export function catalogIndexFor(program: Pick<Program, 'frameworkId' | 'baseline
   cache.set(key, index);
   return index;
 }
-
-/** Test hook. */
-export function __clearCatalogIndexForTests(): void {
-  cache.clear();
-}

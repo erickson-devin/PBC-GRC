@@ -60,12 +60,6 @@ const memoryRuns = new Map<string, MemoryRun[]>(); // key: tenantId__programId, 
 
 const markerId = (m: Pick<CopyMarkerInput, 'sourceProgramId' | 'kind' | 'targetControlId' | 'sourceKey'>): string => `${m.sourceProgramId}|${markerKey(m.kind, m.targetControlId, m.sourceKey)}`;
 
-/** Test hook. */
-export function __resetFrameworkCopyForTests(): void {
-  memoryMarkers.clear();
-  memoryRuns.clear();
-}
-
 /** Test hook: how many markers and runs the memory store holds for the (target) program. */
 export function __frameworkCopyRowsForTests(scope: ProgramScope): { markers: number; runs: number } {
   return { markers: memoryMarkers.get(keyOf(scope))?.size ?? 0, runs: memoryRuns.get(keyOf(scope))?.length ?? 0 };

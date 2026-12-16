@@ -58,11 +58,6 @@ function memoryOf(scope: ProgramScope): MemoryProgram {
   return m;
 }
 
-/** Test hook. (The history lives in the shared program_inventory_events store of programInventoryStore.) */
-export function __resetProgramDocumentsForTests(): void {
-  memoryPrograms.clear();
-}
-
 /** The rows of a deleted program go with it (in PostgreSQL the foreign keys cascade). */
 export function __deleteProgramDocumentsForMemory(scope: ProgramScope): void {
   if (hasScope(scope)) memoryPrograms.delete(keyOf(scope));
@@ -125,13 +120,6 @@ function liveMembers(scope: ProgramScope): string[] {
   if (!m) return [];
   const live = memoryDocumentIds(scope.tenantId);
   return sortIds([...m.members].filter((id) => live.has(id)));
-}
-
-/** The document ids the program declares, sorted (none = every document of the tenant applies). */
-export async function getProgramDocumentIds(scope: ProgramScope): Promise<string[]> {
-  if (!hasScope(scope)) return [];
-  if (isMemory()) return liveMembers(scope);
-  return inProgramTx(scope, (q) => membersTx(q, scope));
 }
 
 /** The program's declared documents, control links, attachments and expected-document links. */

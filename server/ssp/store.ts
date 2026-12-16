@@ -27,12 +27,6 @@ export const newId = (prefix: string): string => `${prefix}_${crypto.randomBytes
 const memoryJobs = new Map<string, SspImportJob>();
 const memoryStaged = new Map<string, StagedControl>();
 
-/** Test hook. */
-export function __resetSspStoreForTests(): void {
-  memoryJobs.clear();
-  memoryStaged.clear();
-}
-
 /** One transaction under the tenant's AND the program's RLS context: ssp_import_jobs and staged_controls have a program row policy. */
 async function inTenantTx<T>(tenantId: string, fn: (client: pg.PoolClient) => Promise<T>, programId: string): Promise<T> {
   const client = await pool.connect();

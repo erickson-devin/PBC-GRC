@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import type pg from 'pg';
 import { nextStamp } from '../db';
 import { matchesExpected, notesDigest, StaleWriteError } from '../controlAssessments';
-import { __resetInventoryEventsForTests, inTenantTx, insertEventTx, isMemory, pushMemoryInventoryEvent, toolEventFields, vendorEventFields, type InventoryActor, type Q } from './events';
+import { inTenantTx, insertEventTx, isMemory, pushMemoryInventoryEvent, toolEventFields, vendorEventFields, type InventoryActor, type Q } from './events';
 import type { ToolInputWithSeed, VendorInput } from '../../src/data/inventory/inventorySchema';
 import {
   MAX_TOOLS_PER_TENANT,
@@ -187,13 +187,6 @@ function rowToVendor(r: pg.QueryResultRow): InventoryVendor {
 
 const memoryTools = new Map<string, StoredTool>(); // key: id
 const memoryVendors = new Map<string, InventoryVendor>(); // key: id
-
-/** Test hook (also clears the history). */
-export function __resetInventoryForTests(): void {
-  memoryTools.clear();
-  memoryVendors.clear();
-  __resetInventoryEventsForTests();
-}
 
 /** The ids of the tenant's tools in the memory store (programInventoryStore intersects its own rows with them, as the foreign keys would). */
 export function memoryToolIds(tenantId: string): Set<string> {
