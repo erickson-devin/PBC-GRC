@@ -97,5 +97,3 @@ export const SystemUseNoticeGate: React.FC<{ children: React.ReactNode }> = ({ c
     </section>
   );
 };
-
-export default SystemUseNoticeGate;

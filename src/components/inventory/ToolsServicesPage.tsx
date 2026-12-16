@@ -9,5 +9,3 @@ export const ToolsServicesPage: React.FC = () => (
     <VendorRegisterPanel />
   </div>
 );
-
-export default ToolsServicesPage;

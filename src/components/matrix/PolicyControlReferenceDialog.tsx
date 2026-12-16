@@ -114,5 +114,3 @@ export const PolicyControlReferenceDialog: React.FC<PolicyControlReferenceDialog
     </DialogOverlay>
   );
 };
-
-export default PolicyControlReferenceDialog;

@@ -163,5 +163,3 @@ export const SessionLockScreen: React.FC = () => {
     </>
   );
 };
-
-export default SessionLockScreen;

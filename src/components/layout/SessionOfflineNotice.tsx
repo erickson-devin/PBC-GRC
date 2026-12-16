@@ -88,5 +88,3 @@ export const SessionOfflineNotice: React.FC = () => {
     </>
   );
 };
-
-export default SessionOfflineNotice;

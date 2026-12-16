@@ -26,5 +26,3 @@ export const RoleBadge: React.FC<{ role: TenantRole; className?: string }> = ({ 
     </span>
   );
 };
-
-export default RoleBadge;

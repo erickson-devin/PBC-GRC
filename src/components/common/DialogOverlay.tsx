@@ -81,5 +81,3 @@ export const DialogTitle: React.FC<DialogTitleProps> = ({ as: Tag = 'h2', childr
     </Tag>
   );
 };
-
-export default DialogOverlay;

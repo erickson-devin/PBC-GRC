@@ -197,5 +197,3 @@ export const CrosswalkPanel: React.FC<Props> = ({ controlId, rev2 }) => {
     </section>
   );
 };
-
-export default CrosswalkPanel;

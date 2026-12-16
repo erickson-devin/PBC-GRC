@@ -108,5 +108,3 @@ export const ToolCostSummary: React.FC<ToolCostSummaryProps> = ({ total, program
     </section>
   );
 };
-
-export default ToolCostSummary;

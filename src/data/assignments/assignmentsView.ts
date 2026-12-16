@@ -51,8 +51,6 @@ export function reviewerCheck(assignment: Assignment | null, latest: SspSectionR
   return ids.includes(latest.reviewerUserId) ? { kind: 'match' } : { kind: 'signed_by_other' };
 }
 
-export const RESPONSIBILITY_KIND_ORDER: readonly AssignmentTargetKind[] = ['control', 'objective', 'ssp_section'];
-
 /** Still to do: a control or objective not decided (Met, Not met or not applicable), a section not reviewed (an owned section has no status and stays open). */
 export function responsibilityIsOpen(i: ResponsibilityItem): boolean {
   if (i.targetKind === 'ssp_section') return i.reviewed !== true;

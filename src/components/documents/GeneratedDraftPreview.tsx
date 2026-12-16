@@ -95,5 +95,3 @@ export const GeneratedDraftPreview: React.FC<GeneratedDraftPreviewProps> = ({ do
     </DialogOverlay>
   );
 };
-
-export default GeneratedDraftPreview;

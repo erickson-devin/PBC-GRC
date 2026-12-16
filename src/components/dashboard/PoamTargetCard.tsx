@@ -79,5 +79,3 @@ export const PoamTargetCard: React.FC<PoamTargetCardProps> = ({ status, summary,
     </section>
   );
 };
-
-export default PoamTargetCard;

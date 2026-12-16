@@ -70,12 +70,6 @@ function memoryOf(scope: ProgramScope): MemoryProgram {
   return m;
 }
 
-/** Test hook. */
-export function __resetProgramInventoryForTests(): void {
-  memoryPrograms.clear();
-  memoryEvents.length = 0;
-}
-
 /** The rows of a deleted program go with it (in PostgreSQL the foreign keys cascade); its history stays, like program_events. */
 export function __deleteProgramInventoryForMemory(scope: ProgramScope): void {
   if (hasScope(scope)) memoryPrograms.delete(keyOf(scope));

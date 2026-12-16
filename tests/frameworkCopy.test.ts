@@ -309,6 +309,10 @@ async function run() {
   const parallel = await getControls(R3D);
   assert(statuses[0] === 200 && statuses[1] === 409 && (loser?.body?.code === 'copy_in_progress' || loser?.body?.code === 'copy_plan_stale') && loser?.body?.reason === loser?.body?.code, 'two commits at once: one wins, the other is 409', both.map((r) => [r.status, r.body?.code]));
   assert(countOf(String(parallel['03.01.02']?.implementationNotes), '[Copied from NIST SP 800-171 Rev. 2') === 1 && countOf(String(parallel['03.01.02']?.implementationNotes), N2) === 1 && __frameworkCopyRowsForTests(scopeOf(R3D)).runs === 1, 'each pair was appended once and one run was recorded');
+  const rowsD = __frameworkCopyRowsForTests(scopeOf(R3D));
+  const delD = await call('DELETE', `/tenants/${T}/programs/${R3D}`, owner, T);
+  const goneD = __frameworkCopyRowsForTests(scopeOf(R3D));
+  assert(rowsD.markers > 0 && rowsD.runs === 1 && delD.status === 204 && goneD.markers === 0 && goneD.runs === 0, 'deleting a program leaves no framework-copy marker or run in the memory store', { rowsD, status: delD.status, goneD });
 
   console.log('\n--- Sources and targets ---');
   const body = (extra: Json = {}) => ({ sourceProgramId: SRC, ...extra });

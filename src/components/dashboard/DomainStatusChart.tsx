@@ -98,5 +98,3 @@ export const DomainStatusChart: React.FC<DomainStatusChartProps> = ({ rows, summ
     </figure>
   );
 };
-
-export default DomainStatusChart;

@@ -715,5 +715,3 @@ export const PolicyLibraryView: React.FC = () => {
     </ErrorBoundary>
   );
 };
-
-export default PolicyLibraryView;

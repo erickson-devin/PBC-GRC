@@ -3,11 +3,8 @@
  *
  * Local-disk storage for on-premises enclaves (`STORAGE_PROVIDER === 'local'`), persisting files under
  * `process.env.LOCAL_STORAGE_PATH || './data/evidence/'`. It is the only provider.
- *
- * Provides cryptographic SHA-256 integrity hashing and validation via `cryptoUtils.ts`.
  */
 
-import { computeSha256 } from './cryptoUtils';
 import { ApiClient } from '../../services/apiClient';
 
 export type StorageProviderType = 'local';
@@ -17,20 +14,6 @@ export interface StorageConfig {
   localStoragePath: string;
   isAirGapped: boolean;
   maxUploadSizeBytes: number;
-}
-
-export interface StoredEvidenceMetadata {
-  evidenceId: string;
-  tenantId: string;
-  controlId: string;
-  fileName: string;
-  fileSize: number;
-  mimeType: string;
-  storagePath: string;
-  fileHash: string;
-  uploadedAt: string;
-  uploadedBy?: string;
-  integrityVerified: boolean;
 }
 
 const DEFAULT_LOCAL_STORAGE_PATH = './data/evidence/';
@@ -145,13 +128,6 @@ export function getLocalStoragePath(): string {
 }
 
 /**
- * Checks if the system is running in local on-premises / air-gapped enclave mode.
- */
-export function isLocalStorageProvider(): boolean {
-  return getStorageProvider() === 'local';
-}
-
-/**
  * Retrieves the comprehensive storage configuration object.
  */
 export function getStorageConfig(): StorageConfig {
@@ -190,31 +166,4 @@ export function generateEvidenceObjectPath(
   const cleanControl = (controlId || 'general').replace(/[^a-zA-Z0-9_.-]/g, '_');
   const cleanFile = (fileName || 'evidence.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
   return `tenants/${cleanTenant}/controls/${cleanControl}/${evidenceId}_${cleanFile}`;
-}
-
-/**
- * Computes a SHA-256 hex digest for evidence file contents using cryptoUtils.
- */
-export async function computeFileHash(
-  data: string | ArrayBuffer | Uint8Array
-): Promise<string> {
-  return computeSha256(data);
-}
-
-/**
- * Validates that an evidence file's binary content matches its recorded SHA-256 hash.
- */
-export async function verifyEvidenceIntegrity(
-  fileContent: string | ArrayBuffer | Uint8Array,
-  expectedHash: string
-): Promise<{ verified: boolean; computedHash: string; expectedHash: string }> {
-  const computedHash = await computeFileHash(fileContent);
-  const normalizedComputed = computedHash.toLowerCase().trim();
-  const normalizedExpected = (expectedHash || '').toLowerCase().trim();
-
-  return {
-    verified: Boolean(normalizedExpected && normalizedComputed === normalizedExpected),
-    computedHash: normalizedComputed,
-    expectedHash: normalizedExpected,
-  };
 }

@@ -149,5 +149,3 @@ export const SprsGoalCard: React.FC<SprsGoalCardProps> = ({ sprs, goal, canEditG
     </section>
   );
 };
-
-export default SprsGoalCard;

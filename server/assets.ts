@@ -333,11 +333,6 @@ function rowToRecord(row: pg.QueryResultRow): AssetRecord {
   });
 }
 
-/** Test hook. */
-export function __resetMemoryAssetsForTests(): void {
-  memoryAssets.clear();
-}
-
 // ------------------------------------------------------------------------------------------------ helpers
 
 const isMemory = (): boolean => getDbMode() === 'memory';

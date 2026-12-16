@@ -15,8 +15,6 @@ import type {
 export const COPY_MAX_EVIDENCE_FILES = 200;
 export const COPY_MAX_EVIDENCE_BYTES = 1024 ** 3;
 
-export const DEFAULT_COPY_INCLUDE: FrameworkCopyInclude = { notes: true, objectives: true, evidence: true, tools: true, documents: true, responsibility: true };
-
 /** The database patterns of program_framework_copy_items (kind and source key); the key's PostgreSQL class "[][A-Za-z0-9._-]" is spelled "[\][...]" in JavaScript. */
 export const MARKER_KIND_RE = /^[A-Z][A-Z_]{0,15}$/;
 export const MARKER_SOURCE_KEY_RE = /^[\][A-Za-z0-9._-]{1,128}$/;

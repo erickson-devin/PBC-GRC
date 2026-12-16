@@ -1026,5 +1026,3 @@ export const ToolRegisterPanel: React.FC = () => {
     </section>
   );
 };
-
-export default ToolRegisterPanel;

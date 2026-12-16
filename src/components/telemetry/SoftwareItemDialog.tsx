@@ -235,5 +235,3 @@ export const SoftwareItemDialog: React.FC<SoftwareItemDialogProps> = ({ initial,
     </DialogOverlay>
   );
 };
-
-export default SoftwareItemDialog;

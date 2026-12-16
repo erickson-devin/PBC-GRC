@@ -125,16 +125,6 @@ export async function listAllAnnouncements(): Promise<Announcement[]> {
   return res.rows.map(rowToAnnouncement);
 }
 
-/** One announcement by id, or null. */
-export async function getAnnouncement(id: string): Promise<Announcement | null> {
-  if (getDbMode() === 'memory') {
-    const found = memoryAnnouncements.find((a) => a.id === id);
-    return found ? { ...found } : null;
-  }
-  const res = await pool.query(`SELECT ${COLUMNS} FROM platform_announcements WHERE id = $1`, [id.slice(0, 64)]);
-  return (res.rowCount ?? 0) > 0 ? rowToAnnouncement(res.rows[0]) : null;
-}
-
 const logWho = (actor: { id: string; email?: string }): string => `account ${actor.email ? accountLogRef(actor.email) : actor.id}`;
 
 /** Posts an announcement. Throws TooManyActiveError when 5 are already active. In PostgreSQL the row and the account event share one transaction. */

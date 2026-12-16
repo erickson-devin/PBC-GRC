@@ -5,6 +5,8 @@
     { "file": "vite.config.ts", "reason": "Vite config, outside tsconfig include (tsconfig.node.json:9); imports scripts/entryChunkBudget.ts at vite.config.ts:4" },
     { "file": "src/vite-env.d.ts", "reason": "ambient declarations" }
   ],
-  "exports": [],
+  "exports": [
+    { "file": "src/data/lifecycle/osLifecycleTable.ts", "symbol": "draft", "reason": "constructor for unverified rows in the documented workflow (docs/OS_LIFECYCLE_VERIFICATION.md); no draft rows today" }
+  ],
   "files": []
 }

@@ -59,11 +59,6 @@ const toRecord = (m: MemoryToken): VmServiceToken => {
   return { ...rest, scopes: [...rest.scopes] };
 };
 
-/** Test hook. */
-export function __resetVmTokensForTests(): void {
-  memoryTokens.clear();
-}
-
 /** Test hook (in-memory mode only): makes a token expired as of an hour ago. */
 export function __expireVmTokenForTests(id: string): void {
   const m = memoryTokens.get(id);

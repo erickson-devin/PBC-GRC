@@ -1580,5 +1580,3 @@ export const InspectDocumentModal: React.FC<InspectDocumentModalProps> = (props)
     </ErrorBoundary>
   );
 };
-
-export default InspectDocumentModal;

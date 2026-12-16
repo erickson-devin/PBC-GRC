@@ -115,5 +115,3 @@ export const ToolControlsEditor: React.FC<ToolControlsEditorProps> = ({
     />
   );
 };
-
-export default ToolControlsEditor;

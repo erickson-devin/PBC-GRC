@@ -134,5 +134,3 @@ export const SurveySeedDialog: React.FC<SurveySeedDialogProps> = ({ candidates, 
     </DialogOverlay>
   );
 };
-
-export default SurveySeedDialog;

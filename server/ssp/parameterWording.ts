@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { containsVagueWording, findVagueWording } from '../../src/data/frameworks/parameters';
+import { containsVagueWording } from '../../src/data/frameworks/parameters';
 import type { ControlParameter } from '../../src/types/framework';
 import { OllamaClient } from './ollama';
 import { tokenize } from './retrieval';
@@ -208,6 +208,3 @@ export async function suggestWording(client: OllamaClient, req: WordingRequest, 
   }
   return { mode: req.mode, options: checked.options, model: client.config.model, promptVersion: WORDING_PROMPT_VERSION, rejected: checked.rejected };
 }
-
-/** The vague terms of a sentence, as the checks and the prompt will use them. */
-export const vagueTermsOf = (sentence: string): string[] => findVagueWording(sentence).flatMap((s) => s.terms);

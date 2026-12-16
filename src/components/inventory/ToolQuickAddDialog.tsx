@@ -343,5 +343,3 @@ export const ToolQuickAddDialog: React.FC<ToolQuickAddDialogProps> = ({ tools, l
     </DialogOverlay>
   );
 };
-
-export default ToolQuickAddDialog;

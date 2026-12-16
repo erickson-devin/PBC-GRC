@@ -12,7 +12,7 @@ import { planVmPoamStatus, vmPoamFindingOpenInEpisode } from '../../src/data/vmP
 import { canonicalMilestones, milestoneCounts, newMilestoneId, normalizeStoredMilestones, PoamMilestoneError, resolveMilestones, sameMilestones } from '../../src/data/poamMilestones';
 import type { PoamMilestone } from '../../src/types/poamMilestone';
 import { VM_POAM_PACKAGES_RETURNED } from '../../src/types/vm';
-import type { VmAffectedPackage, VmFinding, VmFindingStatus, VmPoamItem, VmPoamItemEvent, VmPoamItemPatch, VmPoamRow, VmPoamStatus, VmRun, VmSeverity, VmSighting, VmUpcomingFinding, VmVuln, VmVulnSource } from '../../src/types/vm';
+import type { VmAffectedPackage, VmFinding, VmFindingStatus, VmPoamItem, VmPoamItemEvent, VmPoamItemPatch, VmPoamRow, VmPoamStatus, VmRun, VmSeverity, VmSighting, VmUpcomingFinding, VmVuln } from '../../src/types/vm';
 
 /**
  * Persistence of findings, sightings, vulnerability reference rows and POA&M items for the VM worker: PostgreSQL (one tenant
@@ -38,16 +38,6 @@ const memoryPoam = new Map<string, VmPoamItem>(); // key: id (programId is null 
 const memoryVulns = new Map<string, VmVuln>(); // key: vuln_id
 /** vm_poam_item_events in memory mode, oldest first (the PostgreSQL table without the digest columns). Never holds owner or mitigation text. */
 export const memoryPoamEvents: Array<VmPoamItemEvent & { tenantId: string; programId: string }> = [];
-
-/** Test hook. */
-export function __resetVmFindingsForTests(): void {
-  memoryFindings.clear();
-  memorySightings.clear();
-  memoryRunAssets.clear();
-  memoryPoam.clear();
-  memoryPoamEvents.length = 0;
-  memoryVulns.clear();
-}
 
 const newVuln = (vulnId: string, kev: boolean): VmVuln => ({
   vulnId,
@@ -128,19 +118,6 @@ export function rowToFinding(r: pg.QueryResultRow): VmFinding {
   };
 }
 
-export function rowToSighting(r: pg.QueryResultRow): VmSighting {
-  return {
-    id: r.id,
-    tenantId: r.tenant_id,
-    findingId: r.finding_id,
-    runId: r.run_id,
-    sourceId: r.source_id,
-    reportedSeverity: r.reported_severity ?? null,
-    reportedAt: iso(r.reported_at) as string,
-    detail: (r.detail ?? {}) as Record<string, unknown>,
-  };
-}
-
 export function rowToPoamItem(r: pg.QueryResultRow): VmPoamItem {
   return {
     id: r.id,
@@ -167,24 +144,6 @@ export function rowToPoamItem(r: pg.QueryResultRow): VmPoamItem {
     autoComplete: r.auto_complete ?? true,
     milestones: normalizeStoredMilestones(r.milestones),
     itemNumber: typeof r.item_number === 'number' ? r.item_number : null,
-  };
-}
-
-export function rowToVuln(r: pg.QueryResultRow): VmVuln {
-  const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
-  return {
-    vulnId: r.vuln_id,
-    title: r.title ?? '',
-    cvssV3: num(r.cvss_v3),
-    severity: (r.severity ?? null) as VmSeverity | null,
-    publishedAt: iso(r.published_at),
-    kev: Boolean(r.kev),
-    kevAddedAt: iso(r.kev_added_at),
-    epss: num(r.epss),
-    epssPercentile: num(r.epss_percentile),
-    refs: Array.isArray(r.refs) ? r.refs : [],
-    source: r.source as VmVulnSource,
-    updatedAt: iso(r.updated_at) as string,
   };
 }
 

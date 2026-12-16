@@ -550,5 +550,3 @@ export const ConfigurationResultsView: React.FC = () => {
     </div>
   );
 };
-
-export default ConfigurationResultsView;

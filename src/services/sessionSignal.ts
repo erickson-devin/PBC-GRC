@@ -13,12 +13,6 @@ type SessionListener = (token: string, reason?: string) => void;
  */
 export type CrossTabReason = 'signed_out_elsewhere' | 'switched_elsewhere' | 'session_mismatch';
 
-/**
- * `session_idle` (the server ended the session after a period without requests, #163) and `mfa_required` (the account's role now
- * needs two-step verification, #39) are the two the app answers with a lock screen instead of a sign-out: see isReauthReason.
- */
-export type SessionEndReason = 'session_missing' | 'session_invalid' | 'session_expired' | 'session_revoked' | 'session_idle' | 'mfa_required' | CrossTabReason;
-
 export const SESSION_ENDED_MESSAGE = 'Your session has ended. Please sign in again.';
 export const SESSION_EXPIRED_MESSAGE = 'Your session expired. Please sign in again.';
 export const SESSION_REVOKED_MESSAGE = 'Your session ended because your account was updated, for example a password change or an administrator action. Please sign in again. If you cannot sign in, contact your administrator.';

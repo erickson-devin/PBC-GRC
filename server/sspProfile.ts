@@ -98,10 +98,6 @@ const memoryRows = new Map<string, StoredRow>(); // by `${tenant}__${program}`
 const scopeKey = (scope: ProgramScope): string => `${scope.tenantId}__${scope.programId}`;
 let memoryQueue: Promise<unknown> = Promise.resolve();
 
-export function __resetSspProfileForTests(): void {
-  memoryRows.clear();
-}
-
 /** The profile of a deleted program goes with it (in PostgreSQL the foreign key cascades); the history events stay. */
 export function __deleteProgramSspProfileForMemory(scope: ProgramScope): void {
   if (hasScope(scope)) memoryRows.delete(scopeKey(scope));

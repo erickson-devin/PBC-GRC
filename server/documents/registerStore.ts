@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import type pg from 'pg';
 import { nextStamp } from '../db';
 import { matchesExpected, notesDigest, StaleWriteError } from '../controlAssessments';
-import { __resetInventoryEventsForTests, inTenantTx, insertEventTx, isMemory, pushMemoryInventoryEvent, type EventFields, type InventoryActor, type Q } from '../inventory/events';
+import { inTenantTx, insertEventTx, isMemory, pushMemoryInventoryEvent, type EventFields, type InventoryActor, type Q } from '../inventory/events';
 import { approvalClearingChange, type ApprovalInput, type DocumentInputWithSeed } from '../../src/data/documents/documentSchema';
 import { MAX_DOCUMENTS_PER_TENANT, type DocumentKind, type DocumentOrigin, type DocumentStatus, type GovernanceDocument } from '../../src/types/documents';
 
@@ -140,13 +140,6 @@ function documentEventFields(before: Snapshot | null, after: Snapshot): EventFie
 // ------------------------------------------------------------------------------------------------ memory store
 
 const memoryDocuments = new Map<string, GovernanceDocument>(); // key: id
-
-/** Test hook (also clears the history). */
-export function __resetDocumentsForTests(): void {
-  memoryDocuments.clear();
-  documentLimit = MAX_DOCUMENTS_PER_TENANT;
-  __resetInventoryEventsForTests();
-}
 
 /** The ids of the tenant's documents in the memory store (programDocumentsStore intersects its own rows with them, as the foreign keys would). */
 export function memoryDocumentIds(tenantId: string): Set<string> {

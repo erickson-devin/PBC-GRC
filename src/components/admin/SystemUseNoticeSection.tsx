@@ -218,5 +218,3 @@ export const SystemUseNoticeSection: React.FC = () => {
     </section>
   );
 };
-
-export default SystemUseNoticeSection;

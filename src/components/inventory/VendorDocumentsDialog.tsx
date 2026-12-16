@@ -252,5 +252,3 @@ export const VendorDocumentsDialog: React.FC<VendorDocumentsDialogProps> = ({ ve
     </DialogOverlay>
   );
 };
-
-export default VendorDocumentsDialog;

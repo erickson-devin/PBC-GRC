@@ -94,5 +94,3 @@ export const ObjectiveReviewDialog: React.FC = () => {
     </DialogOverlay>
   );
 };
-
-export default ObjectiveReviewDialog;

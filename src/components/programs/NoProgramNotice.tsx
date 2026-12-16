@@ -43,5 +43,3 @@ export const NoProgramNotice: React.FC = () => {
     </section>
   );
 };
-
-export default NoProgramNotice;

@@ -92,5 +92,3 @@ export const ConfirmKeepServerAnswersDialog: React.FC<ConfirmKeepServerAnswersDi
     </DialogOverlay>
   );
 };
-
-export default ConfirmKeepServerAnswersDialog;

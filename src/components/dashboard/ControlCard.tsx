@@ -321,5 +321,3 @@ export const ControlCard: React.FC<ControlCardProps> = ({
     </div>
   );
 };
-
-export default ControlCard;

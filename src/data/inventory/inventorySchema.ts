@@ -3,7 +3,6 @@
 import { isCmmcAssetCategory } from '../telemetry/assetScope';
 import {
   FEDRAMP_STATUSES,
-  MAX_BATCH,
   MAX_CUI_TOOL_ROWS_PER_PROGRAM,
   MAX_LINKS_PER_TOOL,
   MAX_TOOLS_PER_TENANT,
@@ -348,6 +347,3 @@ export function validateDataInventoryInput(body: unknown, knownCategoryIds: Read
   }
   return { ok: true, value: { handlesFci: body.handlesFci, categories } };
 }
-
-/** Largest batch the register takes in one request (re-exported so callers need not reach into the types). */
-export const MAX_TOOL_BATCH = MAX_BATCH;

@@ -44,12 +44,3 @@ export interface StigProfile {
   rules: StigRule[];
   isTacticalOverlay?: boolean;
 }
-
-export interface StigExportOptions {
-  profileId: StigProfileId;
-  includeAnsible: boolean;
-  includePowerShell: boolean;
-  includeCkl: boolean;
-  filterBySeverity?: StigSeverity | 'ALL';
-  selectedRuleIds?: string[];
-}

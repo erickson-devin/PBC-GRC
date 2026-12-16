@@ -22,5 +22,3 @@ export const ErrorNotice: React.FC<ErrorNoticeProps> = ({ message, className = '
     </div>
   );
 };
-
-export default ErrorNotice;

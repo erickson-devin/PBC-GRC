@@ -2,7 +2,7 @@
 // The query lives only in this object's memory (to ask for more of one group): it is never written to browser storage, a URL or the console, and an
 // error carries a fixed code, never the server's text. The delay and the clock are injected so a test needs no waiting.
 
-import { SEARCH_PER_KIND_DEFAULT, SEARCH_PER_KIND_MAX, type SearchKind, type SearchResponse } from '../../types/search';
+import { SEARCH_PER_KIND_MAX, type SearchKind, type SearchResponse } from '../../types/search';
 import { normalizeQuery } from './searchMatch';
 
 /** too_many: the server's rate limit (429); invalid: the server refused the text or options (400); failed: anything else; unsupported: a browser-only organization. */
@@ -115,6 +115,3 @@ export function createSearchController(deps: SearchControllerDeps): SearchContro
     },
   };
 }
-
-/** The page size a plain search asks for (the server's default), for a caller that wants to say how many are shown. */
-export const SEARCH_PAGE_SIZE = SEARCH_PER_KIND_DEFAULT;

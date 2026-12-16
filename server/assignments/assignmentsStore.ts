@@ -93,12 +93,6 @@ const limitError = (): AssignmentError => new AssignmentError('limit', 'This pro
 
 const memoryRows = new Map<string, Map<string, StoredAssignment>>(); // key: tenantId__programId -> rowKey -> row
 
-/** Test hook. */
-export function __resetAssignmentsForTests(): void {
-  memoryRows.clear();
-  limitOverride = null;
-}
-
 /** The rows of a deleted program go with it (in PostgreSQL the foreign key cascades); its history stays in program_inventory_events. */
 export function __deleteProgramAssignmentsForMemory(scope: ProgramScope): void {
   if (hasScope(scope)) memoryRows.delete(keyOf(scope));
@@ -149,16 +143,6 @@ export async function readAssignments(scope: ProgramScope): Promise<StoredAssign
   return inProgramTx(scope, async (q) => {
     const res = await q(`SELECT ${COLUMNS} FROM program_assignments WHERE tenant_id = $1 AND program_id = $2 ORDER BY target_kind, target_id, duty LIMIT $3`, [scope.tenantId, scope.programId, limit() + 1]);
     return res.rows.map(fromRow);
-  });
-}
-
-/** How many assignments the program holds. */
-export async function countAssignments(scope: ProgramScope): Promise<number> {
-  if (!hasScope(scope)) return 0;
-  if (isMemory()) return memoryRows.get(keyOf(scope))?.size ?? 0;
-  return inProgramTx(scope, async (q) => {
-    const res = await q('SELECT COUNT(*)::int AS n FROM program_assignments WHERE tenant_id = $1 AND program_id = $2', [scope.tenantId, scope.programId]);
-    return Number(res.rows[0]?.n ?? 0);
   });
 }
 

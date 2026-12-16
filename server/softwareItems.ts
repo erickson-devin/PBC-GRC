@@ -143,11 +143,6 @@ function rowToRecord(row: pg.QueryResultRow): SoftwareItem {
   };
 }
 
-/** Test hook. */
-export function __resetMemorySoftwareForTests(): void {
-  memorySoftware.clear();
-}
-
 // ------------------------------------------------------------------------------------------------ helpers
 
 const isMemory = (): boolean => getDbMode() === 'memory';

@@ -332,5 +332,3 @@ export const VendorDialog: React.FC<VendorDialogProps> = ({ initial, toolNames, 
     </DialogOverlay>
   );
 };
-
-export default VendorDialog;

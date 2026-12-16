@@ -1012,5 +1012,3 @@ export const ObjectiveChecklist: React.FC<ObjectiveChecklistProps> = ({
     </div>
   );
 };
-
-export default ObjectiveChecklist;

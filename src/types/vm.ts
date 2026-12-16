@@ -41,7 +41,6 @@ export type VmFindingStatus = (typeof VM_FINDING_STATUSES)[number];
 
 /** Statuses a person may set. RESOLVED is deliberately absent: closure is machine-confirmed by a later run. */
 export const VM_HUMAN_DECISIONS = ['RISK_ACCEPTED', 'FALSE_POSITIVE'] as const;
-export type VmHumanDecision = (typeof VM_HUMAN_DECISIONS)[number];
 
 /**
  * Who wrote a vm_vulns row. Tenant ingest may only INSERT a missing vuln_id, with source INGEST, and never UPDATEs one. title, cvss_v3,

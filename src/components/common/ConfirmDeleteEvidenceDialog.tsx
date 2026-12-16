@@ -138,5 +138,3 @@ export const ConfirmDeleteEvidenceDialog: React.FC<ConfirmDeleteEvidenceDialogPr
     </DialogOverlay>
   );
 };
-
-export default ConfirmDeleteEvidenceDialog;

@@ -58,5 +58,3 @@ export const FirstProgramPrompt: React.FC = () => {
     </>
   );
 };
-
-export default FirstProgramPrompt;
