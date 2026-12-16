@@ -20,7 +20,10 @@ import {
   generatePoamCsv,
   computeSha256,
   statusBadgeClass,
+  figureListedText,
 } from '../src/data/reports/reportExporters';
+import { generateDocx } from '../src/data/reports/docxWriter';
+import JSZip from 'jszip';
 import {
   getFrameworkControls,
   FRAMEWORK_REGISTRY,
@@ -823,6 +826,112 @@ async function runArtifactGeneratorTests() {
 
     // Extra: no label next to the blank signature rows asserts an attestation or assertion date
     assert(attestDocs.every(d => !JSON.stringify(d).includes('Attestation Date') && !JSON.stringify(d).includes('Date of Assertion')), 'S197-6 no document labels a generated date as an attestation or assertion date');
+
+    // -------------------------------------------------------------
+    // Word (.docx) export (#360)
+    // -------------------------------------------------------------
+    console.log('\n--- Word (.docx) export ---');
+    const unzip = (b: Uint8Array) => JSZip.loadAsync(b);
+    const partText = (z: JSZip, p: string) => z.file(p)!.async('string');
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    const px = (w: number, h: number) => {
+      const b = Buffer.alloc(29);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]).copy(b, 0);
+      b.write('IHDR', 12, 'latin1');
+      b.writeUInt32BE(w, 16);
+      b.writeUInt32BE(h, 20);
+      return `data:image/png;base64,${b.toString('base64')}`;
+    };
+    const countOf = (s: string, needle: string) => s.split(needle).length - 1;
+    const docxFig = { evidenceId: 'e1', caption: 'Network diagram', fileName: 'net.png', sha256: 'abc', display: 'image' as const };
+    const figDoc = (fig: typeof docxFig) => ({ ...sspDoc, sections: [{ id: 'dg', title: 'Diagrams', subsections: [{ title: '2.1.4 Network', figures: [fig] }] }] });
+    // Tag-balance check: no DOMParser in Node, so walk the tags with a stack
+    const wellFormed = (src: string) => {
+      const body = src.replace(/^<\?xml[^>]*\?>/, '');
+      const stack: string[] = [];
+      const tagRe = /<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+="[^"<]*")*)\s*(\/?)>/g;
+      let pos = 0;
+      let m: RegExpExecArray | null;
+      while ((m = tagRe.exec(body)) !== null) {
+        if (body.slice(pos, m.index).includes('<')) return false;
+        pos = m.index + m[0].length;
+        if (m[1]) {
+          if (stack.pop() !== m[2]) return false;
+        } else if (!m[4]) {
+          stack.push(m[2]);
+        }
+      }
+      return !body.slice(pos).includes('<') && stack.length === 0;
+    };
+
+    const docxBytes = await generateDocx(sspDoc);
+    const docxZip = await unzip(docxBytes);
+    const docxXml = await partText(docxZip, 'word/document.xml');
+    const docxPartNames = Object.keys(docxZip.files).sort().join();
+    assert(
+      docxPartNames === ['[Content_Types].xml', '_rels/.rels', 'word/document.xml', 'word/styles.xml', 'word/_rels/document.xml.rels', 'word/header1.xml', 'word/footer1.xml', 'word/media/image1.png'].sort().join() &&
+        (await partText(docxZip, '[Content_Types].xml')).includes('wordprocessingml.document.main+xml'),
+      'D1 the .docx holds the content types, relationships, document, styles, header, footer and the logo'
+    );
+    assert(docxXml.includes(esc(sspDoc.title)), 'D2 the document title is in document.xml');
+    assert(
+      countOf(docxXml, '<w:pStyle w:val="Heading1"/>') === sspDoc.sections.length &&
+        countOf(docxXml, '<w:pStyle w:val="Heading2"/>') === sspDoc.sections.reduce((n, s) => n + (s.subsections?.length ?? 0), 0),
+      'D3 one Heading1 per section and one Heading2 per subsection'
+    );
+    const docxTables = sspDoc.sections.reduce((n, s) => n + (s.table && s.table.headers.length > 0 ? 1 : 0) + (s.subsections ?? []).filter(sub => sub.table && sub.table.headers.length > 0).length, 0);
+    assert(docxTables > 0 && countOf(docxXml, '<w:tblHeader/>') === docxTables, `D4 every table with headers has a repeating header row (${docxTables})`);
+    const docxHeader = await partText(docxZip, 'word/header1.xml');
+    const docxFooter = await partText(docxZip, 'word/footer1.xml');
+    assert(
+      docxHeader.includes(esc(sspDoc.metadata.classificationLevel || 'UNCLASSIFIED // CUI')) && docxFooter.includes(esc(sspDoc.metadata.classificationLevel || 'UNCLASSIFIED // CUI')) && docxFooter.includes('w:instr="PAGE"'),
+      'D5 the header and footer carry the classification and the footer a page number'
+    );
+    const hostile = { ...sspDoc, title: 'R&D <Lab>', sections: [{ id: 'x', title: 'S', content: 'a & b < c x\u0001y\uFFFE' }] };
+    const hostileXml = await partText(await unzip(await generateDocx(hostile)), 'word/document.xml');
+    assert(hostileXml.includes('R&amp;D &lt;Lab&gt;') && hostileXml.includes('a &amp; b &lt; c xy') && !hostileXml.includes('\u0001') && wellFormed(hostileXml), 'D6 special characters are escaped and control characters dropped');
+    const lineXml = await partText(await unzip(await generateDocx({ ...sspDoc, sections: [{ id: 'x', title: 'S', content: 'line1\nline2' }] })), 'word/document.xml');
+    assert(lineXml.includes('line1</w:t><w:br/><w:t xml:space="preserve">line2'), 'D7 a line break becomes a Word line break inside one run');
+    const mdDoc = { ...sspDoc, sections: [{ id: 'x', title: 'S', content: 'a **b** c' }] };
+    const mdXml = await partText(await unzip(await generateDocx(mdDoc)), 'word/document.xml');
+    assert(mdXml.includes('a **b** c') && mdXml.includes('**') === generatePrintableHtml(mdDoc).includes('**'), 'D8 text is written verbatim, no Markdown, like the printable HTML');
+
+    const figZip = await unzip(await generateDocx(figDoc(docxFig), { diagramImages: { e1: px(2000, 1000) } }));
+    const figXml = await partText(figZip, 'word/document.xml');
+    assert(
+      figZip.file('word/media/image2.png') !== null &&
+        (await partText(figZip, 'word/_rels/document.xml.rels')).includes('media/image2.png') &&
+        figXml.includes('<wp:extent cx="5943600" cy="2971800"/>') &&
+        figXml.includes('Network diagram — net.png'),
+      'D9 a png figure is embedded at the text width with its caption'
+    );
+    const svgZip = await unzip(await generateDocx(figDoc(docxFig), { diagramImages: { e1: 'data:image/svg+xml;base64,PHN2Zy8+' } }));
+    assert(Object.keys(svgZip.files).every(n => !n.startsWith('word/media/image2')) && (await partText(svgZip, 'word/document.xml')).includes(esc(figureListedText(docxFig))), 'D10 an svg figure is listed, never embedded');
+    const webpZip = await unzip(await generateDocx(figDoc(docxFig), { diagramImages: { e1: 'data:image/webp;base64,AAAA' } }));
+    assert(Object.keys(webpZip.files).every(n => !n.startsWith('word/media/image2')) && (await partText(webpZip, 'word/document.xml')).includes(esc(figureListedText(docxFig))), 'D10b a webp figure is listed, not embedded');
+    const listedFig = { ...docxFig, display: 'listed' as const, note: 'Kept offline' };
+    assert((await partText(await unzip(await generateDocx(figDoc(listedFig), { diagramImages: { e1: px(10, 10) } })), 'word/document.xml')).includes('Kept offline'), 'D11 a listed figure shows its note');
+    assert(Buffer.compare(Buffer.from(await generateDocx(sspDoc)), Buffer.from(await generateDocx(sspDoc))) === 0, 'D12 the same document gives byte-identical files');
+    const hwDoc = compileReportDocument('HARDWARE_INVENTORY', mockMetadata, cmmcL1Controls, mockControlStates);
+    const hwXml = await partText(await unzip(await generateDocx(hwDoc)), 'word/document.xml');
+    assert(docxXml.includes('Assessment Compliance Readiness Posture') && !hwXml.includes('Assessment Compliance Readiness Posture'), 'D13 the score box shows on an SSP and not on an inventory document');
+    assert(
+      docxXml.includes('<w:br w:type="page"/>') && countOf(docxXml, '<w:pageBreakBefore/>') === sspDoc.sections.filter((_, i) => i > 0 && i % 2 === 0).length,
+      'D14 a page break follows the cover and every second section starts a page'
+    );
+    const poamXml = await partText(await unzip(await generateDocx(poamDoc)), 'word/document.xml');
+    assert(poamXml.includes('<w:b/></w:rPr><w:t xml:space="preserve">POAM-'), 'D15 a POA&M weakness id is bold');
+    const docxModalSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'reports', 'ArtifactExportModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
+    const docxHandler = docxModalSrc.slice(docxModalSrc.indexOf('const handleDownloadDocx'), docxModalSrc.indexOf('const handleExportJson'));
+    assert(
+      docxModalSrc.includes("import('../../data/reports/docxWriter')") && docxModalSrc.includes('<ErrorNotice message={docxExportError}') && !/^import[^\n]*docxWriter/m.test(docxModalSrc) &&
+        docxModalSrc.includes('Download Word (.docx)') && docxHandler.length > 0 && !docxHandler.includes('console.'),
+      'D16 the modal loads the writer on demand, shows its error and never logs'
+    );
+    const viteSrc = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf8');
+    assert(viteSrc.indexOf("'docx-writer'") > 0 && viteSrc.indexOf("'docx-writer'") < viteSrc.indexOf("return 'report-compilers'"), 'D17 the Word writer has its own chunk, matched before the report compilers');
+    const partsWellFormed = await Promise.all(Object.keys(figZip.files).filter(n => /\.(xml|rels)$/.test(n)).map(async n => [n, wellFormed(await partText(figZip, n))] as const));
+    assert(partsWellFormed.length === 7 && partsWellFormed.every(([, ok]) => ok), `D18 every XML part is well-formed (${partsWellFormed.filter(([, ok]) => !ok).map(([n]) => n).join(', ') || 'all'})`);
 
     // -------------------------------------------------------------
     // Summary

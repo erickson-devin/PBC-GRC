@@ -1,4 +1,4 @@
-import { CompiledDocument, MachineReadablePackage, POAMEntry } from '../../types/report';
+import { CompiledDocument, MachineReadablePackage, POAMEntry, ReportFigure } from '../../types/report';
 import { AssessmentState } from '../../types/cmmc';
 import { computeSha256 } from '../audit/cryptoUtils';
 import { NOT_RECORDED, SIGNATURE_BLANK } from './documentDefaults';
@@ -16,7 +16,7 @@ export const PITCH_BLACK_CYBER_LOGO_BASE64 = 'data:image/png;base64,iVBORw0KGgoA
 /**
  * Helper to escape HTML special characters.
  */
-function escapeHtml(str: string | number | undefined | null): string {
+export function escapeHtml(str: string | number | undefined | null): string {
   if (str === undefined || str === null) return '';
   return String(str)
     .replace(/&/g, '&amp;')
@@ -24,6 +24,45 @@ function escapeHtml(str: string | number | undefined | null): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+/** The image data URI of a figure when it is shown as an image and the URI is a verified image data URI, else undefined. */
+export function figureImageUri(fig: ReportFigure, images?: Readonly<Record<string, string>>): string | undefined {
+  const uri = fig.display === 'image' && fig.evidenceId && images ? images[fig.evidenceId] : undefined;
+  return isSafeImageDataUri(uri) ? uri : undefined;
+}
+
+/** The plain-text line for a figure that is listed instead of embedded. */
+export function figureListedText(fig: ReportFigure): string {
+  const hash = fig.sha256 ? ` — SHA-256 ${fig.sha256}` : '';
+  const noteText = fig.note ?? (fig.display === 'image' ? IMAGE_NOT_EMBEDDED_NOTE : '');
+  const note = noteText ? ` — ${noteText}` : '';
+  return `${fig.caption}: ${fig.fileName}${hash}${note}`;
+}
+
+/** Table cells that are identifiers (POA&M weakness, control and HIPAA citation ids) are shown in bold. */
+export function isIdCell(text: string): boolean {
+  return text.startsWith('POAM-') || text.startsWith('AC.') || text.startsWith('CC') || text.startsWith('164.');
+}
+
+/** File name for a downloaded document: system name, document type and the UTC date. */
+export function documentFileName(doc: CompiledDocument, ext: 'html' | 'docx'): string {
+  const safeName = (doc.metadata.systemName || 'compliance_document')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '_');
+  return `${safeName}_${doc.documentType.toLowerCase()}_${new Date().toISOString().split('T')[0]}.${ext}`;
+}
+
+/** Hands a blob to the browser as a download. */
+export function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export type StatusBadgeClass = 'status-met' | 'status-in-progress' | 'status-not-met' | 'status-not-started';
@@ -432,7 +471,7 @@ export function generatePrintableHtml(
       if (cls) return `<span class="status-badge ${cls}">${escapeHtml(text)}</span>`;
     }
 
-    if (text.startsWith('POAM-') || text.startsWith('AC.') || text.startsWith('CC') || text.startsWith('164.')) {
+    if (isIdCell(text)) {
       return `<strong>${escapeHtml(text)}</strong>`;
     }
 
@@ -608,18 +647,15 @@ export function generatePrintableHtml(
 
         // Diagram figures (SSP 2.1.4 / 2.1.5): an <img> only for a verified image data URI held in memory, everything else is a listed line
         for (const fig of sub.figures ?? []) {
-          const uri = fig.display === 'image' && fig.evidenceId && diagramImages ? diagramImages[fig.evidenceId] : undefined;
-          if (isSafeImageDataUri(uri)) {
+          const uri = figureImageUri(fig, diagramImages);
+          if (uri) {
             html += `
           <figure style="margin: 10px 0; page-break-inside: avoid; break-inside: avoid;">
             <img src="${uri}" alt="${escapeHtml(fig.caption)}" style="max-width: 100%; height: auto; border: 1px solid #cbd5e1;" />
             <figcaption style="font-size: 8.5pt; color: #475569; margin-top: 4px;">${escapeHtml(fig.caption)} — ${escapeHtml(fig.fileName)}</figcaption>
           </figure>`;
           } else {
-            const hash = fig.sha256 ? ` — SHA-256 ${fig.sha256}` : '';
-            const noteText = fig.note ?? (fig.display === 'image' ? IMAGE_NOT_EMBEDDED_NOTE : '');
-            const note = noteText ? ` — ${noteText}` : '';
-            html += `<div class="subsection-content" style="page-break-inside: avoid;">${escapeHtml(`${fig.caption}: ${fig.fileName}${hash}${note}`)}</div>`;
+            html += `<div class="subsection-content" style="page-break-inside: avoid;">${escapeHtml(figureListedText(fig))}</div>`;
           }
         }
 
@@ -685,18 +721,7 @@ export function triggerBrowserPrint(doc: CompiledDocument, diagramImages?: Reado
  */
 export function downloadHtmlDocument(doc: CompiledDocument, diagramImages?: Readonly<Record<string, string>>): void {
   const html = generatePrintableHtml(doc, { theme: 'light', diagramImages });
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  const safeName = (doc.metadata.systemName || 'compliance_document')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '_');
-  a.href = url;
-  a.download = `${safeName}_${doc.documentType.toLowerCase()}_${new Date().toISOString().split('T')[0]}.html`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  saveBlob(new Blob([html], { type: 'text/html;charset=utf-8;' }), documentFileName(doc, 'html'));
 }
 
 /**
@@ -793,17 +818,10 @@ export async function downloadJsonPackage(
 ): Promise<void> {
   const pkg = await generateMachineReadablePackage(doc, state);
   const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
   const safeName = (doc.metadata.systemName || 'compliance_package')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '_');
-  a.href = url;
-  a.download = `${safeName}_audit_package_${new Date().toISOString().split('T')[0]}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  saveBlob(blob, `${safeName}_audit_package_${new Date().toISOString().split('T')[0]}.json`);
 }
 
 /**
@@ -848,15 +866,8 @@ export function generatePoamCsv(poamEntries: POAMEntry[]): string {
 export function downloadPoamCsv(poamEntries: POAMEntry[], systemName: string = 'system'): void {
   const csv = generatePoamCsv(poamEntries);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
   const safeName = systemName.toLowerCase().replace(/[^a-z0-9]/g, '_');
-  a.href = url;
-  a.download = `${safeName}_poam_matrix_${new Date().toISOString().split('T')[0]}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  saveBlob(blob, `${safeName}_poam_matrix_${new Date().toISOString().split('T')[0]}.csv`);
 }
 
 /**
@@ -865,13 +876,6 @@ export function downloadPoamCsv(poamEntries: POAMEntry[], systemName: string = '
 export function downloadInventoryCsv(doc: CompiledDocument): void {
   const csv = generateInventoryCsv(doc);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
   const safeName = (doc.metadata.systemName || 'system').toLowerCase().replace(/[^a-z0-9]/g, '_');
-  a.href = url;
-  a.download = `${safeName}_${doc.documentType.toLowerCase()}_${new Date().toISOString().split('T')[0]}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  saveBlob(blob, `${safeName}_${doc.documentType.toLowerCase()}_${new Date().toISOString().split('T')[0]}.csv`);
 }
