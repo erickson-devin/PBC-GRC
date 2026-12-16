@@ -24,7 +24,7 @@ const ROOT = path.resolve(here, '..');
 /** SPDX ids (and the legacy "BSD" some packages declare) that a proprietary product may ship with their notices. */
 export const ALLOWED_LICENSES: readonly string[] = [
   'MIT', 'ISC', 'BSD', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'Apache-2.0', 'Zlib', 'BlueOak-1.0.0', 'CC0-1.0',
-  'Unlicense', 'Python-2.0', 'CC-BY-4.0',
+  'Unlicense', 'Python-2.0', 'PSF-2.0', 'CC-BY-4.0',
 ];
 
 /** Packages whose lockfile entry carries no licence field; the value is what their own LICENSE file grants. */
