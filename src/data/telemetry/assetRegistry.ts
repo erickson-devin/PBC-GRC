@@ -341,25 +341,6 @@ export function buildSimulatedDiscoveryBatch(): AccretionDiscoveryItem[] {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Confirm Discovered Asset Classification
-// ---------------------------------------------------------------------------
-
-export function confirmDiscoveredAsset(
-  tenantId: string,
-  assetId: string,
-  confirmedCategory: CmmcAssetCategory
-): EnclaveAsset {
-  return updateEnclaveAsset(
-    assetId,
-    {
-      cmmcAssetCategory: confirmedCategory,
-      discoveryStatus: 'ACTIVE',
-    },
-    tenantId
-  );
-}
-
-// ---------------------------------------------------------------------------
 // 9. Discovery endpoint
 // ---------------------------------------------------------------------------
 

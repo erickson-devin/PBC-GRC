@@ -6,8 +6,6 @@ import type { AssessmentState, SSPMetadata } from '../types/cmmc';
 import { SSP_METADATA_FIELDS, type SspField, type SspMetadataFields, type SspMetadataRecord } from '../types/sspMetadata';
 import { NOTES_AUTOSAVE_DELAY_MS, browserScheduler, type AutosaveScheduler } from './notesAutosave';
 
-export { stripSspMetadataForCache } from '../services/browserStorageScrub';
-
 /** Shown (through the save-error notice) when the server's copy changed under an edit: fixed text, never the SSP text. */
 export const SSP_METADATA_STALE_MESSAGE =
   'The SSP details changed on the server after this page loaded, so your edit was not saved. Reload the page to see the server copy.';

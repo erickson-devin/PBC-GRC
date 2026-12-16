@@ -6,8 +6,6 @@ import { SPRS_MAX_SCORE, SPRS_MIN_SCORE } from '../reports/sprsCompiler';
 
 export const SPRS_DEFAULT_GOAL = SPRS_MAX_SCORE;
 
-export const SPRS_GOAL_ERROR_TEXT = `Enter a whole number from ${SPRS_MIN_SCORE} to ${SPRS_MAX_SCORE}`;
-
 /** A whole number within the SPRS range, or null (no goal stored: the default shows). Anything else, a numeric string included, is refused. */
 export function validateSprsGoal(v: unknown): { ok: true; value: number | null } | { ok: false } {
   if (v === null) return { ok: true, value: null };
