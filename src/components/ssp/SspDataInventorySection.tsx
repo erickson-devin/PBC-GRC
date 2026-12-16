@@ -6,15 +6,17 @@ import type { SspSectionStatus } from '../../data/ssp/sspCompleteness';
 import { categoryLink, type CuiRegistry } from '../../data/cui/cuiRegistry';
 import { fieldFlags, missingItemsLine } from '../../data/ssp/sspBuilderView';
 import {
+  EXPORT_CONTROLLED_CATEGORY_ID,
   SSP_INVENTORY_TEXT,
+  answerValue,
   assignmentCount,
   bannerText,
   canUntick,
   cuiRequirementLine,
   dataInventorySaveErrorText,
   designationView,
+  exptSuggested,
   fciHint,
-  fciValue,
   filterRegistry,
   matrixRows,
   registryEntry,
@@ -22,10 +24,11 @@ import {
   removeCategory,
   removeCategoryConfirmText,
   roleValue,
-  setFci,
+  setAnswer,
   setToolRole,
   toggleCategory,
   type CuiRole,
+  type DataFlagField,
   type DesignationTone,
 } from '../../data/ssp/sspInventoryView';
 import { ErrorNotice } from '../common/ErrorNotice';
@@ -45,11 +48,17 @@ interface SspDataInventorySectionProps {
   onOpenRegister: () => void;
 }
 
-const FCI_OPTIONS = [
+const ANSWER_OPTIONS = [
   { value: 'yes', label: 'Yes' },
   { value: 'no', label: 'No' },
   { value: 'unset', label: 'Not answered' },
 ] as const;
+
+const ANSWERS: ReadonlyArray<{ field: DataFlagField; legend: string; definition: string }> = [
+  { field: 'handlesFci', legend: SSP_INVENTORY_TEXT.fciQuestion, definition: SSP_INVENTORY_TEXT.fciDefinition },
+  { field: 'handlesItar', legend: SSP_INVENTORY_TEXT.itarQuestion, definition: SSP_INVENTORY_TEXT.itarDefinition },
+  { field: 'handlesEar', legend: SSP_INVENTORY_TEXT.earQuestion, definition: SSP_INVENTORY_TEXT.earDefinition },
+];
 
 const ROLES: ReadonlyArray<{ role: CuiRole; header: string; verb: string }> = [
   { role: 'stores', header: 'Stored', verb: 'stores' },
@@ -80,7 +89,41 @@ const NaraLink: React.FC<{ href: string; children: React.ReactNode; hidden: stri
   </a>
 );
 
-/** 1.4 Information Types: the FCI answer, the CUI categories of the NARA CUI Registry and the tools that store, process or transmit each. Autosaved by the parent's hook. */
+/** One yes / no / not answered question of 1.4 with the definition it is answered against. */
+const AnswerFieldset: React.FC<{
+  name: string;
+  legend: string;
+  definition: string;
+  required: boolean;
+  value: boolean | null;
+  editable: boolean;
+  hint?: string | null;
+  onAnswer: (v: 'yes' | 'no' | 'unset') => void;
+}> = ({ name, legend, definition, required, value, editable, hint, onAnswer }) => (
+  <fieldset aria-describedby={`${name}-definition`} className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+    <legend className="px-1 text-xs font-semibold text-slate-300">
+      {legend}
+      {required && (
+        <>
+          <span className="text-rose-300" aria-hidden="true"> *</span>
+          <span className="sr-only"> (required)</span>
+        </>
+      )}
+    </legend>
+    <p id={`${name}-definition`} className="px-1 text-[11px] text-slate-400">{definition}</p>
+    <div className="flex flex-wrap gap-x-5 gap-y-2 pt-2">
+      {ANSWER_OPTIONS.map((o) => (
+        <label key={o.value} className="flex items-center gap-2 text-xs text-slate-300">
+          <input type="radio" name={name} checked={answerValue(value) === o.value} onChange={() => onAnswer(o.value)} className="accent-brand-500" disabled={!editable} />
+          {o.label}
+        </label>
+      ))}
+    </div>
+    {hint && <p className="mt-2 text-xs text-amber-300">{hint}</p>}
+  </fieldset>
+);
+
+/** 1.4 Information Types: the FCI, ITAR and EAR answers, the CUI categories of the NARA CUI Registry and the tools that store, process or transmit each. Autosaved by the parent's hook. */
 export const SspDataInventorySection: React.FC<SspDataInventorySectionProps> = ({
   framework,
   data,
@@ -167,33 +210,28 @@ export const SspDataInventorySection: React.FC<SspDataInventorySectionProps> = (
 
       {body && (
         <>
-          <fieldset className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
-            <legend className="px-1 text-xs font-semibold text-slate-300">
-              {SSP_INVENTORY_TEXT.fciQuestion}
-              {fci.required && (
-                <>
-                  <span className="text-rose-300" aria-hidden="true"> *</span>
-                  <span className="sr-only"> (required)</span>
-                </>
+          {ANSWERS.map((a) => (
+            <AnswerFieldset
+              key={a.field}
+              name={`${baseId}-${a.field}`}
+              legend={a.legend}
+              definition={a.definition}
+              required={a.field === 'handlesFci' && fci.required}
+              value={record[a.field]}
+              editable={editable}
+              hint={a.field === 'handlesFci' ? hint : null}
+              onAnswer={(v) => onChange(setAnswer(record, a.field, v))}
+            />
+          ))}
+
+          {exptSuggested(record) && (
+            <div className="space-y-2">
+              <p role="note" className="text-xs text-amber-300">{SSP_INVENTORY_TEXT.exptSuggestion}</p>
+              {editable && (
+                <button type="button" onClick={() => onChange(toggleCategory(record, EXPORT_CONTROLLED_CATEGORY_ID, true))} className={BUTTON}>{SSP_INVENTORY_TEXT.exptAdd}</button>
               )}
-            </legend>
-            <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1">
-              {FCI_OPTIONS.map((o) => (
-                <label key={o.value} className="flex items-center gap-2 text-xs text-slate-300">
-                  <input
-                    type="radio"
-                    name={`${baseId}-fci`}
-                    checked={fciValue(record.handlesFci) === o.value}
-                    onChange={() => onChange(setFci(record, o.value))}
-                    className="accent-brand-500"
-                    disabled={!editable}
-                  />
-                  {o.label}
-                </label>
-              ))}
             </div>
-            {hint && <p className="mt-2 text-xs text-amber-300">{hint}</p>}
-          </fieldset>
+          )}
 
           {requirement && (
             <p role={requirement.tone === 'rose' ? 'note' : undefined} className={`text-xs ${TONE_TEXT[requirement.tone]}`}>{requirement.text}</p>

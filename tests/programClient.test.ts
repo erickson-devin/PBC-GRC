@@ -632,9 +632,15 @@ async function headers() {
     stub(200, { handlesFci: null, categories: [], updatedAt: null, updatedBy: null });
     const dataGot = await ApiClient.getDataInventory('t1', 'p1');
     assert(calls[0].url === '/api/v1/program-inventory/data-inventory' && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-program-id') === 'p1' && dataGot.handlesFci === null && dataGot.updatedAt === null, 'PINV-H4 getDataInventory is GET /program-inventory/data-inventory with x-program-id', calls[0].url);
+    stub(200, { handlesFci: null, handlesItar: true, handlesEar: 'x', categories: [], updatedAt: null, updatedBy: null });
+    const dataFlags = await ApiClient.getDataInventory('t1', 'p1');
+    assert(dataFlags.handlesItar === true && dataFlags.handlesEar === null, 'PINV-H4b getDataInventory reads handlesItar and handlesEar as booleans, anything else as null', dataFlags);
     stub(200, { handlesFci: true, categories: [], updatedAt: '2026-11-19T00:00:00.000Z', updatedBy: 'u', changed: true });
     const dataPut = await ApiClient.putDataInventory('t1', { handlesFci: true, categories: [{ categoryId: 'CTI', tools: [{ toolId: 'k1', stores: true, processes: false, transmits: false }] }] }, null, 'p1');
     assert(calls[0].url === '/api/v1/program-inventory/data-inventory' && calls[0].init.method === 'PUT' && calls[0].init.body === '{"handlesFci":true,"categories":[{"categoryId":"CTI","tools":[{"toolId":"k1","stores":true,"processes":false,"transmits":false}]}],"expectedUpdatedAt":null}' && headerOf(calls[0], 'x-program-id') === 'p1' && dataPut.changed === true && dataPut.updatedAt === '2026-11-19T00:00:00.000Z', 'PINV-H5 putDataInventory is PUT with the whole record and expectedUpdatedAt (null on a first write)', calls[0].init.body);
+    stub(200, { handlesFci: true, handlesItar: false, handlesEar: true, categories: [], updatedAt: '2026-11-19T00:00:00.000Z', updatedBy: 'u', changed: true });
+    const flagsPut = await ApiClient.putDataInventory('t1', { handlesFci: true, handlesItar: false, handlesEar: true, categories: [] }, null, 'p1');
+    assert(calls[0].init.body === '{"handlesFci":true,"handlesItar":false,"handlesEar":true,"categories":[],"expectedUpdatedAt":null}' && flagsPut.handlesItar === false && flagsPut.handlesEar === true, 'PINV-H5c putDataInventory sends handlesItar and handlesEar after handlesFci', calls[0].init.body);
     stub(409, { error: 'The data inventory was saved by someone else after you loaded it.', code: 'stale_write', current: { updatedAt: 'x', updatedBy: 'SECRET-MARK' } });
     let dataStale: { message: string; reason?: string } | null = null;
     try { await ApiClient.putDataInventory('t1', { handlesFci: false, categories: [{ categoryId: 'NOPE-MARK', tools: [] }] }, '2026-11-19T00:00:00.000Z'); } catch (err) { dataStale = err as typeof dataStale; }

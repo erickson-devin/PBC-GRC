@@ -125,6 +125,8 @@ export interface CuiToolRole {
 
 export interface DataInventoryRecord {
   handlesFci: boolean | null;
+  handlesItar: boolean | null;
+  handlesEar: boolean | null;
   categories: { categoryId: string; tools: CuiToolRole[] }[];
   updatedAt: string | null;
   updatedBy: string | null;

@@ -32,8 +32,8 @@ import {
  *   GET    /                                         { programId, declared, toolIds, controlLinks, vendorDocuments }       any member
  *   PATCH  /tools                                    { add?, remove?, force? } the boundary, as deltas          TENANT_OWNER / TENANT_ADMIN / MSP_ADMIN
  *   PUT    /tools/:toolId/controls                   { controls: [{ controlId, evidenceSource }], expectedControlIds }
- *   GET    /data-inventory                           { handlesFci, categories, updatedAt, updatedBy }
- *   PUT    /data-inventory                           { handlesFci, categories, expectedUpdatedAt }
+ *   GET    /data-inventory                           { handlesFci, handlesItar, handlesEar, categories, updatedAt, updatedBy }
+ *   PUT    /data-inventory                           { handlesFci, handlesItar, handlesEar, categories, expectedUpdatedAt }
  *   POST   /vendor-documents                         { vendorId, evidenceId, docKind }
  *   DELETE /vendor-documents/:vendorId/:evidenceId
  *   GET    /events[?limit=n]                         { events }: newest first (ids, counts and flags only)
@@ -111,7 +111,7 @@ router.get('/data-inventory', async (req: Request, res: Response): Promise<void>
   }
 });
 
-/** PUT /data-inventory: { handlesFci, categories, expectedUpdatedAt } (a whole replace) -> { ...record, changed }. */
+/** PUT /data-inventory: { handlesFci, handlesItar, handlesEar, categories, expectedUpdatedAt } (a whole replace) -> { ...record, changed }. */
 router.put('/data-inventory', async (req: Request, res: Response): Promise<void> => {
   const body = req.body ?? {};
   const expected = parseExpectedUpdatedAt(body.expectedUpdatedAt);

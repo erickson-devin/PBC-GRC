@@ -301,6 +301,8 @@ export function validateVendorDocumentInput(body: unknown): Validation<{ vendorI
 
 export interface DataInventoryInput {
   handlesFci: boolean | null;
+  handlesItar: boolean | null;
+  handlesEar: boolean | null;
   categories: { categoryId: string; tools: CuiToolRole[] }[];
 }
 
@@ -309,14 +311,17 @@ export type DataInventoryValidation =
   | { ok: false; error: string; code: 'invalid' | 'unknown_cui_category'; /** Position of the offending category in the request (the id itself is never echoed). */ index?: number };
 
 /**
- * Body of PUT /program-inventory/data-inventory: { handlesFci, categories: [{ categoryId, tools: [{ toolId, stores, processes, transmits }] }] }, a whole
+ * Body of PUT /program-inventory/data-inventory: { handlesFci, handlesItar, handlesEar, categories: [{ categoryId, tools: [{ toolId, stores, processes, transmits }] }] }, a whole
  * replace. A category id must be in `knownCategoryIds` (the shipped registry) or already stored (`storedCategoryIds`: a later registry may drop an id
- * a program still holds); anything else is `unknown_cui_category`. A tool row needs at least one of stores / processes / transmits.
+ * a program still holds); anything else is `unknown_cui_category`. handlesItar and handlesEar are true, false or null (absent is null). A tool row needs at least one of stores / processes / transmits.
  */
 export function validateDataInventoryInput(body: unknown, knownCategoryIds: ReadonlySet<string>, storedCategoryIds: ReadonlySet<string>): DataInventoryValidation {
   const bad = (error: string): DataInventoryValidation => ({ ok: false, error, code: 'invalid' });
   if (!isRecord(body)) return bad('Request body must be a JSON object');
   if (body.handlesFci !== null && typeof body.handlesFci !== 'boolean') return bad('handlesFci must be true, false or null');
+  for (const k of ['handlesItar', 'handlesEar'] as const) {
+    if (body[k] !== undefined && body[k] !== null && typeof body[k] !== 'boolean') return bad(`${k} must be true, false or null`);
+  }
   if (!Array.isArray(body.categories)) return bad('categories must be a list');
   if (body.categories.length > Math.max(knownCategoryIds.size, 1) + storedCategoryIds.size) return bad('categories has too many entries');
   const seenCategories = new Set<string>();
@@ -345,5 +350,5 @@ export function validateDataInventoryInput(body: unknown, knownCategoryIds: Read
     }
     categories.push({ categoryId: c.categoryId, tools });
   }
-  return { ok: true, value: { handlesFci: body.handlesFci, categories } };
+  return { ok: true, value: { handlesFci: body.handlesFci, handlesItar: typeof body.handlesItar === 'boolean' ? body.handlesItar : null, handlesEar: typeof body.handlesEar === 'boolean' ? body.handlesEar : null, categories } };
 }

@@ -15,6 +15,7 @@ import { useSspProfile } from '../../hooks/useSspProfile';
 import { useSspReviews } from '../../hooks/useSspReviews';
 import { useSspInventory } from '../../hooks/useSspInventory';
 import { useDataInventory } from '../../hooks/useDataInventory';
+import { useDeviceLifecycle } from '../../hooks/useDeviceLifecycle';
 import { useSspDocuments } from '../../hooks/useSspDocuments';
 import { useVendorRegister } from '../../hooks/useVendorRegister';
 import { providerNameMap } from '../../data/objectiveResponsibility';
@@ -56,8 +57,10 @@ import {
   NO_TOOLS_RECORDED,
   SYSTEM_DETAILS_HEADERS,
   dataInventoryTableRows,
+  informationTypeFlagItems,
 } from '../../data/inventory/sspInventory';
-import { informationTypesCopyLine, systemDetailsCopyLines, systemDetailsRows, yesNoLabel } from '../../data/ssp/sspInventoryView';
+import { userDevicesSubsection } from '../../data/ssp/sspUserDevices';
+import { informationTypesCopyLine, systemDetailsCopyLines, systemDetailsRows } from '../../data/ssp/sspInventoryView';
 import { DOCUMENTS_NOT_AVAILABLE, SSP_DOCUMENT_HEADERS, documentsSubsection, sspDocumentTableRows } from '../../data/documents/sspDocuments';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { SspSectionNav } from './SspSectionNav';
@@ -115,6 +118,8 @@ export const SSPBuilder: React.FC = () => {
 
   // Another screen (the export modal's gap list) can ask for a section: then the builder opens on the edit view
   const [viewMode, setViewMode] = useState<'document' | 'form'>(() => (sspFocusSection ? 'form' : 'document'));
+  const deviceLc = useDeviceLifecycle({ enabled: viewMode === 'document' });
+  const userDevicesSub = useMemo(() => (deviceLc.summary ? userDevicesSubsection(deviceLc.summary, activeFramework) : null), [deviceLc.summary, activeFramework]);
   const [activeSection, setActiveSection] = useState<SspSectionId>('identification');
   const [focusPending, setFocusPending] = useState(false);
   const sectionHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -803,8 +808,12 @@ export const SSPBuilder: React.FC = () => {
             ) : (
               <>
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
-                  <span className="text-slate-500 block font-medium">Federal Contract Information (FCI)</span>
-                  <span className="text-slate-900 font-semibold">{yesNoLabel(inv.snapshot.handlesFci)}</span>
+                  {informationTypeFlagItems(inv.snapshot).map((item) => (
+                    <React.Fragment key={item.label}>
+                      <span className="text-slate-500 block font-medium">{item.label}</span>
+                      <span className="text-slate-900 font-semibold block">{item.value}</span>
+                    </React.Fragment>
+                  ))}
                   {inv.snapshot.registryAsOf && <span className="text-slate-500 block mt-0.5">CUI category list (NARA CUI Registry) as of {inv.snapshot.registryAsOf}</span>}
                 </div>
                 {inv.snapshot.categories.length === 0 ? (
@@ -850,7 +859,40 @@ export const SSPBuilder: React.FC = () => {
               <span className="text-slate-900">{meta.systemEnvironment}</span>
             </div>
 
-            {/* 2.1.4 / 2.1.5 (#244): the approved diagrams in the words of the compiled SSP (sspDiagramSubsections); the only 2.1.x subsections shown here, because a reader expects to see them */}
+            {/* 2.1.3 (#347): the user devices in the words of the compiled SSP (userDevicesSubsection); nothing while loading or when it failed */}
+            {userDevicesSub && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-slate-700">{userDevicesSub.title}</h4>
+                {userDevicesSub.content && <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-800 whitespace-pre-wrap">{userDevicesSub.content}</div>}
+                {userDevicesSub.table && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs border border-slate-200">
+                      <thead>
+                        <tr className="bg-slate-50 text-left">
+                          {userDevicesSub.table.headers.map((h) => (
+                            <th key={h} scope="col" className="px-3 py-2 border-b border-slate-200 font-semibold text-slate-700">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {userDevicesSub.table.rows.map((row, i) => {
+                          const cells = Array.isArray(row) ? row : row.cells;
+                          return (
+                            <tr key={i} className="border-b border-slate-100 last:border-0">
+                              {cells.map((cell, j) => (
+                                <td key={j} className={`px-3 py-2 ${j === 0 ? 'text-slate-900 font-semibold' : 'text-slate-700'}`}>{cell}</td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 2.1.4 / 2.1.5 (#244): the approved diagrams in the words of the compiled SSP (sspDiagramSubsections); with 2.1.3 above, the only 2.1.x subsections shown here, because a reader expects to see them */}
             {docs.status === 'loading' && diagramChecklistApplies(activeFramework) && (
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-800">{SSP_DIAGRAMS_COPY.loading}</div>
             )}

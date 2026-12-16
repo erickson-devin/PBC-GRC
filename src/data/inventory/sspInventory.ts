@@ -45,6 +45,8 @@ export interface SspInventorySnapshot {
   /** The program's boundary tools, out-of-scope ones left out (D11), by name. */
   tools: SspInventoryToolRow[];
   handlesFci: boolean | null;
+  handlesItar: boolean | null;
+  handlesEar: boolean | null;
   categories: SspInventoryCategoryRow[];
   /** The `asOf` of the CUI Registry list the category names come from; null without a registry. */
   registryAsOf: string | null;
@@ -97,7 +99,7 @@ function boundaryOf(a: InventorySources): InventoryTool[] {
  * gives an empty snapshot with `supported: false`. A category the registry does not list keeps its id and no name; a tool that no longer exists is skipped.
  */
 export function buildSspInventorySnapshot(a: InventorySources): SspInventorySnapshot {
-  if (!a.supported) return { supported: false, tools: [], handlesFci: null, categories: [], registryAsOf: null };
+  if (!a.supported) return { supported: false, tools: [], handlesFci: null, handlesItar: null, handlesEar: null, categories: [], registryAsOf: null };
   const tools: SspInventoryToolRow[] = boundaryOf(a)
     .filter((t) => t.assetCategory !== 'OUT_OF_SCOPE')
     .map((t) => ({ id: t.id, name: t.name, deployment: t.deployment, assetCategory: t.assetCategory, endUsers: t.endUsers, privilegedUsers: t.privilegedUsers }))
@@ -126,7 +128,7 @@ export function buildSspInventorySnapshot(a: InventorySources): SspInventorySnap
       };
     })
     .sort((x, y) => byName(x.name ?? x.id, y.name ?? y.id) || x.id.localeCompare(y.id));
-  return { supported: true, tools, handlesFci: a.data?.handlesFci ?? null, categories, registryAsOf: a.registry?._meta.asOf ?? null };
+  return { supported: true, tools, handlesFci: a.data?.handlesFci ?? null, handlesItar: a.data?.handlesItar ?? null, handlesEar: a.data?.handlesEar ?? null, categories, registryAsOf: a.registry?._meta.asOf ?? null };
 }
 
 const count = (n: number | null): string => (n === null ? NOT_RECORDED : String(n));
@@ -169,12 +171,21 @@ export function systemDetailsSubsections(s: SspInventorySnapshot): ReportSubsect
   ];
 }
 
+/** The three yes / no answers of 1.4 (FCI, ITAR, EAR) as label / value pairs, the one place every rendering of them comes from. */
+export function informationTypeFlagItems(s: Pick<SspInventorySnapshot, 'handlesFci' | 'handlesItar' | 'handlesEar'>): { label: string; value: string }[] {
+  return [
+    { label: 'Federal Contract Information (FCI)', value: yesNo(s.handlesFci) },
+    { label: 'ITAR-controlled technical data (22 CFR 120-130)', value: yesNo(s.handlesItar) },
+    { label: 'EAR-controlled technology or software (15 CFR 730-774)', value: yesNo(s.handlesEar) },
+  ];
+}
+
 /** 1.4 Information Types (FCI and CUI). Unsupported: a single "not available" item. */
 export function dataInventorySubsection(s: SspInventorySnapshot, framework: string): ReportSubsection {
   const title = '1.4 Information Types (FCI and CUI)';
   if (!s.supported) return { title, items: [{ label: 'Information types', value: INVENTORY_NOT_AVAILABLE }] };
   const items = [
-    { label: 'Federal Contract Information (FCI)', value: yesNo(s.handlesFci) },
+    ...informationTypeFlagItems(s),
     ...(s.registryAsOf ? [{ label: 'CUI category list (NARA CUI Registry) as of', value: s.registryAsOf }] : []),
   ];
   if (s.categories.length === 0) {
@@ -195,7 +206,7 @@ export function sspInventoryMarkdown(s: SspInventorySnapshot, framework: string)
   md += `### 1.3.1 Number of End Users and Privileged Users\n\n`;
   md += s.tools.length === 0 ? `${NO_TOOLS_RECORDED}\n\n` : `${mdTable(SYSTEM_DETAILS_HEADERS, systemDetailsTableRows(s))}\n`;
   md += `## 1.4 Information Types (FCI and CUI)\n\n`;
-  md += `- **Federal Contract Information (FCI):** ${yesNo(s.handlesFci)}\n`;
+  for (const item of informationTypeFlagItems(s)) md += `- **${item.label}:** ${item.value}\n`;
   if (s.registryAsOf) md += `- **CUI category list (NARA CUI Registry) as of:** ${s.registryAsOf}\n`;
   md += `\n`;
   md += s.categories.length === 0

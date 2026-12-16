@@ -283,6 +283,7 @@ assert(quick.includes('Math.min(MAX_BATCH, limitLeft)') && !quick.includes('loca
 const panel = src('src/components/inventory/ToolRegisterPanel.tsx');
 assert(panel.includes('seedCandidatesFromStackProfile(') && panel.includes('setSeedOpen(true)'), 'IU21 survey suggestions are offered, not applied');
 assert((panel.match(/createBatch/g) ?? []).length === 2 && !panel.replace(/onBatch=\{reg\.createBatch\}/g, '').includes('createBatch'), 'IU21 the panel never batch-creates itself');
+assert(panel.includes("openSspSection('data_inventory')") && panel.includes('reg.supported && activeProgram && (') && INVENTORY_UI_TEXT.dataInventoryButton === 'Data inventory', 'IU21b the Tools page opens SSP section 1.4 for a server-backed organization with an open program');
 assert(panel.includes('toolRegisterCsv(') && panel.includes('includeCost: reg.showCost'), 'IU21 CSV export follows the cost access');
 assert(panel.includes('useToolRegister(') && panel.includes('useProgramInventory(') && panel.includes('enabled: view === \'costs\' && costsOn'), 'IU21 memberships load only on the Costs view');
 assert(panel.includes('costsOn') && panel.includes('{view === \'costs\' && costsOn && ('), 'IU21 the Costs view needs cost access');

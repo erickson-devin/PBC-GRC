@@ -895,6 +895,14 @@ console.log('\n--- Tools and Services register (inventory_*, program_tools and f
       blockOf('program_cui_category_tools').includes('CHECK (stores OR processes OR transmits)'),
     'INV-D3b: category ids are 48 characters with hyphens allowed (the CUI Registry ids), and a tool row stores, processes or transmits'
   );
+  const itarSql = 'ALTER TABLE program_data_inventory ADD COLUMN IF NOT EXISTS handles_itar BOOLEAN;';
+  const earSql = 'ALTER TABLE program_data_inventory ADD COLUMN IF NOT EXISTS handles_ear BOOLEAN;';
+  const diStart = TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_data_inventory (');
+  const diEnd = TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS vm_remediation_policy (');
+  assert(
+    [itarSql, earSql].every((sql) => TABLES_SQL.includes(sql) && TABLES_SQL.indexOf(sql) > diStart && TABLES_SQL.indexOf(sql) < diEnd),
+    'INV-D5: program_data_inventory gains nullable handles_itar and handles_ear, added after its table and before vm_remediation_policy'
+  );
   const kindStart = TABLES_SQL.indexOf('ADD CONSTRAINT program_events_kind_check');
   const kindLine = TABLES_SQL.slice(kindStart, TABLES_SQL.indexOf('\n', kindStart));
   assert(!/tool|inventory|cui/.test(kindLine) && kindLine.includes('stack_profile_changed'), 'INV-D4: the program_events kind CHECK is unchanged (the register has its own history tables)');

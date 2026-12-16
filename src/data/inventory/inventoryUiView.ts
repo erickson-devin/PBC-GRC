@@ -17,6 +17,8 @@ import { hasMissingUserCounts, sortForRegister, type ToolFilter } from './toolRe
 
 export const INVENTORY_UI_TEXT = {
   panelTitle: 'Tools and Services',
+  dataInventoryButton: 'Data inventory',
+  dataInventoryHint: '(opens SSP section 1.4, the information this program handles)',
   panelIntro: 'The tools and services your system uses: what each does, where it runs, its CMMC asset category, user counts and the controls it supports. Shared by every program in this organization; boundary membership and control links belong to each program.',
   unsupported: 'The Tools and Services register is kept on the server, so it needs a server-backed organization. This organization is stored only in this browser',
   unsupportedMoveHint: ': move it to the server from the notice above the asset inventory',
