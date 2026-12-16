@@ -287,5 +287,3 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
     </DialogOverlay>
   );
 };
-
-export default DocumentAttachmentsDialog;

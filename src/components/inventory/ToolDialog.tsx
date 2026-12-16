@@ -458,5 +458,3 @@ export const ToolDialog: React.FC<ToolDialogProps> = ({ initial, prefill, vendor
     </DialogOverlay>
   );
 };
-
-export default ToolDialog;

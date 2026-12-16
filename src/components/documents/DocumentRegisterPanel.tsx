@@ -938,5 +938,3 @@ export const DocumentRegisterPanel: React.FC = () => {
     </section>
   );
 };
-
-export default DocumentRegisterPanel;

@@ -460,5 +460,3 @@ export const ProgramFormModal: React.FC<ProgramFormModalProps> = ({ mode, progra
     </DialogOverlay>
   );
 };
-
-export default ProgramFormModal;

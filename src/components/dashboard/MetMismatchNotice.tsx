@@ -45,5 +45,3 @@ export const MetMismatchOverviewNotice: React.FC<{ text: string; onOpenMatrix: (
     <button type="button" onClick={onOpenMatrix} className="btn-secondary text-xs px-3.5 py-2 shrink-0">Review in the control matrix</button>
   </div>
 );
-
-export default MetMismatchNotice;

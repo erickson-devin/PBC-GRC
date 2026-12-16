@@ -226,5 +226,3 @@ export const ApproveDocumentDialog: React.FC<ApproveDocumentDialogProps> = ({ do
     </DialogOverlay>
   );
 };
-
-export default ApproveDocumentDialog;

@@ -170,5 +170,3 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ markdown, head
 
   return <div className={className}>{blocks.map(renderBlock)}</div>;
 };
-
-export default MarkdownPreview;

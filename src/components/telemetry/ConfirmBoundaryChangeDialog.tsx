@@ -84,5 +84,3 @@ export const ConfirmBoundaryChangeDialog: React.FC<ConfirmBoundaryChangeDialogPr
     </DialogOverlay>
   );
 };
-
-export default ConfirmBoundaryChangeDialog;

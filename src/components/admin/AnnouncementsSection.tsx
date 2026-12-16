@@ -342,5 +342,3 @@ export const AnnouncementsSection: React.FC = () => {
     </section>
   );
 };
-
-export default AnnouncementsSection;

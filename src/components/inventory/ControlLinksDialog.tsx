@@ -279,5 +279,3 @@ export const ControlLinksDialog: React.FC<ControlLinksDialogProps> = ({
     </DialogOverlay>
   );
 };
-
-export default ControlLinksDialog;

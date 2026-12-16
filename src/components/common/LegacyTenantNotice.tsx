@@ -121,5 +121,3 @@ export const LegacyTenantNotice: React.FC<LegacyTenantNoticeProps> = ({ tenant, 
     </div>
   );
 };
-
-export default LegacyTenantNotice;

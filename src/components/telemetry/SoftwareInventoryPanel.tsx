@@ -358,5 +358,3 @@ export const SoftwareInventoryPanel: React.FC = () => {
     </section>
   );
 };
-
-export default SoftwareInventoryPanel;

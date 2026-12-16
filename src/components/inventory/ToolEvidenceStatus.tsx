@@ -107,5 +107,3 @@ export const ToolEvidenceStatus: React.FC<ToolEvidenceStatusProps> = ({
     </section>
   );
 };
-
-export default ToolEvidenceStatus;

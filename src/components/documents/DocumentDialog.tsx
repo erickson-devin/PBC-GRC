@@ -539,5 +539,3 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
     </DialogOverlay>
   );
 };
-
-export default DocumentDialog;

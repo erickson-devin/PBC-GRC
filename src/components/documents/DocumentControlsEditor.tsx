@@ -76,5 +76,3 @@ export const DocumentControlsEditor: React.FC<DocumentControlsEditorProps> = ({
     />
   );
 };
-
-export default DocumentControlsEditor;

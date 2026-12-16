@@ -511,5 +511,3 @@ export const ExpectedDocumentsPanel: React.FC = () => {
     </section>
   );
 };
-
-export default ExpectedDocumentsPanel;

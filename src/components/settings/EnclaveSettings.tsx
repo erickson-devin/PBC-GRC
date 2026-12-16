@@ -820,5 +820,3 @@ export const EnclaveSettings: React.FC = () => {
     </div>
   );
 };
-
-export default EnclaveSettings;

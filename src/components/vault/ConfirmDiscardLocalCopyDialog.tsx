@@ -90,5 +90,3 @@ export const ConfirmDiscardLocalCopyDialog: React.FC<ConfirmDiscardLocalCopyDial
     </DialogOverlay>
   );
 };
-
-export default ConfirmDiscardLocalCopyDialog;

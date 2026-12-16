@@ -147,5 +147,3 @@ export const BrowserOnlyNotesBanner: React.FC = () => {
     </div>
   );
 };
-
-export default BrowserOnlyNotesBanner;

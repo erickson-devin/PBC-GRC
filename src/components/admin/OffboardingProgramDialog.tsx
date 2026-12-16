@@ -101,5 +101,3 @@ export const OffboardingProgramDialog: React.FC<OffboardingProgramDialogProps> =
     </DialogOverlay>
   );
 };
-
-export default OffboardingProgramDialog;

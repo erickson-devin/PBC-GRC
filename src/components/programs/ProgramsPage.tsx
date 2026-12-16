@@ -696,5 +696,3 @@ export const ProgramsPage: React.FC = () => {
     </div>
   );
 };
-
-export default ProgramsPage;

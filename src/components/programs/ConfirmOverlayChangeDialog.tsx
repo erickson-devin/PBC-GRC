@@ -101,5 +101,3 @@ export const ConfirmOverlayChangeDialog: React.FC<ConfirmOverlayChangeDialogProp
     </DialogOverlay>
   );
 };
-
-export default ConfirmOverlayChangeDialog;

@@ -790,5 +790,3 @@ export const ResponsibilityImportDialog: React.FC<ResponsibilityImportDialogProp
     </DialogOverlay>
   );
 };
-
-export default ResponsibilityImportDialog;

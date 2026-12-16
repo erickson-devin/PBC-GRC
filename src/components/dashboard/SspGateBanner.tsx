@@ -112,5 +112,3 @@ export const SspGateBanner: React.FC<SspGateBannerProps> = ({ sprs, compact = fa
     </section>
   );
 };
-
-export default SspGateBanner;

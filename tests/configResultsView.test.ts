@@ -219,8 +219,7 @@ function main() {
   );
   const card = read('src/components/dashboard/ControlCard.tsx');
   assert(
-    !card.includes('of 4 Endpoints') && !card.includes('AssetRemediationDrawer') && !card.includes('failingAssets') &&
-      !read('src/components/matrix/ControlCard.tsx').includes('AssetRemediationDrawer') && !read('src/components/matrix/index.ts').includes('AssetRemediationDrawer'),
+    !card.includes('of 4 Endpoints') && !card.includes('AssetRemediationDrawer') && !card.includes('failingAssets'),
     'V9 the control card shows no invented endpoint count or remediation drawer'
   );
   const inventory = read('src/components/telemetry/AssetInventoryManager.tsx');

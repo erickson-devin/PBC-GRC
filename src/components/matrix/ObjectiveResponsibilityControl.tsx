@@ -157,5 +157,3 @@ export const ObjectiveResponsibilityControl: React.FC<ObjectiveResponsibilityCon
     </div>
   );
 };
-
-export default ObjectiveResponsibilityControl;

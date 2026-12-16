@@ -945,5 +945,3 @@ export const AssessmentMatrix: React.FC<AssessmentMatrixProps> = (props) => {
     </ErrorBoundary>
   );
 };
-
-export default AssessmentMatrix;

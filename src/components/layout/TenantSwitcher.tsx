@@ -410,5 +410,3 @@ export const TenantSwitcher: React.FC = () => {
     </div>
   );
 };
-
-export { TenantSwitcher as OrganizationSwitcher };

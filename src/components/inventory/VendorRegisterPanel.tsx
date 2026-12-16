@@ -446,5 +446,3 @@ export const VendorRegisterPanel: React.FC = () => {
     </section>
   );
 };
-
-export default VendorRegisterPanel;

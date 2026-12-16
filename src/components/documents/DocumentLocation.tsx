@@ -64,5 +64,3 @@ export const DocumentLocation: React.FC<DocumentLocationProps> = ({ value, compa
     </span>
   );
 };
-
-export default DocumentLocation;

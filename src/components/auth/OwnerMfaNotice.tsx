@@ -22,5 +22,3 @@ export const OwnerMfaNotice: React.FC<{ className?: string }> = ({ className = '
     </div>
   );
 };
-
-export default OwnerMfaNotice;

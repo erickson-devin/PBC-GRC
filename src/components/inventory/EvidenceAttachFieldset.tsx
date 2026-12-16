@@ -157,5 +157,3 @@ export const EvidenceAttachFieldset: React.FC<EvidenceAttachFieldsetProps> = ({
     </form>
   );
 };
-
-export default EvidenceAttachFieldset;

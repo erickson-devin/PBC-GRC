@@ -154,5 +154,3 @@ export const ToolRecoveryOrder: React.FC<ToolRecoveryOrderProps> = ({ tools, can
     </section>
   );
 };
-
-export default ToolRecoveryOrder;

@@ -190,5 +190,3 @@ export const UnsavedTextBanner: React.FC = () => {
     </>
   );
 };
-
-export default UnsavedTextBanner;

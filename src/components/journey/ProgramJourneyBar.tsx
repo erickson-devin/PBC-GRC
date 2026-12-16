@@ -143,5 +143,3 @@ export const ProgramJourneyBar: React.FC = () => {
   if (!showJourneyBar(activeTab)) return null;
   return <JourneyBarContainer expanded={expanded} onToggle={() => setExpanded((v) => !v)} />;
 };
-
-export default ProgramJourneyBar;

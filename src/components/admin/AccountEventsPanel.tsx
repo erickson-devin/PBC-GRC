@@ -150,5 +150,3 @@ export const AccountEventsPanel: React.FC<AccountEventsPanelProps> = ({ localUse
     </section>
   );
 };
-
-export default AccountEventsPanel;

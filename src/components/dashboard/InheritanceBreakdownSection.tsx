@@ -124,5 +124,3 @@ export const InheritanceBreakdownSection: React.FC<{ view: InheritanceView | nul
     </section>
   );
 };
-
-export default InheritanceBreakdownSection;

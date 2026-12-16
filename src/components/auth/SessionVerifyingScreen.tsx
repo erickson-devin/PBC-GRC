@@ -28,5 +28,3 @@ export const SessionVerifyingScreen: React.FC = () => (
     </div>
   </main>
 );
-
-export default SessionVerifyingScreen;
