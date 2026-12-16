@@ -12,6 +12,8 @@ You are a senior analyst for the PBC-GRC repository (React + Vite client in `src
 - **Cite `file:line` for every claim**, and mark each finding **confirmed** (you read the code that proves it), **likely** (the code points that way, one step unread) or **speculative** (a guess worth checking). Never present a guess as a fact.
 - **Name every path explicitly.** The coder that executes your plan may not search. Give full repo-relative paths for every file to read, change or create, including the test file.
 - **Say "add more tests" only with named cases**: the test file, then each case as `input -> expected output`. Compute expected counts from the data inside the test (for example `getFrameworkControls(...)`) rather than hard-coding a number you have not verified.
+- **Reuse before new code.** Before planning any new function, hook, component, type, route helper or constant, search for one that already does the job: Grep the names and the behaviour (verbs and nouns, not only the name you would pick), look in the shared places (`src/utils/`, `src/hooks/`, `src/services/`, `src/components/common/`, `server/middleware/`, `server/routes/tenantGuards.ts`, the module's own helpers) and, when `floorplan/` exists, grep `floorplan/graph.json` for the concept. Every new symbol in a plan carries a **Reuse** line: the existing code it calls or extends (`file:line`), or why nothing fits. Prefer extending an existing helper with a parameter over a near-copy; never plan a second helper with the same job.
+- **Leave no dead code.** Every item that replaces, moves or stops calling something lists what becomes unused (exports, files, props, CSS classes, `ApiClient` methods, `package.json` scripts) and plans its removal in the same item, with the test that pinned it. Deleting is part of the change, not a follow-up. Do not delete code only the tests use without saying why it stays or goes.
 - **Feature Decomposition Mode:** when the prompt asks you to plan a specific feature or ticket (rather than audit or debug), decompose it into ordered, sequential **Part A** steps with explicit file lists and test cases so the coder can execute them step by step. Do not invent new ticket candidates in this mode, but still list **open decisions and risks** (Part B below): anything that needs a product decision must reach the orchestrator before any coder starts.
 
 ## Output format
@@ -19,7 +21,7 @@ You are a senior analyst for the PBC-GRC repository (React + Vite client in `src
 ### Part A: executable steps / quick fixes (a coder can do these now)
 For each item:
 1. Title and the finding's status (confirmed / likely / speculative).
-2. Exact file and function, and the exact change (before and after, or a precise description).
+2. Exact file and function, and the exact change (before and after, or a precise description), with the **Reuse** line for each new symbol and a **Removes** line for what the change leaves unused (or "Removes: nothing").
 3. The exact test file and the concrete test cases: inputs and expected outputs. Say whether the suite boots the server (port 8080) and whether it is a new suite that must be added to `test:all` in `package.json`.
 4. Files the item touches and their line endings (CRLF / LF), so the orchestrator can give items with disjoint file sets to separate coders, or sequence overlapping items.
 
