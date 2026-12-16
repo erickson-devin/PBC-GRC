@@ -6,7 +6,7 @@ import { ErrorNotice } from '../common/ErrorNotice';
 import type { DeviceLifecycleStatus } from '../../hooks/useDeviceLifecycle';
 import type { DeviceLifecycleResponse, OsLifecycleDraftView } from '../../types/osLifecycle';
 import {
-  OS_POAM_COPY, osPoamActionError, osPoamControlsText, osPoamGroups, osPoamStageAvailability, osPoamStageResultText, osPoamWeaknessId, osPoamWhoWhen,
+  OS_POAM_COPY, osPoamActionError, osPoamControlsText, osPoamGroups, osPoamIntroText, osPoamStageAvailability, osPoamStageResultText, osPoamWeaknessId, osPoamWhoWhen,
 } from '../../data/reports/osLifecyclePoamView';
 import { PoamGroupPanel, SMALL_BUTTON } from './PoamGroupPanel';
 
@@ -192,7 +192,7 @@ export const PoamOsLifecycleSection: React.FC<PoamOsLifecycleSectionProps> = ({
         ))}
       {status === 'ready' && data && (
         <div className="space-y-3">
-          <p className="text-xs text-slate-400 leading-relaxed">{poamPermitted ? OS_POAM_COPY.intro : OS_POAM_COPY.introNotPermitted}</p>
+          <p className="text-xs text-slate-400 leading-relaxed">{osPoamIntroText(poamPermitted, data.drafts.length)}</p>
           {(!canEdit || archived) && (
             <p role="note" className={`${NOTE_CLASS} flex items-center gap-2`}>
               <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

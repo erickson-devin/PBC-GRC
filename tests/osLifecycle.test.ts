@@ -4,7 +4,7 @@ import type { EnclaveAsset } from '../src/types/telemetry';
 import type { OsLifecycleRow, OsLifecycleTable, UserDeviceSummary } from '../src/types/osLifecycle';
 import { OS_LIFECYCLE_TABLE } from '../src/data/lifecycle/osLifecycleTable';
 import {
-  buildUserDeviceSummary, checkLifecycleTable, eolDraftsPermitted, eolDraftWeakness, eolPoamControlIds, evaluateLifecycle, lifecycleRowLabel,
+  buildUserDeviceSummary, checkLifecycleTable, compareOsEntries, eolDraftsPermitted, eolDraftWeakness, eolPoamControlIds, evaluateLifecycle, lifecycleRowLabel,
   matchObservedOs, matchRecordedOs, parseUnmanagedCountInput, planEolDrafts, usableRows, verdictLabel,
 } from '../src/data/lifecycle/osLifecycle';
 import { getFrameworkControls } from '../src/data/frameworks';
@@ -219,6 +219,15 @@ assert(!!tm && tm.inventoryCount === 0 && tm.unmanagedCount === 2 && tm.verdict 
 assert(!unmanaged.rows.some((r) => r.lifecycleId === 'not-in-table' || r.lifecycleId === 'ts-1'), 'S9b: an unmanaged id that is not in the table, or is a server row, is ignored');
 const sorted = build([asset('a1', 'tm1'), asset('a2', 'tc1'), asset('a3', 'tcprod')]);
 assert(sorted.rows.map((r) => r.productId + ':' + r.release).join() === 'test-client:,test-client:1,test-mobile:1', 'S10: rows sort by product name, then release', sorted.rows.map((r) => r.productId + ':' + r.release));
+{
+  const k = (r: string, e: string | null = null) => ({ product: 'P', release: r, edition: e });
+  assert(['22H2', '1511', '20H2', '2004', '21H1', '1607', '21H2'].map((r) => k(r)).sort(compareOsEntries).map((e) => e.release).join() === '1511,1607,2004,20H2,21H1,21H2,22H2', 'S10b: releases sort oldest to newest, not as text');
+  assert(compareOsEntries(k('26H1'), k('26H2')) < 0 && compareOsEntries({ product: 'A', release: '22H2', edition: null }, { product: 'B', release: '1511', edition: null }) < 0, 'S10c: H1 before H2, and the product still comes first');
+  assert(compareOsEntries(k('1511', 'Enterprise and Education'), k('1511', 'Home and Pro')) < 0 && ['22.04', '9', '20.04'].map((r) => k(r)).sort(compareOsEntries).map((e) => e.release).join() === '9,20.04,22.04' && compareOsEntries(k(''), k('1')) < 0, 'S10d: edition breaks a tie; other release names sort numerically; empty first');
+  const rel = (id: string, release: string, profile: string) => fixtureRow({ id, productId: 'test-client', release, match: { observedNames: [], versionPrefixes: [], recordedProfiles: [profile] } });
+  const wide = build([asset('a1', 'tc20h2'), asset('a2', 'tc1511')], [], [], withRows([...FIXTURE.rows, rel('tc-20h2', '20H2', 'tc20h2'), rel('tc-1511', '1511', 'tc1511')]));
+  assert(wide.rows.filter((r) => r.productId === 'test-client').map((r) => r.release).join() === '1511,20H2', 'S10e: summary rows of one product sort oldest to newest', wide.rows.map((r) => r.release));
+}
 const newestPick = build([asset('a1', 'custom')], [host('a1', 'FixtureOS Client', '2.0.1', '2026-05-01T00:00:00Z'), host('a1', 'FixtureOS Client', '1.0.1', '2026-06-01T00:00:00Z')]);
 assert(newestPick.rows.length === 1 && newestPick.rows[0].lifecycleId === 'tc-1', 'S11: the newest observed host of an asset decides');
 const unv2 = build([asset('a1', 'tc1')], [], [], withMeta({ verified: false }));

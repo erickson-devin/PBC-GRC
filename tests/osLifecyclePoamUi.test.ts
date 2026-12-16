@@ -3,7 +3,7 @@ import path from 'path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  OS_POAM_COPY, osPoamActionError, osPoamControlsText, osPoamExportItems, osPoamExportNotice, osPoamGroups, osPoamNavText, osPoamStageAvailability,
+  OS_POAM_COPY, osPoamActionError, osPoamControlsText, osPoamExportItems, osPoamExportNotice, osPoamGroups, osPoamIntroText, osPoamNavText, osPoamStageAvailability,
   osPoamStageResultText, osPoamWeaknessId, osPoamWhoWhen,
 } from '../src/data/reports/osLifecyclePoamView';
 import { PoamOsLifecycleSection, type PoamOsLifecycleSectionProps } from '../src/components/reports/PoamOsLifecycleSection';
@@ -81,10 +81,18 @@ console.log('\n--- OP4-OP5 controls text and availability ---');
   assert(osPoamStageAvailability({ ...a, canEdit: false, tableVerified: false }).reason === OS_POAM_COPY.stageUnverified, 'OP5 the reason is there for every role');
   const np = { ...a, poamPermitted: false };
   assert(
-    [np, { ...np, canEdit: false }, { ...np, archived: true }, { ...np, tableVerified: false }, { ...np, controlIds: [] }].every((i) => same(osPoamStageAvailability(i), { show: false, reason: OS_POAM_COPY.stageNotPermitted })),
-    'OP5b a framework that permits no POA&M: no Check button for any role and the not-permitted reason, before the unverified and no-controls reasons'
+    [np, { ...np, canEdit: false }, { ...np, archived: true }, { ...np, tableVerified: false }, { ...np, controlIds: [] }].every((i) => same(osPoamStageAvailability(i), { show: false, reason: null })),
+    'OP5b a framework that permits no POA&M: no Check button for any role and no reason (the intro already says it)'
   );
   assert(osPoamStageAvailability({ ...np, status: 'unsupported' }).reason === null && osPoamStageAvailability({ ...np, status: 'loading' }).show === false, 'OP5b the reason waits for the data to load');
+}
+
+console.log('\n--- OP10 intro text ---');
+{
+  assert(osPoamIntroText(true, 0) === OS_POAM_COPY.intro && osPoamIntroText(true, 3) === OS_POAM_COPY.intro, 'OP10 a framework that permits a POA&M gets the intro, whatever the draft count');
+  assert(osPoamIntroText(false, 0) === OS_POAM_COPY.introNotPermitted, 'OP10 no POA&M and no drafts: the one sentence');
+  assert(osPoamIntroText(false, 2) === `${OS_POAM_COPY.introNotPermitted} ${OS_POAM_COPY.introDraftsBelow}`, 'OP10 no POA&M with drafts: the sentence and the pointer');
+  assert(!OS_POAM_COPY.introNotPermitted.includes('Drafts staged earlier') && !('stageNotPermitted' in OS_POAM_COPY), 'OP10 the pointer is its own text and the second not-permitted sentence is gone');
 }
 
 console.log('\n--- OP6-OP9 texts ---');
@@ -138,7 +146,9 @@ console.log('\n--- RS1-RS7 the section rendered ---');
   const rn = html({ framework: 'CMMC_L1', controlIds: ['SI.L1-3.14.1'], poamPermitted: false });
   assert(!rn.includes(esc(OS_POAM_COPY.stage)) && !rn.includes(esc(OS_POAM_COPY.stageHint)), 'RS1c a framework that permits no POA&M: no Check button');
   assert(rn.includes(esc(OS_POAM_COPY.introNotPermitted)) && !rn.includes(esc(OS_POAM_COPY.intro)) && !rn.includes('can be staged as draft POA'), 'RS1c the not-permitted intro replaces the intro');
-  assert(rn.includes(esc(OS_POAM_COPY.stageNotPermitted).replace(/'/g, '&#x27;')) && rn.includes('role="note"'), 'RS1c the not-permitted reason is visible text, without a button');
+  assert(rn.split('upgraded or replaced').length - 1 === 1 && rn.includes(esc(OS_POAM_COPY.introDraftsBelow)) && !rn.includes('POA&amp;Ms are not permitted'), 'RS1c the not-permitted sentence is said once, with a pointer to the drafts shown below');
+  const rnNone = html({ poamPermitted: false, data: response([]) });
+  assert(rnNone.includes(esc(OS_POAM_COPY.introNotPermitted)) && !rnNone.includes('Drafts staged earlier') && rnNone.split('upgraded or replaced').length - 1 === 1 && !rnNone.includes('role="note"'), 'RS1d no drafts: the one sentence, no pointer, no note');
   assert(rn.includes('aria-label="Dismiss the draft for Test Client OS R1"') && !rn.includes('Accept the draft') && !rn.includes('>Accept<') && rn.includes(esc(OS_POAM_COPY.proposedNotPermitted).replace(/'/g, '&#x27;')), 'RS1c a PROPOSED draft can be dismissed, has no Accept and says why');
   const rnRead = html({ framework: 'CMMC_L1', poamPermitted: false, canEdit: false });
   assert(!rnRead.includes('Dismiss the draft') && rnRead.includes(esc(OS_POAM_COPY.proposedNotPermitted).replace(/'/g, '&#x27;')), 'RS1c a read-only role gets neither button');

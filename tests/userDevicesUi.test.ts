@@ -8,6 +8,7 @@ import {
   unmanagedUnsavedText, userDeviceCells, userDeviceHeaders, userDeviceRowKey, userDeviceRowNotes, userDeviceStatusView, userDeviceSummaryLines,
   userDevicesExportLine, userDevicesPanelState,
 } from '../src/data/ssp/userDevicesPanelView';
+import { OS_LIFECYCLE_TABLE } from '../src/data/lifecycle/osLifecycleTable';
 import { UserDevicesView, type UserDevicesViewProps } from '../src/components/ssp/SspUserDevicesPanel';
 import type { OsLifecycleRow, OsLifecycleTable, UnmanagedDeviceCount, UserDeviceRow, UserDeviceSummary } from '../src/types/osLifecycle';
 
@@ -191,6 +192,13 @@ console.log('\n--- UD13-UD15 picker, unsaved text, saved text ---');
   assert(same(unmanagedPickerOptions([], { ...fixtureTable, rows: [] }), []), 'UD13 a table with no rows gives an empty picker');
   const shipped = unmanagedPickerOptions([]);
   assert(shipped.length > 0 && shipped.every((o) => /^Windows 1[01] /.test(o.label)) && new Set(shipped.map((o) => o.id)).size === shipped.length, 'UD13 the shipped table offers its Windows 10 and Windows 11 rows, each once', shipped.slice(0, 3));
+  const rowOf = (id: string) => OS_LIFECYCLE_TABLE.rows.find((r) => r.id === id)!;
+  const win10 = shipped.filter((o) => o.label.startsWith('Windows 10 '));
+  const win10Releases = win10.map((o) => rowOf(o.id).release).filter((r, i, a) => i === 0 || r !== a[i - 1]);
+  assert(same(win10Releases, OS_LIFECYCLE_TABLE.rows.filter((r) => r.productId === 'windows-10' && r.edition === 'Home and Pro').map((r) => r.release).reverse()), 'UD13b the picker lists the Windows 10 releases oldest to newest', win10Releases);
+  assert(win10[0].label.endsWith('(Enterprise and Education)') && win10[1].label.endsWith('(Home and Pro)'), 'UD13b within a release the editions are in name order', win10.slice(0, 2));
+  const win11 = shipped.filter((o) => o.label.startsWith('Windows 11 '));
+  assert(win11.findIndex((o) => rowOf(o.id).release === '26H1') < win11.findIndex((o) => rowOf(o.id).release === '26H2'), 'UD13b Windows 11 26H1 comes before 26H2');
   assert(unmanagedPickerOptions([row({ lifecycleId: null })], fixtureTable).length === 2, 'UD13 a product-level row does not take a release off the list');
 
   const un = unmanagedUnsavedText(null, { lifecycleId: 'c1', count: '2', note: 'NOTE-MARK' });
