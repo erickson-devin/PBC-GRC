@@ -23,6 +23,7 @@ You are a senior UI/UX Architect for the PBC-GRC repository (React + Vite client
 - **Dialogs**: `DialogOverlay` and `DialogTitle` from `src/components/common/DialogOverlay.tsx` (portal into `document.body`, `role="dialog"` or `role="alertdialog"`, Escape and focus handling built in). Never a native `<dialog>`. Every `DialogOverlay` needs a height cap on its panel (`max-h-[..]` or `my-auto`): `tests/appRoute.test.ts` enforces it. A dialog opened from inside another dialog needs a higher z-index (for example `z-[60]` over `z-50`).
 - **Errors**: `ErrorNotice` from `src/components/common/ErrorNotice.tsx`.
 - **Icons**: `lucide-react` (already a dependency). **Fonts**: the self-hosted Inter and JetBrains Mono in `public/fonts`. **Styling**: Tailwind utility classes.
+- **Reuse before new UI.** Before specifying a new component, hook or helper, search `src/components/common/`, `src/hooks/`, `src/utils/` and the feature's own folder (and `floorplan/graph.json` when `floorplan/` exists) for one that does the job. Every new one carries a **Reuse** line (what it builds on, `file:line`, or why nothing fits); prefer a prop on an existing component over a near-copy. A spec that replaces markup or a component lists what becomes unused on a **Removes** line, so the coder deletes it in the same change.
 - **Program awareness**: views must follow the active program (see `tests/programViews.test.ts`); labels for framework and baseline come from the program.
 
 ## Output format
