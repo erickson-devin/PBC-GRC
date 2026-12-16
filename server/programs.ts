@@ -13,6 +13,7 @@ import { __deleteProgramSspReviewsForMemory } from './sspReviews';
 import { __deleteProgramInventoryForMemory, recordProgramInventoryEvent, recordProgramInventoryEventTx } from './inventory/programInventoryStore';
 import { __deleteProgramDocumentsForMemory } from './documents/programDocumentsStore';
 import { __deleteProgramAssignmentsForMemory } from './assignments/assignmentsStore';
+import { __deleteFrameworkCopyForMemory } from './frameworkCopy/store';
 import { __deleteUserDefaultsForProgramMemory, __resetUserProgramDefaultsForTests } from './userProgramDefaults';
 import { stripDelimitedBlocks } from './vm/snapshot';
 import { countOpenPoamItems, countPoamItems } from './vm/findingsStore';
@@ -864,6 +865,7 @@ export async function deleteProgram(tenantId: string, id: string): Promise<void>
     __deleteProgramInventoryForMemory({ tenantId, programId: id });
     __deleteProgramDocumentsForMemory({ tenantId, programId: id });
     __deleteProgramAssignmentsForMemory({ tenantId, programId: id });
+    __deleteFrameworkCopyForMemory({ tenantId, programId: id });
     __deleteUserDefaultsForProgramMemory(tenantId, id);
     memoryPrograms.delete(id);
     promoteSuccessorInMemory(tenantId);
