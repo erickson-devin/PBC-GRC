@@ -48,6 +48,7 @@ const DocumentsPage = lazyScreen(() => import('./components/documents/DocumentsP
 const SspImportView = lazyScreen(() => import('./components/sspImport/SspImportView').then((m) => m.SspImportView), { name: 'SSP Import', kind: 'page' });
 const ProgramsPage = lazyScreen(() => import('./components/programs/ProgramsPage').then((m) => m.ProgramsPage), { name: 'Programs', kind: 'page' });
 const ResponsibilitiesView = lazyScreen(() => import('./components/assignments/ResponsibilitiesView').then((m) => m.ResponsibilitiesView), { name: 'Responsibilities', kind: 'page' });
+const ReviewQueueView = lazyScreen(() => import('./components/reviewQueue/ReviewQueueView').then((m) => m.ReviewQueueView), { name: 'Review queue', kind: 'page' });
 const ArtifactExportModal = lazyScreen(() => import('./components/reports/ArtifactExportModal').then((m) => m.ArtifactExportModal), { name: 'Reports and export', kind: 'dialog' });
 const TeamSettingsModal = lazyScreen(() => import('./components/settings/TeamSettingsModal').then((m) => m.TeamSettingsModal), { name: 'Team settings', kind: 'dialog' });
 const StigAutomationModal = lazyScreen(() => import('./components/stigs/StigAutomationModal').then((m) => m.StigAutomationModal), { name: 'STIG automation', kind: 'dialog' });
@@ -338,6 +339,7 @@ const AppContent: React.FC = () => {
                 {activeTab === 'settings' && <EnclaveSettings />}
                 {activeTab === 'programs' && <ProgramsPage />}
                 {activeTab === 'responsibilities' && <ResponsibilitiesView />}
+                {activeTab === 'reviewqueue' && <ReviewQueueView />}
                 </>
                 )}
               </main>

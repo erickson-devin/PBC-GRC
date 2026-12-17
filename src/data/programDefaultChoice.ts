@@ -20,6 +20,7 @@ export const PROGRAM_SCOPED_TABS: ReadonlySet<string> = new Set([
   'configresults',
   'poam',
   'export',
+  'reviewqueue',
 ]);
 
 export type ProgramGateKind = 'none' | 'all-archived';

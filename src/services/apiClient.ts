@@ -43,6 +43,8 @@ import { parseAssetMemberships, parseProgramAssets } from '../data/programAssets
 import type { ProgramAssets } from '../data/programAssets';
 import type { SoftwareItem, SoftwareItemInput } from '../types/software';
 import type { ProgramSummary } from '../types/programSummary';
+import type { ReviewQueueResponse } from '../types/reviewQueue';
+import { parseReviewQueue } from '../data/reviewQueue/reviewQueueView';
 import type { Assignment, AssignmentChange, ResponsibilitiesResponse, ResponsibilityItem, Team } from '../types/assignments';
 import type { SearchKind, SearchResponse } from '../types/search';
 import { MAX_TOOLS_PER_TENANT, MAX_VENDORS_PER_TENANT } from '../types/inventory';
@@ -841,6 +843,14 @@ export const ApiClient = {
     const data = await authedJson<Partial<ProgramSummary>>('GET', '/program-summary', { tenantId, programId });
     if (!data || typeof data.programId !== 'string' || !data.people || !data.inventory || !data.reviews || !data.poam) throw new ApiError(502, 'The server returned an unexpected response.');
     return data as ProgramSummary;
+  },
+
+  /** GET /api/v1/review-queue for the program (x-program-id), every member: per source, how many items wait for a person and where they are confirmed. Counts only (an SSP count needs a role that may see SSP imports); never cached. */
+  async getReviewQueue(tenantId: string, programId?: string | null): Promise<ReviewQueueResponse> {
+    const data = await authedJson<unknown>('GET', '/review-queue', { tenantId, programId });
+    const parsed = parseReviewQueue(data);
+    if (!parsed) throw new ApiError(502, 'The server returned an unexpected response.');
+    return parsed;
   },
 
   /** GET /api/v1/assignments (any member): every assignment of the program. */

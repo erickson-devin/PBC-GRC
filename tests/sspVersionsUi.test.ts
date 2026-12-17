@@ -228,7 +228,7 @@ console.log('--- SC1-SC5 source pins ---');
   assert(cond >= 0 && panel > cond && other > panel, 'SC3 panel sits inside the Level 2 SPRS view');
   assert(!/recordAuditEvent|localStorage/.test(read('src/hooks/useSspVersions.ts') + read('src/hooks/useSprsSubmissions.ts')), 'SC5 hooks keep nothing in browser storage');
   const pkg = read('package.json');
-  assert(pkg.includes('"test:ssp-versions-ui"') && pkg.includes('tsx tests/sspVersionsUi.test.ts && tsx tests/findUnused.test.ts'), 'SC6 suite is in test:all before findUnused');
+  assert(pkg.includes('"test:ssp-versions-ui"') && pkg.indexOf('&& tsx tests/sspVersionsUi.test.ts') > 0 && pkg.indexOf('&& tsx tests/sspVersionsUi.test.ts') < pkg.indexOf('&& tsx tests/findUnused.test.ts'), 'SC6 suite is in test:all before findUnused');
 }
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);

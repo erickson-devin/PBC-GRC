@@ -43,13 +43,13 @@ const FORBIDDEN = /console\.|localStorage|sessionStorage|dangerouslySetInnerHTML
 assert(!FORBIDDEN.test(lazySrc) && !FORBIDDEN.test(chunkSrc), 'LS5 the lazy-screen files log nothing, touch no browser storage and render no raw HTML');
 assert(lazySrc.includes('window.location.reload()') && lazySrc.includes('role="alert"') && lazySrc.includes('role="alertdialog"') && lazySrc.includes('if (!isChunkLoadError('), 'LS5 the boundary offers Reload, uses alert roles and rethrows errors that are not chunk-load errors');
 
-// LS6: the twenty screens
+// LS6: the twenty-one screens
 const LAZY = [
   'ControlsList', 'SSPBuilder', 'EvidenceVaultView', 'AssessmentGuidanceView', 'AuditTrailViewer', 'AssetInventoryManager', 'SoftwareInventoryPanel',
   'ToolsServicesPage', 'ConfigurationResultsView', 'EnclaveSettings', 'PolicyLibraryView', 'DocumentsPage', 'SspImportView', 'ProgramsPage',
-  'ResponsibilitiesView', 'ArtifactExportModal', 'TeamSettingsModal', 'StigAutomationModal', 'SuperAdminDashboard', 'AcceptInvitePage',
+  'ResponsibilitiesView', 'ReviewQueueView', 'ArtifactExportModal', 'TeamSettingsModal', 'StigAutomationModal', 'SuperAdminDashboard', 'AcceptInvitePage',
 ];
-assert(LAZY.length === 20, 'LS6 twenty screens are loaded on demand');
+assert(LAZY.length === 21, 'LS6 twenty-one screens are loaded on demand');
 const notLazy = LAZY.filter((n) => app.includes(`import { ${n} } from`) || !app.includes(`const ${n} = lazyScreen(() => import(`));
 assert(notLazy.length === 0, 'LS6 each of them is declared with lazyScreen and has no static import', notLazy);
 

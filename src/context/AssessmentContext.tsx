@@ -118,6 +118,7 @@ export type NavigationTab =
   | 'settings'    // Enclave Settings
   | 'programs'    // Programs & Boundaries (the programs page)
   | 'responsibilities' // My and team responsibilities (#253)
+  | 'reviewqueue' // Review queue: what waits for a person across the staged sources, read-only counts (#365)
   | 'stigs';      // Legacy — now external link, kept for backwards compat
 
 /** The stored status of each objective by id, for the Met rule (#292). */
