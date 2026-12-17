@@ -12,6 +12,7 @@ import type { SspVersionDisplayStatus } from './sspVersionsView';
 export const SSP_RECORDS_COPY = {
   tab: 'Revision history', heading: 'SSP revision history', caption: 'Saved versions of the System Security Plan, newest first',
   saveButton: 'Save as version', saving: 'Saving version…', saveWaiting: 'Waiting for the document to finish loading',
+  saveTailored: 'Only the full System Security Plan can be saved as a version. Turn every report option back on to save this document.',
   saveHint: 'Stores a SHA-256 fingerprint and size of this exact HTML document with its scores and counts, not its text.',
   loading: 'Loading saved versions…', empty: 'No versions saved yet.',
   emptyHelp: 'Select the SSP, then Save as version: it records a fingerprint of the document you download, the SPRS score, the scope, the POA&M dates and the section sign-offs, so you can prove later which document was approved.',
@@ -52,11 +53,11 @@ export interface ConfirmText { title: string; body: string[]; confirm: string; b
 export const recordTimeText = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 /** The Save as version button: shown for the SSP of a server-backed organization to a write role in a live program; disabled while the document is still loading or a save runs. */
-export function saveVersionAvailability(i: { isSsp: boolean; serverBacked: boolean; canEdit: boolean; archived: boolean; inputsLoading: boolean; saving: boolean }): { show: boolean; disabled: boolean; hint: string } {
+export function saveVersionAvailability(i: { isSsp: boolean; serverBacked: boolean; canEdit: boolean; archived: boolean; inputsLoading: boolean; saving: boolean; tailored?: boolean }): { show: boolean; disabled: boolean; hint: string } {
   return {
     show: i.isSsp && i.serverBacked && i.canEdit && !i.archived,
-    disabled: i.inputsLoading || i.saving,
-    hint: i.inputsLoading ? SSP_RECORDS_COPY.saveWaiting : SSP_RECORDS_COPY.saveHint,
+    disabled: i.inputsLoading || i.saving || Boolean(i.tailored),
+    hint: i.inputsLoading ? SSP_RECORDS_COPY.saveWaiting : i.tailored ? SSP_RECORDS_COPY.saveTailored : SSP_RECORDS_COPY.saveHint,
   };
 }
 

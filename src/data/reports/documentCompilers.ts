@@ -3,6 +3,7 @@ import {
   ReportMetadata,
   CompiledDocument,
   ReportSection,
+  ReportSubsection,
   DocumentSummaryMetrics,
   POAMEntry,
 } from '../../types/report';
@@ -37,6 +38,17 @@ import { dataInventorySubsection, systemDetailsSubsections } from '../inventory/
 import { documentsSubsection } from '../documents/sspDocuments';
 import { sspDiagramSubsections } from '../ssp/sspDiagrams';
 import { osLifecyclePoamSection, userDevicesSubsection } from '../ssp/sspUserDevices';
+import { isTailoredSspReport } from '../ssp/sspReportOptionsShape';
+import {
+  SSP_REPORT_SECTION_IDS,
+  SSP_TAILORED_SUBTITLE_SUFFIX,
+  leftOutSection,
+  leftOutSubsections,
+  normalizeSspReportOptions,
+  withoutObjectiveDetail,
+  type SspReportOptions,
+  type SspReportSectionKey,
+} from './sspReportOptions';
 
 import {
   NO_CSP_RECORDED,
@@ -247,8 +259,14 @@ export function compileNistSSP(
   controlStates: Record<string, ControlState>,
   evidence: EvidenceItem[] = [],
   objectives?: Record<string, AssessmentObjective>,
-  recordedPoam?: Record<string, ControlPoamRecord>
+  recordedPoam?: Record<string, ControlPoamRecord>,
+  reportOptions?: SspReportOptions
 ): CompiledDocument {
+  // #363: per-export report options; null (none given, or all on) leaves the document exactly as it always was
+  const normalisedOptions = normalizeSspReportOptions(reportOptions);
+  const opts = reportOptions !== undefined && isTailoredSspReport(normalisedOptions) ? normalisedOptions : null;
+  const inv = (s: ReportSubsection[]): ReportSubsection[] => (opts && !opts.inventories ? leftOutSubsections(s) : s);
+  const dia = (s: ReportSubsection[]): ReportSubsection[] => (opts && !opts.diagrams ? leftOutSubsections(s) : s);
   const metrics = calculateSummaryMetrics(controls, controlStates);
   const fwDef = FRAMEWORK_REGISTRY[metadata.framework] || FRAMEWORK_REGISTRY.CMMC_L1;
 
@@ -296,8 +314,8 @@ export function compileNistSSP(
       },
       // 1.3 System Details and 1.4 Information Types: only when the register was loaded (nothing is printed without it)
       // 1.3.2 Governance documents sits between 1.3.1 and 1.4; only when the document register was loaded
-      ...(metadata.sspInventory ? systemDetailsSubsections(metadata.sspInventory) : []),
-      ...(metadata.sspDocuments ? [documentsSubsection(metadata.sspDocuments)] : []),
+      ...(metadata.sspInventory ? inv(systemDetailsSubsections(metadata.sspInventory)) : []),
+      ...(metadata.sspDocuments ? inv([documentsSubsection(metadata.sspDocuments)]) : []),
       ...(metadata.sspInventory ? [dataInventorySubsection(metadata.sspInventory, metadata.framework)] : []),
     ],
   });
@@ -344,8 +362,8 @@ export function compileNistSSP(
             },
           ]
         : []),
-      ...(metadata.userDevices ? [userDevicesSubsection(metadata.userDevices, metadata.framework)] : []),
-      ...(metadata.sspDocuments?.diagrams ? sspDiagramSubsections(metadata.sspDocuments.diagrams) : []),
+      ...(metadata.userDevices ? inv([userDevicesSubsection(metadata.userDevices, metadata.framework)]) : []),
+      ...(metadata.sspDocuments?.diagrams ? dia(sspDiagramSubsections(metadata.sspDocuments.diagrams)) : []),
       {
         title: '2.2 Cloud Service Providers (CSPs) & Hosting Infrastructure',
         content: metadata.cloudServiceProviders || NO_CSP_RECORDED,
@@ -384,7 +402,10 @@ export function compileNistSSP(
       const cState = controlStates[ctrl.id];
       const status = cState?.status || 'NOT_STARTED';
       // #293: the control-level notes, then the objective narratives (CMMC only; the notes alone without objectives)
-      let narrative = composeImplementationStatement(ctrl.id, cState?.implementationNotes, objectives, metadata.framework, { providerNames: metadata.providerNames }).text || 'No implementation narrative documented.';
+      const statementWith = (o: Record<string, AssessmentObjective> | undefined) => composeImplementationStatement(ctrl.id, cState?.implementationNotes, o, metadata.framework, { providerNames: metadata.providerNames }).text;
+      const statement = statementWith(objectives);
+      // The compose call stays single (tests pin it): without objectives it returns the control-level notes alone
+      let narrative = (opts && !opts.objectiveDetail ? withoutObjectiveDetail(statement, statementWith(undefined)) : statement) || 'No implementation narrative documented.';
       // #268: the labelled remediation-policy paragraph on the two vulnerability controls (CMMC only; generated here, never stored)
       narrative = appendRemediationPolicyParagraph(narrative, ctrl.id, metadata.framework, metadata.vmRemediationPolicy);
       // 3.13.11: cite the validated modules from the asset inventory (plain text: this is a table cell)
@@ -446,11 +467,13 @@ export function compileNistSSP(
   return {
     documentType: 'NIST_SP_800_18_SSP',
     title: `${metadata.organizationName || 'Organization'} — System Security Plan (SSP)`,
-    subtitle: `NIST SP 800-18 / NIST SP 800-171 System Security Plan for ${metadata.systemName || UNNAMED_SYSTEM}`,
+    subtitle: `NIST SP 800-18 / NIST SP 800-171 System Security Plan for ${metadata.systemName || UNNAMED_SYSTEM}${opts ? SSP_TAILORED_SUBTITLE_SUFFIX : ''}`,
     framework: metadata.framework,
     generatedAt: new Date().toISOString(),
     metadata,
-    sections,
+    sections: opts
+      ? sections.map((s) => (Object.entries(SSP_REPORT_SECTION_IDS).some(([k, id]) => id === s.id && !opts.sections[k as SspReportSectionKey]) ? leftOutSection(s) : s))
+      : sections,
     summaryMetrics: metrics,
     poamEntries: generatePOAMEntries(controls, controlStates, objectives, metadata.framework, recordedPoam),
   };
@@ -977,11 +1000,12 @@ export function compileReportDocument(
   evidence: EvidenceItem[] = [],
   inventory?: InventoryInput,
   objectives?: Record<string, AssessmentObjective>,
-  extras?: { vmPoam?: VmPoamExport; controlPoam?: Record<string, ControlPoamRecord> }
+  extras?: { vmPoam?: VmPoamExport; controlPoam?: Record<string, ControlPoamRecord> },
+  sspOptions?: SspReportOptions
 ): CompiledDocument {
   switch (documentType) {
     case 'NIST_SP_800_18_SSP':
-      return compileNistSSP(metadata, controls, controlStates, evidence, objectives, extras?.controlPoam);
+      return compileNistSSP(metadata, controls, controlStates, evidence, objectives, extras?.controlPoam, sspOptions);
     case 'POAM':
       return compilePOAM(metadata, controls, controlStates, objectives, extras?.vmPoam, extras?.controlPoam);
     case 'SOC_2_SYSTEM_DESCRIPTION':
