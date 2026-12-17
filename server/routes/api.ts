@@ -9,6 +9,8 @@ import sspMetadataRouter from './sspMetadata';
 import controlPoamRouter from './controlPoam';
 import deviceLifecycleRouter from './deviceLifecycle';
 import responsibilityImportsRouter from './responsibilityImports';
+import sspVersionsRouter from './sspVersions';
+import sprsSubmissionsRouter from './sprsSubmissions';
 import programInventoryRouter from './programInventory';
 import programDocumentsRouter from './programDocuments';
 import assignmentsRouter from './assignments';
@@ -146,6 +148,9 @@ router.use('/control-poam', authMiddleware, programContext, controlPoamRouter);
 router.use('/device-lifecycle', authMiddleware, programContext, deviceLifecycleRouter);
 // A provider's responsibility matrix (CSV) read into suggested objective labels that a person accepts one by one (#334); accepting sets a label only
 router.use('/responsibility-imports', authMiddleware, programContext, responsibilityImportsRouter);
+// Stored versions of a program's SSP (a SHA-256 and the facts read when it was saved, never the text) and its SPRS submission history (#361, #362)
+router.use('/ssp-versions', authMiddleware, programContext, sspVersionsRouter);
+router.use('/sprs-submissions', authMiddleware, programContext, sprsSubmissionsRouter);
 // A program's side of the Tools and Services register: boundary tools, control links, data inventory, vendor documents
 router.use('/program-inventory', authMiddleware, programContext, programInventoryRouter);
 // A program's side of the document register: declared documents, control links, attachments, expected-document links

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import type pg from 'pg';
 import { nextStamp, queryWithProgram, type ProgramScope } from '../db';
 import { matchesExpected, StaleWriteError } from '../controlAssessments';
-import { inTenantTx, isMemory, type InventoryActor, type Q } from './events';
+import { inProgramTx, isMemory, type InventoryActor, type Q } from './events';
 import { InventoryError, memoryToolIds, memoryVendorIds } from './registerStore';
 import type { DataInventoryInput, ToolControlLinkInput } from '../../src/data/inventory/inventorySchema';
 import {
@@ -97,14 +97,6 @@ export function __pushProgramInventoryEventForMemory(scope: ProgramScope, action
 }
 
 // ------------------------------------------------------------------------------------------------ PostgreSQL helpers
-
-/** One transaction under the tenant's and the program's row policies. */
-function inProgramTx<T>(scope: ProgramScope, fn: (q: Q) => Promise<T>): Promise<T> {
-  return inTenantTx(scope.tenantId, async (q) => {
-    await q('SELECT set_config($1, $2, true)', ['app.current_program_id', scope.programId]);
-    return fn(q);
-  });
-}
 
 /** Serializes the program's inventory writers (a lock that does not block the foreign keys of other tables). */
 const lockProgram = (q: Q, scope: ProgramScope): Promise<pg.QueryResult> => q('SELECT 1 FROM programs WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE', [scope.tenantId, scope.programId]);

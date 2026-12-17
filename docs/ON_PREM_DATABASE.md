@@ -574,6 +574,14 @@ Two environment variables are added: `VM_WARN_ONLY_SEVERITIES` (empty means the 
   suggestion changes nothing until a person accepts it, and accepting sets the objective's responsibility label only (the history records the person; no
   status, roll-up, score or POA&M item changes). Deleting an import removes its suggestions and keeps the labels already accepted. An older image ignores
   the two tables. **Nothing in this change is one-way.**
+* **Stored SSP versions and SPRS submissions (issues #361, #362).** Three new tables, all following the program row-level-security pattern and all
+  append-only (a trigger refuses UPDATE and TRUNCATE; a program's delete removes its rows): `program_ssp_versions` (one row per saved version of the SSP: the
+  SHA-256 and byte length of the generated document, the framework, baseline and scoping, the control count, the SPRS score, POA&M dates and section sign-offs
+  the server read when it was saved, and who saved it), `program_sprs_submissions` (the history of scores submitted to SPRS: a date, a score, the version
+  it names, if any, and an optional note of at most 500 characters) and `program_ssp_record_events` (approving or deleting a version and voiding a
+  submission; a record's status is read from these rows). The document text is never stored, so a version proves what was generated without keeping it;
+  the note is the only free text and may be CUI, so treat a backup like the notes of the register. An approved version is never changed. An older image
+  ignores the three tables. **Nothing in this change is one-way.**
 * **Network and data flow diagrams in the SSP (issue #244) add no table.** A diagram is an approved document of the register linked to its checklist
   entry. The checklist gains three recommended entries (a data flow diagram for CMMC Level 2, and a network diagram and a data flow diagram for NIST SP
   800-53), so the "expected documents" count of those programs rises after the upgrade. The printed or downloaded SSP now contains the diagram images,

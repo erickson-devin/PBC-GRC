@@ -88,6 +88,9 @@ export const RLS_TENANT_TABLES: readonly RlsTable[] = [
   { table: 'program_device_lifecycle_events', tenantColumn: 'tenant_id' },
   { table: 'program_responsibility_imports', tenantColumn: 'tenant_id' },
   { table: 'program_responsibility_suggestions', tenantColumn: 'tenant_id' },
+  { table: 'program_ssp_versions', tenantColumn: 'tenant_id' },
+  { table: 'program_sprs_submissions', tenantColumn: 'tenant_id' },
+  { table: 'program_ssp_record_events', tenantColumn: 'tenant_id' },
 ];
 
 export const rlsPolicyName = (table: string): string => `rls_${table}_tenant_isolation`;
@@ -133,6 +136,9 @@ export const RLS_PROGRAM_TABLES: readonly string[] = [
   'program_device_lifecycle_events',
   'program_responsibility_imports',
   'program_responsibility_suggestions',
+  'program_ssp_versions',
+  'program_sprs_submissions',
+  'program_ssp_record_events',
 ];
 
 /**
@@ -2033,6 +2039,73 @@ export const TABLES_SQL = `
         AND control_id ~ '^[A-Za-z0-9._-]{1,64}$' AND objective_id ~ '^[A-Za-z0-9.()_-]{1,64}(\\[[a-z0-9]{1,16}\\])?$' AND ((review_state = 'PENDING') = (reviewed_at IS NULL)))
   );
   CREATE INDEX IF NOT EXISTS idx_program_responsibility_suggestions_import ON program_responsibility_suggestions (tenant_id, program_id, import_id);
+  -- SSP versions (#361) and SPRS submissions (#362): three NEW append-only tables (inline CHECKs and keys, no ALTER). A version holds the generated
+  -- document's SHA-256 and byte length, never its text; nothing here is free text except a submission's short note.
+  CREATE TABLE IF NOT EXISTS program_ssp_versions (
+      id VARCHAR(64) PRIMARY KEY DEFAULT uuid_generate_v4()::text,
+      tenant_id VARCHAR(64) NOT NULL, program_id VARCHAR(64) NOT NULL,
+      version_number INTEGER NOT NULL, document_type VARCHAR(64) NOT NULL, file_format VARCHAR(8),
+      framework_id VARCHAR(64) NOT NULL, baseline VARCHAR(32), scoping VARCHAR(32)[] NOT NULL DEFAULT '{}', control_count INTEGER NOT NULL,
+      content_sha256 CHAR(64) NOT NULL, content_length INTEGER NOT NULL,
+      sprs_score SMALLINT, sprs_status VARCHAR(16),
+      poam_latest_date DATE, poam_open_count INTEGER NOT NULL, poam_undated_count INTEGER NOT NULL,
+      section_reviews JSONB NOT NULL,
+      generated_by VARCHAR(255) NOT NULL, generated_by_user_id VARCHAR(128) NOT NULL, generated_by_role VARCHAR(32) NOT NULL,
+      generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT unq_program_ssp_versions_number UNIQUE (tenant_id, program_id, version_number),
+      CONSTRAINT unq_program_ssp_versions_row UNIQUE (tenant_id, program_id, id),
+      CONSTRAINT fk_program_ssp_versions_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE,
+      CONSTRAINT program_ssp_versions_check CHECK (version_number >= 1 AND document_type ~ '^[A-Z0-9_]{1,64}$' AND (file_format IS NULL OR file_format IN ('html', 'docx'))
+        AND framework_id ~ '^[A-Z0-9_]{1,64}$' AND cardinality(scoping) <= 8 AND control_count >= 0 AND content_sha256 ~ '^[0-9a-f]{64}$' AND content_length >= 1
+        AND (sprs_score IS NULL OR sprs_score BETWEEN -203 AND 110) AND (sprs_status IS NULL OR sprs_status IN ('SCORED', 'NOT_SCORED'))
+        AND COALESCE(sprs_status = 'SCORED', false) = (sprs_score IS NOT NULL) AND poam_open_count >= 0 AND poam_undated_count BETWEEN 0 AND poam_open_count
+        AND jsonb_typeof(section_reviews) = 'array' AND octet_length(section_reviews::text) <= 4096)
+  );
+  CREATE TABLE IF NOT EXISTS program_sprs_submissions (
+      id VARCHAR(64) PRIMARY KEY DEFAULT uuid_generate_v4()::text,
+      tenant_id VARCHAR(64) NOT NULL, program_id VARCHAR(64) NOT NULL,
+      submitted_on DATE NOT NULL, score SMALLINT NOT NULL, ssp_version_number INTEGER, note VARCHAR(500),
+      recorded_by VARCHAR(255) NOT NULL, recorded_by_user_id VARCHAR(128) NOT NULL, recorded_by_role VARCHAR(32) NOT NULL,
+      recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT unq_program_sprs_submissions_row UNIQUE (tenant_id, program_id, id),
+      CONSTRAINT fk_program_sprs_submissions_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE,
+      CONSTRAINT fk_program_sprs_submissions_version FOREIGN KEY (tenant_id, program_id, ssp_version_number) REFERENCES program_ssp_versions (tenant_id, program_id, version_number) ON DELETE CASCADE,
+      CONSTRAINT program_sprs_submissions_check CHECK (score BETWEEN -203 AND 110 AND submitted_on >= DATE '2017-01-01' AND (ssp_version_number IS NULL OR ssp_version_number >= 1)
+        AND (note IS NULL OR char_length(note) BETWEEN 1 AND 500))
+  );
+  CREATE INDEX IF NOT EXISTS idx_program_sprs_submissions_program ON program_sprs_submissions (tenant_id, program_id, submitted_on DESC);
+  CREATE TABLE IF NOT EXISTS program_ssp_record_events (
+      id VARCHAR(64) PRIMARY KEY DEFAULT uuid_generate_v4()::text,
+      tenant_id VARCHAR(64) NOT NULL, program_id VARCHAR(64) NOT NULL,
+      version_id VARCHAR(64), submission_id VARCHAR(64), action VARCHAR(16) NOT NULL,
+      actor VARCHAR(255) NOT NULL, actor_user_id VARCHAR(128) NOT NULL, actor_role VARCHAR(32) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT unq_program_ssp_record_events_version UNIQUE (tenant_id, program_id, version_id, action),
+      CONSTRAINT unq_program_ssp_record_events_submission UNIQUE (tenant_id, program_id, submission_id, action),
+      CONSTRAINT fk_program_ssp_record_events_program FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE,
+      CONSTRAINT fk_program_ssp_record_events_version FOREIGN KEY (tenant_id, program_id, version_id) REFERENCES program_ssp_versions (tenant_id, program_id, id) ON DELETE CASCADE,
+      CONSTRAINT fk_program_ssp_record_events_submission FOREIGN KEY (tenant_id, program_id, submission_id) REFERENCES program_sprs_submissions (tenant_id, program_id, id) ON DELETE CASCADE,
+      CONSTRAINT program_ssp_record_events_check CHECK ((version_id IS NOT NULL AND submission_id IS NULL AND action IN ('approved', 'deleted'))
+        OR (submission_id IS NOT NULL AND version_id IS NULL AND action = 'voided'))
+  );
+  DROP TRIGGER IF EXISTS trg_program_ssp_versions_guard ON program_ssp_versions;
+  CREATE TRIGGER trg_program_ssp_versions_guard BEFORE UPDATE ON program_ssp_versions
+      FOR EACH ROW EXECUTE FUNCTION vm_append_only_guard();
+  DROP TRIGGER IF EXISTS trg_program_ssp_versions_no_truncate ON program_ssp_versions;
+  CREATE TRIGGER trg_program_ssp_versions_no_truncate BEFORE TRUNCATE ON program_ssp_versions
+      FOR EACH STATEMENT EXECUTE FUNCTION vm_append_only_guard();
+  DROP TRIGGER IF EXISTS trg_program_sprs_submissions_guard ON program_sprs_submissions;
+  CREATE TRIGGER trg_program_sprs_submissions_guard BEFORE UPDATE ON program_sprs_submissions
+      FOR EACH ROW EXECUTE FUNCTION vm_append_only_guard();
+  DROP TRIGGER IF EXISTS trg_program_sprs_submissions_no_truncate ON program_sprs_submissions;
+  CREATE TRIGGER trg_program_sprs_submissions_no_truncate BEFORE TRUNCATE ON program_sprs_submissions
+      FOR EACH STATEMENT EXECUTE FUNCTION vm_append_only_guard();
+  DROP TRIGGER IF EXISTS trg_program_ssp_record_events_guard ON program_ssp_record_events;
+  CREATE TRIGGER trg_program_ssp_record_events_guard BEFORE UPDATE ON program_ssp_record_events
+      FOR EACH ROW EXECUTE FUNCTION vm_append_only_guard();
+  DROP TRIGGER IF EXISTS trg_program_ssp_record_events_no_truncate ON program_ssp_record_events;
+  CREATE TRIGGER trg_program_ssp_record_events_no_truncate BEFORE TRUNCATE ON program_ssp_record_events
+      FOR EACH STATEMENT EXECUTE FUNCTION vm_append_only_guard();
 `;
 
 const currentUserPredicate = "NULLIF(current_setting('app.current_user_id', true), '')";

@@ -25,6 +25,7 @@
  *   15. Objective responsibility (#252): 8ag control_objectives.responsibility and provider_vendor_id (the composite vendor key, the pattern CHECK, the provider CHECK, program isolation, deleting the vendor nulls the provider and keeps the label without moving updated_at). Rows are prefixed rls_verify.
  *   16. User devices by operating system (#245): 8ah program_unmanaged_device_counts (program isolation, the primary key, the CHECK, the composite program key, the cascade from a program); 8ai program_os_lifecycle_drafts (program isolation, one draft per program and lifecycle row, the status and resolution CHECK, the composite program key, the cascade from a program); 8aj program_device_lifecycle_events (program isolation, no foreign key, the CHECK, the append-only guard). Rows are prefixed rls_verify.
  *   17. Provider responsibility matrix imports (#334): 8ak program_responsibility_imports (program isolation, the CHECK, the composite program and vendor keys, deleting the vendor clears the provider only, the cascade from a program); 8al program_responsibility_suggestions (program isolation, one suggestion per import and objective, the label / state / decision CHECK, the composite import key, the cascades from an import and from a program). Rows are prefixed rls_verify.
+ *   18. SSP versions and SPRS submissions (#361, #362): 8am program_ssp_versions, program_sprs_submissions and program_ssp_record_events (program isolation and the WITH CHECK, the cascade from a program); 8an program_ssp_versions (the digest, length and score / status CHECKs, the unique number, the composite program key); 8ao program_sprs_submissions and program_ssp_record_events (the CHECKs, the composite version and submission keys, one event per action, the append-only guard refusing every UPDATE); 8ap the store functions (createSspVersion, approveSspVersion, deleteSspVersion, listSspVersions, createSprsSubmission, voidSprsSubmission, listSprsSubmissions) against the live database: the numbering under the program-row lock (two saves started together), the status read from the events, the SspRecordError codes, a date and an array through pg. Rows are prefixed rls_verify.
  * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
@@ -2529,6 +2530,165 @@ async function verifyProgramIsolation() {
       const riCascade = await queryWithProgram(riScope, 'SELECT (SELECT COUNT(*)::int FROM program_responsibility_imports WHERE program_id = $1) AS imports, (SELECT COUNT(*)::int FROM program_responsibility_suggestions WHERE program_id = $1) AS suggestions', [riProgram.id]);
       check(riCascade.rows[0].imports === 0 && riCascade.rows[0].suggestions === 0, '8ak. program_responsibility_imports: deleting a program removes its imports, and their suggestions, through the cascade', JSON.stringify(riCascade.rows[0]));
       await queryWithProgram(scopeA, "DELETE FROM program_responsibility_imports WHERE created_by = 'rls_verify_actor'", []);
+
+      // 8am-8ao. program_ssp_versions, program_sprs_submissions and program_ssp_record_events (#361, #362): the 8j pattern, the CHECKs, the keys, the append-only guard and the cascade from a program
+      const insertSv = 'INSERT INTO program_ssp_versions (tenant_id, program_id, version_number, document_type, file_format, framework_id, control_count, content_sha256, content_length, sprs_score, sprs_status, poam_open_count, poam_undated_count, section_reviews, generated_by, generated_by_user_id, generated_by_role) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17) RETURNING id';
+      const svArgs = (program: string, number = 1, sha = 'c'.repeat(64), length = 100, score: number | null = null, status: string | null = null): (string | number | null)[] =>
+        [TENANT_X, program, number, 'NIST_SP_800_18_SSP', 'html', 'CMMC_L2', 110, sha, length, score, status, 5, 2, '[]', 'rls_verify_actor', 'rls_verify_user', 'TENANT_ADMIN'];
+      const insertSs = 'INSERT INTO program_sprs_submissions (tenant_id, program_id, submitted_on, score, ssp_version_number, note, recorded_by, recorded_by_user_id, recorded_by_role) VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9) RETURNING id';
+      const ssArgs = (program: string, on = '2026-12-01', score = 88, version: number | null = null, note: string | null = null): (string | number | null)[] =>
+        [TENANT_X, program, on, score, version, note, 'rls_verify_actor', 'rls_verify_user', 'TENANT_ADMIN'];
+      const insertSe = 'INSERT INTO program_ssp_record_events (tenant_id, program_id, version_id, submission_id, action, actor, actor_user_id, actor_role) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id';
+      const seArgs = (program: string, versionId: string | null, submissionId: string | null, action: string): (string | number | null)[] =>
+        [TENANT_X, program, versionId, submissionId, action, 'rls_verify_actor', 'rls_verify_user', 'TENANT_ADMIN'];
+      const noContextInsert = async (sql: string, params: (string | number | null)[]): Promise<string> => {
+        try {
+          await queryWithTenant(TENANT_X, sql, params);
+          return 'no error';
+        } catch (err) {
+          return String((err as { code?: string }).code);
+        }
+      };
+      const sv1 = await queryWithProgram(scopeA, insertSv, svArgs(programA));
+      const svId = String(sv1.rows[0]?.id);
+      const ss1 = await queryWithProgram(scopeA, insertSs, ssArgs(programA, '2026-12-01', 88, 1, 'rls_verify_note'));
+      const ssId = String(ss1.rows[0]?.id);
+      const se1 = await queryWithProgram(scopeA, insertSe, seArgs(programA, svId, null, 'approved'));
+      const se2 = await queryWithProgram(scopeA, insertSe, seArgs(programA, null, ssId, 'voided'));
+      check(sv1.rows.length === 1 && ss1.rows.length === 1 && se1.rows.length === 1 && se2.rows.length === 1, '8am. under program A a version, a submission naming it, an approved event and a voided event are inserted (the ids default to uuids)');
+      for (const t of ['program_ssp_versions', 'program_sprs_submissions', 'program_ssp_record_events']) {
+        const bSeesA = await queryWithProgram(scopeB, `SELECT 1 FROM ${t} WHERE program_id = $1`, [programA]);
+        const bSeesAny = await queryWithProgram(scopeB, `SELECT 1 FROM ${t} WHERE tenant_id = $1`, [TENANT_X]);
+        const bDeletes = await queryWithProgram(scopeB, `DELETE FROM ${t} WHERE program_id = $1`, [programA]);
+        const noCtx = await queryWithTenant(TENANT_X, `SELECT 1 FROM ${t} WHERE tenant_id = $1`, [TENANT_X]);
+        check(bSeesA.rows.length === 0 && bSeesAny.rows.length === 0 && (bDeletes.rowCount ?? 0) === 0 && noCtx.rows.length === 0, `8am. ${t}: program B can neither read nor delete program A's rows, and a tenant context with no program sees zero rows`, 'saw ' + bSeesA.rows.length + ' / ' + bSeesAny.rows.length + ' / ' + noCtx.rows.length + ', deleted ' + bDeletes.rowCount);
+      }
+      const svBUpdates = await queryWithProgram(scopeB, "UPDATE program_ssp_versions SET generated_by = 'rls_verify_changed' WHERE program_id = $1", [programA]);
+      check((svBUpdates.rowCount ?? 0) === 0, "8am. program_ssp_versions: program B cannot update program A's version (0 rows)", 'updated ' + svBUpdates.rowCount);
+      const svBInserts = await rejectsIn(scopeB, insertSv, svArgs(programA, 2), { code: '42501' });
+      const ssBInserts = await rejectsIn(scopeB, insertSs, ssArgs(programA), { code: '42501' });
+      const seBInserts = await rejectsIn(scopeB, insertSe, seArgs(programA, svId, null, 'deleted'), { code: '42501' });
+      const svNoCtx = await noContextInsert(insertSv, svArgs(programA, 2));
+      const ssNoCtx = await noContextInsert(insertSs, ssArgs(programA));
+      const seNoCtx = await noContextInsert(insertSe, seArgs(programA, svId, null, 'deleted'));
+      check(svBInserts.ok && ssBInserts.ok && seBInserts.ok && svNoCtx === '42501' && ssNoCtx === '42501' && seNoCtx === '42501', '8am. program B, and a context with no program, cannot insert a version, a submission or an event into program A (WITH CHECK, 42501)', [svBInserts.detail, ssBInserts.detail, seBInserts.detail, svNoCtx, ssNoCtx, seNoCtx].join(' | '));
+      const svCheck = { code: '23514', constraint: 'program_ssp_versions_check' };
+      const svBadSha = await rejectsIn(scopeA, insertSv, svArgs(programA, 2, 'C'.repeat(64)), svCheck);
+      const svZeroLength = await rejectsIn(scopeA, insertSv, svArgs(programA, 3, 'c'.repeat(64), 0), svCheck);
+      const svScoredNoScore = await rejectsIn(scopeA, insertSv, svArgs(programA, 4, 'c'.repeat(64), 100, null, 'SCORED'), svCheck);
+      const svScoreNoStatus = await rejectsIn(scopeA, insertSv, svArgs(programA, 5, 'c'.repeat(64), 100, 90, 'NOT_SCORED'), svCheck);
+      check(svBadSha.ok && svZeroLength.ok && svScoredNoScore.ok && svScoreNoStatus.ok, "8an. program_ssp_versions: an upper-case digest, a content length of 0, status SCORED with no score and a score with status NOT_SCORED are each refused (23514, program_ssp_versions_check)", [svBadSha.detail, svZeroLength.detail, svScoredNoScore.detail, svScoreNoStatus.detail].join(' | '));
+      const svScored = await queryWithProgram(scopeA, insertSv, svArgs(programA, 2, 'd'.repeat(64), 100, -203, 'SCORED'));
+      const svTooLow = await rejectsIn(scopeA, insertSv, svArgs(programA, 3, 'c'.repeat(64), 100, -204, 'SCORED'), svCheck);
+      check(svScored.rows.length === 1 && svTooLow.ok, '8an. program_ssp_versions: a scored version at -203 is inserted, -204 is refused (23514, program_ssp_versions_check)', svTooLow.detail);
+      const svDuplicate = await rejectsIn(scopeA, insertSv, svArgs(programA, 1), { code: '23505', constraint: 'unq_program_ssp_versions_number' });
+      check(svDuplicate.ok, '8an. program_ssp_versions: a second version with the same number in the program is refused (23505, unq_program_ssp_versions_number)', svDuplicate.detail);
+      const svForeignProgram = await rejectsIn({ tenantId: TENANT_X, programId: defaultY }, insertSv, svArgs(defaultY), { code: '23503', constraint: 'fk_program_ssp_versions_program' });
+      check(svForeignProgram.ok, "8an. program_ssp_versions: tenant X cannot attach a version to tenant Y's program (composite foreign key, 23503)", svForeignProgram.detail);
+      const ssCheck = { code: '23514', constraint: 'program_sprs_submissions_check' };
+      const ssLow = await rejectsIn(scopeA, insertSs, ssArgs(programA, '2026-12-01', -204), ssCheck);
+      const ssOld = await rejectsIn(scopeA, insertSs, ssArgs(programA, '2016-12-31'), ssCheck);
+      const ssEmptyNote = await rejectsIn(scopeA, insertSs, ssArgs(programA, '2026-12-01', 88, null, ''), ssCheck);
+      check(ssLow.ok && ssOld.ok && ssEmptyNote.ok, "8ao. program_sprs_submissions: a score of -204, a date of 2016-12-31 and an empty note are each refused (23514, program_sprs_submissions_check)", [ssLow.detail, ssOld.detail, ssEmptyNote.detail].join(' | '));
+      const ssNoVersion = await rejectsIn(scopeA, insertSs, ssArgs(programA, '2026-12-01', 88, 99), { code: '23503', constraint: 'fk_program_sprs_submissions_version' });
+      check(ssNoVersion.ok, '8ao. program_sprs_submissions: a submission needs a version of the same program (composite foreign key, 23503)', ssNoVersion.detail);
+      const ssForeignProgram = await rejectsIn({ tenantId: TENANT_X, programId: defaultY }, insertSs, ssArgs(defaultY), { code: '23503', constraint: 'fk_program_sprs_submissions_program' });
+      check(ssForeignProgram.ok, "8ao. program_sprs_submissions: tenant X cannot attach a submission to tenant Y's program (composite foreign key, 23503)", ssForeignProgram.detail);
+      const seCheck = { code: '23514', constraint: 'program_ssp_record_events_check' };
+      const seBoth = await rejectsIn(scopeA, insertSe, seArgs(programA, svId, ssId, 'approved'), seCheck);
+      const seWrongAction = await rejectsIn(scopeA, insertSe, seArgs(programA, svId, null, 'voided'), seCheck);
+      const seNeither = await rejectsIn(scopeA, insertSe, seArgs(programA, null, null, 'approved'), seCheck);
+      check(seBoth.ok && seWrongAction.ok && seNeither.ok, "8ao. program_ssp_record_events: an event naming both a version and a submission, a version with action 'voided' and an event naming neither are each refused (23514, program_ssp_record_events_check)", [seBoth.detail, seWrongAction.detail, seNeither.detail].join(' | '));
+      const seDuplicate = await rejectsIn(scopeA, insertSe, seArgs(programA, svId, null, 'approved'), { code: '23505', constraint: 'unq_program_ssp_record_events_version' });
+      const seDuplicateVoid = await rejectsIn(scopeA, insertSe, seArgs(programA, null, ssId, 'voided'), { code: '23505', constraint: 'unq_program_ssp_record_events_submission' });
+      check(seDuplicate.ok && seDuplicateVoid.ok, '8ao. program_ssp_record_events: a second approved event for a version and a second voided event for a submission are each refused (23505)', [seDuplicate.detail, seDuplicateVoid.detail].join(' | '));
+      const seDeleted = await queryWithProgram(scopeA, insertSe, seArgs(programA, svId, null, 'deleted'));
+      check(seDeleted.rows.length === 1, "8ao. program_ssp_record_events: a different action for the same version is inserted (the database does not know which are allowed together: the server does)");
+      const seNoVersion = await rejectsIn(scopeA, insertSe, seArgs(programA, 'rls-verify-no-such-version', null, 'approved'), { code: '23503', constraint: 'fk_program_ssp_record_events_version' });
+      const seNoSubmission = await rejectsIn(scopeA, insertSe, seArgs(programA, null, 'rls-verify-no-such-submission', 'voided'), { code: '23503', constraint: 'fk_program_ssp_record_events_submission' });
+      check(seNoVersion.ok && seNoSubmission.ok, '8ao. program_ssp_record_events: an event needs a version, or a submission, of the same program (composite foreign keys, 23503)', [seNoVersion.detail, seNoSubmission.detail].join(' | '));
+      for (const [t, set] of [['program_ssp_versions', "generated_by = 'rls_verify_changed'"], ['program_sprs_submissions', 'score = 1'], ['program_ssp_record_events', "actor = 'rls_verify_changed'"]] as const) {
+        const upd = await rejectsIn(scopeA, `UPDATE ${t} SET ${set} WHERE program_id = $1`, [programA], { code: '42501' });
+        check(upd.ok, `8ao. ${t}: an UPDATE of a row is refused by the append-only guard (42501)`, upd.detail);
+      }
+      const svPersist = await queryWithProgram(scopeA, "SELECT 1 FROM program_ssp_versions WHERE generated_by = 'rls_verify_actor'", []);
+      check(svPersist.rows.length === 2, '8ao. program_ssp_versions: the refused UPDATEs left the versions as they were', 'saw ' + svPersist.rows.length);
+      const svProgram = await createSmProgram(TENANT_X, { name: 'rls_verify_ssp_records_cascade', frameworkId: 'CMMC_L2' }, null);
+      const svScope = { tenantId: TENANT_X, programId: svProgram.id };
+      const svIn = await queryWithProgram(svScope, insertSv, svArgs(svProgram.id));
+      const ssIn = await queryWithProgram(svScope, insertSs, ssArgs(svProgram.id, '2026-12-01', 88, 1));
+      await queryWithProgram(svScope, insertSe, seArgs(svProgram.id, String(svIn.rows[0]?.id), null, 'approved'));
+      await queryWithProgram(svScope, insertSe, seArgs(svProgram.id, null, String(ssIn.rows[0]?.id), 'voided'));
+      await queryWithTenant(TENANT_X, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_X, svProgram.id]);
+      const svCascade = await queryWithProgram(svScope, 'SELECT (SELECT COUNT(*)::int FROM program_ssp_versions WHERE program_id = $1) AS versions, (SELECT COUNT(*)::int FROM program_sprs_submissions WHERE program_id = $1) AS submissions, (SELECT COUNT(*)::int FROM program_ssp_record_events WHERE program_id = $1) AS events', [svProgram.id]);
+      check(svCascade.rows[0].versions === 0 && svCascade.rows[0].submissions === 0 && svCascade.rows[0].events === 0, '8am. deleting a program removes its versions, submissions and events through the cascade', JSON.stringify(svCascade.rows[0]));
+      await queryWithProgram(scopeA, "DELETE FROM program_sprs_submissions WHERE recorded_by = 'rls_verify_actor'", []);
+      await queryWithProgram(scopeA, "DELETE FROM program_ssp_versions WHERE generated_by = 'rls_verify_actor'", []);
+
+      // 8ap. the store functions of #361 and #362 against the live database: the numbering under the program-row lock, the status read from the events, a date and an array through pg
+      const { createSspVersion, listSspVersions, approveSspVersion, deleteSspVersion, createSprsSubmission, voidSprsSubmission, listSprsSubmissions, SspRecordError } = await import('../server/sspVersions/store');
+      const spWho = { userId: 'rls_verify_user', name: 'rls_verify_actor', role: 'TENANT_ADMIN' };
+      const spCode = async (call: Promise<unknown>): Promise<string> => {
+        try {
+          await call;
+          return 'no error';
+        } catch (err) {
+          return err instanceof SspRecordError ? err.code : 'other ' + String((err as { code?: unknown }).code);
+        }
+      };
+      const spRow = (sha: string, poamLatestDate: string | null): Parameters<typeof createSspVersion>[1] => ({
+        documentType: 'NIST_SP_800_18_SSP', fileFormat: 'html', frameworkId: 'CMMC_L2', baseline: null, scoping: [], controlCount: 110, contentSha256: sha, contentLength: 1234,
+        sprsScore: 88, sprsStatus: 'SCORED', poamLatestDate, poamOpenCount: 5, poamUndatedCount: 2,
+        sectionReviews: [{ sectionId: 'identification', digest: 'rls_verify_digest', reviewed: true, reviewId: null }],
+      });
+      const spProgram = await createSmProgram(TENANT_X, { name: 'rls_verify_ssp_records_store', frameworkId: 'CMMC_L2' }, null);
+      const spScope = { tenantId: TENANT_X, programId: spProgram.id };
+      const spEmpty = await listSspVersions(spScope);
+      check(spEmpty.length === 0, '8ap. listSspVersions: a program with no versions lists none', 'saw ' + spEmpty.length);
+      const spV1 = await createSspVersion(spScope, spRow('a'.repeat(64), '2027-06-30'), spWho);
+      const spV2 = await createSspVersion(spScope, spRow('b'.repeat(64), null), spWho);
+      check(spV1.versionNumber === 1 && spV2.versionNumber === 2 && spV1.status === 'DRAFT' && spV2.status === 'DRAFT', '8ap. createSspVersion: two sequential saves are numbered 1 and 2 and are DRAFT', [spV1.versionNumber, spV1.status, spV2.versionNumber, spV2.status].join(' '));
+      check(spV1.contentSha256 === 'a'.repeat(64) && spV1.contentLength === 1234 && spV1.generatedBy === 'rls_verify_actor' && spV1.generatedByUserId === 'rls_verify_user' && spV1.approvedAt === null && spV1.deletedAt === null, '8ap. createSspVersion: the digest, the length and the writer round-trip, with no approval or deletion', JSON.stringify([spV1.contentSha256, spV1.contentLength, spV1.generatedBy, spV1.generatedByUserId]));
+      check(Array.isArray(spV1.sectionReviews) && spV1.sectionReviews.length === 1 && spV1.sectionReviews[0].sectionId === 'identification' && spV1.sectionReviews[0].reviewed === true && Array.isArray(spV1.scoping) && spV1.sprsScore === 88 && spV1.sprsStatus === 'SCORED', '8ap. createSspVersion: the section reviews come back as an array of objects, the scoping as an array and the score as a number', JSON.stringify(spV1.sectionReviews));
+      check(spV1.poamLatestDate === '2027-06-30' && spV2.poamLatestDate === null, '8ap. createSspVersion: the POA&M date round-trips as YYYY-MM-DD and null stays null', String(spV1.poamLatestDate) + ' / ' + String(spV2.poamLatestDate));
+      const spRace = await Promise.allSettled([createSspVersion(spScope, spRow('c'.repeat(64), null), spWho), createSspVersion(spScope, spRow('d'.repeat(64), null), spWho)]);
+      const spRaceNumbers = spRace.flatMap((r) => (r.status === 'fulfilled' ? [r.value.versionNumber] : [])).sort((a, b) => a - b);
+      check(spRaceNumbers.length === 2 && spRaceNumbers[0] === 3 && spRaceNumbers[1] === 4, '8ap. createSspVersion: two saves started together get the two consecutive numbers 3 and 4 (the program-row lock)', spRace.map((r) => (r.status === 'fulfilled' ? String(r.value.versionNumber) : 'rejected ' + String((r.reason as { code?: unknown })?.code))).join(' '));
+      const spApproved = await approveSspVersion(spScope, spV1.versionNumber, spWho);
+      check(spApproved.status === 'APPROVED' && spApproved.approvedByUserId === 'rls_verify_user' && spApproved.approvedBy === 'rls_verify_actor' && spApproved.approvedAt !== null, '8ap. approveSspVersion: the version is APPROVED with who approved it and when', JSON.stringify([spApproved.status, spApproved.approvedBy, spApproved.approvedByUserId]));
+      const spApproveAgain = await spCode(approveSspVersion(spScope, spV1.versionNumber, spWho));
+      const spDeleteApproved = await spCode(deleteSspVersion(spScope, spV1.versionNumber, spWho));
+      check(spApproveAgain === 'version_already_approved' && spDeleteApproved === 'version_approved', '8ap. approveSspVersion / deleteSspVersion: an approved version cannot be approved again (version_already_approved) or deleted (version_approved)', spApproveAgain + ' / ' + spDeleteApproved);
+      const spDeleted = await deleteSspVersion(spScope, spV2.versionNumber, spWho);
+      check(spDeleted.status === 'DELETED' && spDeleted.deletedBy === 'rls_verify_actor' && spDeleted.deletedAt !== null, '8ap. deleteSspVersion: a draft becomes DELETED with who deleted it and when', JSON.stringify([spDeleted.status, spDeleted.deletedBy]));
+      const spDeleteAgain = await spCode(deleteSspVersion(spScope, spV2.versionNumber, spWho));
+      const spApproveDeleted = await spCode(approveSspVersion(spScope, spV2.versionNumber, spWho));
+      const spApproveMissing = await spCode(approveSspVersion(spScope, 999999, spWho));
+      check(spDeleteAgain === 'version_deleted' && spApproveDeleted === 'version_deleted' && spApproveMissing === 'version_not_found', '8ap. deleteSspVersion / approveSspVersion: a deleted version cannot be deleted or approved (version_deleted), an unknown number is version_not_found', [spDeleteAgain, spApproveDeleted, spApproveMissing].join(' / '));
+      const spV5 = await createSspVersion(spScope, spRow('e'.repeat(64), null), spWho);
+      check(spV5.versionNumber === 5, '8ap. createSspVersion: a version saved after a delete gets the next number, the deleted number is not reused', 'got ' + spV5.versionNumber);
+      const spList = await listSspVersions(spScope);
+      check(spList.map((v) => v.versionNumber).join(',') === '5,4,3,2,1' && spList.map((v) => v.status).join(',') === 'DRAFT,DRAFT,DRAFT,DELETED,APPROVED', '8ap. listSspVersions: newest number first, each with its status read from the events', spList.map((v) => v.versionNumber + ':' + v.status).join(' '));
+      const spSub1 = await createSprsSubmission(spScope, { submittedOn: '2026-12-01', score: 88, sspVersionNumber: null, note: null }, spWho);
+      check(spSub1.voided === false && spSub1.submittedOn === '2026-12-01' && spSub1.score === 88 && spSub1.sspVersionNumber === null && spSub1.note === null && spSub1.recordedByUserId === 'rls_verify_user', '8ap. createSprsSubmission: a submission with no version is stored, not voided, and its date round-trips as YYYY-MM-DD', JSON.stringify(spSub1));
+      const spSub2 = await createSprsSubmission(spScope, { submittedOn: '2027-01-15', score: 90, sspVersionNumber: spV1.versionNumber, note: 'rls_verify_note' }, spWho);
+      check(spSub2.sspVersionNumber === spV1.versionNumber && spSub2.note === 'rls_verify_note' && spSub2.submittedOn === '2027-01-15', '8ap. createSprsSubmission: a submission naming an approved version is stored with its note', JSON.stringify(spSub2));
+      const spSub3 = await createSprsSubmission(spScope, { submittedOn: '2026-06-01', score: 70, sspVersionNumber: null, note: null }, spWho);
+      const spNameDeleted = await spCode(createSprsSubmission(spScope, { submittedOn: '2026-12-02', score: 88, sspVersionNumber: spV2.versionNumber, note: null }, spWho));
+      const spNameDraft = await spCode(createSprsSubmission(spScope, { submittedOn: '2026-12-02', score: 88, sspVersionNumber: spV5.versionNumber, note: null }, spWho));
+      const spNameMissing = await spCode(createSprsSubmission(spScope, { submittedOn: '2026-12-02', score: 88, sspVersionNumber: 999999, note: null }, spWho));
+      check(spNameDeleted === 'version_not_approved' && spNameDraft === 'version_not_approved' && spNameMissing === 'version_not_found', '8ap. createSprsSubmission: naming a deleted or a draft version is version_not_approved, an unknown number is version_not_found', [spNameDeleted, spNameDraft, spNameMissing].join(' / '));
+      const spVoided = await voidSprsSubmission(spScope, spSub1.id, spWho);
+      check(spVoided.voided === true && spVoided.voidedBy === 'rls_verify_actor' && spVoided.voidedAt !== null && spVoided.id === spSub1.id, '8ap. voidSprsSubmission: the submission is voided with who voided it and when', JSON.stringify([spVoided.voided, spVoided.voidedBy]));
+      const spVoidAgain = await spCode(voidSprsSubmission(spScope, spSub1.id, spWho));
+      const spVoidMissing = await spCode(voidSprsSubmission(spScope, 'rls_verify_missing_submission', spWho));
+      check(spVoidAgain === 'submission_voided' && spVoidMissing === 'submission_not_found', '8ap. voidSprsSubmission: a voided submission cannot be voided again (submission_voided), an unknown id is submission_not_found', spVoidAgain + ' / ' + spVoidMissing);
+      const spSubs = await listSprsSubmissions(spScope);
+      check(spSubs.map((s) => s.submittedOn).join(',') === '2027-01-15,2026-12-01,2026-06-01' && spSubs.length === 3 && spSubs[1].voided === true && spSubs[0].voided === false && spSubs[2].id === spSub3.id, '8ap. listSprsSubmissions: ordered by submission date, newest first, the refused submissions were not stored', spSubs.map((s) => s.submittedOn + (s.voided ? ' voided' : '')).join(' | '));
+      const spOtherVersions = await listSspVersions(scopeB);
+      const spOtherSubs = await listSprsSubmissions(scopeB);
+      check(spOtherVersions.length === 0 && spOtherSubs.length === 0, "8ap. listSspVersions / listSprsSubmissions: another program sees none of this program's versions or submissions", 'saw ' + spOtherVersions.length + ' / ' + spOtherSubs.length);
+      await queryWithTenant(TENANT_X, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_X, spProgram.id]); // the versions, submissions and events cascade
     }
 
     await verifyUpgrade();

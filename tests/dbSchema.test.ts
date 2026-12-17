@@ -309,7 +309,7 @@ assert(!rls.includes('program_isolation') && (rls.match(/WITH CHECK/g) || []).le
 console.log('\n--- Programs: database-enforced isolation (P5) ---');
 const programRls = buildProgramRlsSql();
 const OBJECTIVE_TABLES = ['control_objectives', 'control_objective_events'];
-assert(JSON.stringify(RLS_PROGRAM_TABLES) === JSON.stringify([...PROGRAM_SCOPED, ...OBJECTIVE_TABLES, 'program_events', 'program_assets', 'program_ssp_metadata', 'vm_poam_item_events', 'program_ssp_profile', 'program_ssp_section_reviews', 'control_poam_entries', 'control_poam_events', 'program_tools', 'program_tool_controls', 'program_data_inventory', 'program_cui_categories', 'program_cui_category_tools', 'program_vendor_documents', 'program_inventory_events', 'program_governance_documents', 'program_document_controls', 'program_document_attachments', 'program_document_expectations', 'program_assignments', 'program_framework_copy_items', 'program_framework_copy_runs', 'program_unmanaged_device_counts', 'program_os_lifecycle_drafts', 'program_device_lifecycle_events', 'program_responsibility_imports', 'program_responsibility_suggestions']), 'P5: RLS_PROGRAM_TABLES is the six program-scoped tables plus the two objective tables, program_events, program_assets, program_ssp_metadata, vm_poam_item_events, program_ssp_profile, program_ssp_section_reviews, control_poam_entries, control_poam_events, the seven inventory program tables (program_tools, program_tool_controls, program_data_inventory, program_cui_categories, program_cui_category_tools, program_vendor_documents, program_inventory_events) the four document register program tables (program_governance_documents, program_document_controls, program_document_attachments, program_document_expectations), program_assignments, the two framework copy tables, the three device lifecycle tables and the two responsibility import tables', RLS_PROGRAM_TABLES);
+assert(JSON.stringify(RLS_PROGRAM_TABLES) === JSON.stringify([...PROGRAM_SCOPED, ...OBJECTIVE_TABLES, 'program_events', 'program_assets', 'program_ssp_metadata', 'vm_poam_item_events', 'program_ssp_profile', 'program_ssp_section_reviews', 'control_poam_entries', 'control_poam_events', 'program_tools', 'program_tool_controls', 'program_data_inventory', 'program_cui_categories', 'program_cui_category_tools', 'program_vendor_documents', 'program_inventory_events', 'program_governance_documents', 'program_document_controls', 'program_document_attachments', 'program_document_expectations', 'program_assignments', 'program_framework_copy_items', 'program_framework_copy_runs', 'program_unmanaged_device_counts', 'program_os_lifecycle_drafts', 'program_device_lifecycle_events', 'program_responsibility_imports', 'program_responsibility_suggestions', 'program_ssp_versions', 'program_sprs_submissions', 'program_ssp_record_events']), 'P5: RLS_PROGRAM_TABLES is the six program-scoped tables plus the two objective tables, program_events, program_assets, program_ssp_metadata, vm_poam_item_events, program_ssp_profile, program_ssp_section_reviews, control_poam_entries, control_poam_events, the seven inventory program tables (program_tools, program_tool_controls, program_data_inventory, program_cui_categories, program_cui_category_tools, program_vendor_documents, program_inventory_events) the four document register program tables (program_governance_documents, program_document_controls, program_document_attachments, program_document_expectations), program_assignments, the two framework copy tables, the three device lifecycle tables, the two responsibility import tables and the three SSP record tables', RLS_PROGRAM_TABLES);
 assert(RLS_PROGRAM_TABLES.every((t) => RLS_TENANT_TABLES.some((r) => r.table === t && r.tenantColumn === 'tenant_id')), 'P5: every program table is also a tenant table (the program policy only narrows the tenant policy)');
 assert(schema.includes(programRls) && schema.indexOf(programRls) > schema.indexOf(rls), 'P5: buildSchemaSql() runs the program policies after the tenant policies');
 assert(
@@ -777,7 +777,7 @@ console.log('\n--- control POA&M entries, milestones and stable item numbers (#3
       `CP-D5: ${t} is a tenant table and a program table (FORCE row security, tenant and program policies), not backfilled`
     );
   }
-  assert(RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 21] === 'control_poam_entries' && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 20] === 'control_poam_events', 'CP-D6: both tables were appended after the SSP tables (only the seven inventory program tables, the four document register program tables, program_assignments, the two framework copy tables, the three device lifecycle tables and the two responsibility import tables come after them in RLS_PROGRAM_TABLES)');
+  assert(RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 24] === 'control_poam_entries' && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 23] === 'control_poam_events', 'CP-D6: both tables were appended after the SSP tables (only the seven inventory program tables, the four document register program tables, program_assignments, the two framework copy tables, the three device lifecycle tables, the two responsibility import tables and the three SSP record tables come after them in RLS_PROGRAM_TABLES)');
 
   for (const col of ["milestones JSONB NOT NULL DEFAULT '[]'::jsonb", 'item_number INTEGER']) {
     assert(TABLES_SQL.includes('ALTER TABLE vm_poam_items ADD COLUMN IF NOT EXISTS ' + col + ';'), 'VM-D1: vm_poam_items gets ' + col + ' idempotently (nullable or defaulted: an older image still starts)');
@@ -930,8 +930,8 @@ console.log('\n--- Tools and Services register (inventory_*, program_tools and f
     );
   }
   assert(
-    JSON.stringify(RLS_PROGRAM_TABLES.slice(-19, -12)) === JSON.stringify(INVENTORY_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-29, -19).map((r) => r.table)) === JSON.stringify(INVENTORY_TENANT_TABLES),
-    'INV-D7: the register tables sit after the SSP tables in both row-security lists, in creation order (the four remediation tables, the five document register tables and the three teams and assignments tables come after them in RLS_TENANT_TABLES, the four document register program tables and program_assignments in RLS_PROGRAM_TABLES)'
+    JSON.stringify(RLS_PROGRAM_TABLES.slice(-22, -15)) === JSON.stringify(INVENTORY_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-32, -22).map((r) => r.table)) === JSON.stringify(INVENTORY_TENANT_TABLES),
+    'INV-D7: the register tables sit after the SSP tables in both row-security lists, in creation order (the four remediation tables, the five document register tables and the three teams and assignments tables come after them in RLS_TENANT_TABLES, the four document register program tables and program_assignments in RLS_PROGRAM_TABLES, and the three SSP record tables in both)'
   );
 }
 
@@ -985,8 +985,8 @@ console.log('\n--- Document register and expected documents checklist (governanc
     );
   }
   assert(
-    JSON.stringify(RLS_PROGRAM_TABLES.slice(-12, -8)) === JSON.stringify(DOC_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-15, -10).map((r) => r.table)) === JSON.stringify(DOC_TENANT_TABLES),
-    'DOC-D7: the document register tables sit in both row-security lists in creation order, followed only by the teams and assignments tables (tenant_teams, tenant_team_members, program_assignments)'
+    JSON.stringify(RLS_PROGRAM_TABLES.slice(-15, -11)) === JSON.stringify(DOC_PROGRAM_TABLES) && JSON.stringify(RLS_TENANT_TABLES.slice(-18, -13).map((r) => r.table)) === JSON.stringify(DOC_TENANT_TABLES),
+    'DOC-D7: the document register tables sit in both row-security lists in creation order, followed only by the teams and assignments tables (tenant_teams, tenant_team_members, program_assignments) and the three SSP record tables'
   );
 }
 
@@ -1040,8 +1040,8 @@ console.log('\n--- SPRS goal, teams and assignments (programs.sprs_goal, tenant_
     );
   }
   assert(
-    JSON.stringify(RLS_TENANT_TABLES.slice(-10, -7).map((r) => r.table)) === JSON.stringify(TEAM_TENANT_TABLES) && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 8] === 'program_assignments',
-    'TEAM-D7: the three tables sit in creation order in RLS_TENANT_TABLES and program_assignments in RLS_PROGRAM_TABLES, followed only by the two framework copy tables of #255 and the three device lifecycle tables of #245'
+    JSON.stringify(RLS_TENANT_TABLES.slice(-13, -10).map((r) => r.table)) === JSON.stringify(TEAM_TENANT_TABLES) && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 11] === 'program_assignments',
+    'TEAM-D7: the three tables sit in creation order in RLS_TENANT_TABLES and program_assignments in RLS_PROGRAM_TABLES, followed only by the two framework copy tables of #255, the three device lifecycle tables of #245 and the three SSP record tables'
   );
 }
 
@@ -1080,8 +1080,8 @@ console.log('\n--- Copy from Rev. 2 (program_framework_copy_items, program_frame
     );
   }
   assert(
-    JSON.stringify(RLS_TENANT_TABLES.slice(-7, -5).map((r) => r.table)) === JSON.stringify(COPY_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-7, -5)) === JSON.stringify(COPY_TABLES),
-    'COPY-D6: the two tables are appended after the teams and assignments tables in both row-security lists, in creation order (only the three device lifecycle tables and the two responsibility import tables come after them)'
+    JSON.stringify(RLS_TENANT_TABLES.slice(-10, -8).map((r) => r.table)) === JSON.stringify(COPY_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-10, -8)) === JSON.stringify(COPY_TABLES),
+    'COPY-D6: the two tables are appended after the teams and assignments tables in both row-security lists, in creation order (only the three device lifecycle tables, the two responsibility import tables and the three SSP record tables come after them)'
   );
   const programKind = TABLES_SQL.indexOf('ADD CONSTRAINT program_events_kind_check');
   const kindLine = TABLES_SQL.slice(programKind, TABLES_SQL.indexOf('\n', programKind));
@@ -1099,7 +1099,7 @@ console.log('\n--- User devices by operating system (program_unmanaged_device_co
   const drafts = blockOf('program_os_lifecycle_drafts');
   const events = blockOf('program_device_lifecycle_events');
   const tablesAfter = TABLES_SQL.slice(TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_device_lifecycle_events (')).match(/CREATE TABLE IF NOT EXISTS (\w+) \(/g) ?? [];
-  assert(counts !== '' && drafts !== '' && events !== '' && TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_unmanaged_device_counts (') > TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_framework_copy_runs (') && tablesAfter.length === 3, 'LC-D1: the three tables are followed by only the two responsibility import tables (#334), which are the last tables of the tables SQL');
+  assert(counts !== '' && drafts !== '' && events !== '' && TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_unmanaged_device_counts (') > TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_framework_copy_runs (') && tablesAfter.length === 6, 'LC-D1: the three tables are followed by only the two responsibility import tables (#334) and the three SSP record tables');
   assert(
     counts.includes('CONSTRAINT pk_program_unmanaged_device_counts PRIMARY KEY (tenant_id, program_id, lifecycle_id)') &&
       counts.includes('FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE') &&
@@ -1133,8 +1133,8 @@ console.log('\n--- User devices by operating system (program_unmanaged_device_co
     );
   }
   assert(
-    JSON.stringify(RLS_TENANT_TABLES.slice(-5, -2).map((r) => r.table)) === JSON.stringify(LC_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-5, -2)) === JSON.stringify(LC_TABLES),
-    'LC-D8: the three tables are appended after the framework copy tables in both row-security lists, in creation order (only the two responsibility import tables come after them)'
+    JSON.stringify(RLS_TENANT_TABLES.slice(-8, -5).map((r) => r.table)) === JSON.stringify(LC_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-8, -5)) === JSON.stringify(LC_TABLES),
+    'LC-D8: the three tables are appended after the framework copy tables in both row-security lists, in creation order (only the two responsibility import tables and the three SSP record tables come after them)'
   );
 }
 
@@ -1151,8 +1151,9 @@ console.log('\n--- Provider responsibility matrix imports (program_responsibilit
   assert(
     imports !== '' && suggestions !== '' && TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_responsibility_imports (') > TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_device_lifecycle_events (') &&
       TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_responsibility_suggestions (') > TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_responsibility_imports (') &&
-      lastTable === TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_responsibility_suggestions ('),
-    'RI-D1: the imports table is created after the device lifecycle history and before the suggestions table, which is the last table of the tables SQL'
+      TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_ssp_versions (') > TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_responsibility_suggestions (') &&
+      lastTable === TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS program_ssp_record_events ('),
+    'RI-D1: the imports table is created after the device lifecycle history and before the suggestions table, which is followed only by the three SSP record tables (program_ssp_record_events is the last table of the tables SQL)'
   );
   assert(
     imports.includes('CONSTRAINT unq_program_responsibility_imports_program UNIQUE (tenant_id, program_id, id)') &&
@@ -1184,8 +1185,62 @@ console.log('\n--- Provider responsibility matrix imports (program_responsibilit
   }
   assert(RI_TABLES.every((t) => !(PROGRAM_BACKFILL_TABLES as readonly string[]).includes(t)), 'RI-D7: neither table is in the backfill list (program_id is NOT NULL from creation)');
   assert(
-    JSON.stringify(RLS_TENANT_TABLES.slice(-2).map((r) => r.table)) === JSON.stringify(RI_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-2)) === JSON.stringify(RI_TABLES),
-    'RI-D8: the two tables are appended at the end of both row-security lists, in creation order'
+    JSON.stringify(RLS_TENANT_TABLES.slice(-5, -3).map((r) => r.table)) === JSON.stringify(RI_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-5, -3)) === JSON.stringify(RI_TABLES),
+    'RI-D8: the two tables are appended in both row-security lists, in creation order (only the three SSP record tables come after them)'
+  );
+}
+
+console.log('\n--- SSP versions and SPRS submissions (program_ssp_versions, program_sprs_submissions, program_ssp_record_events; #361, #362) ---');
+{
+  const SV_TABLES = ['program_ssp_versions', 'program_sprs_submissions', 'program_ssp_record_events'];
+  const blockOf = (table: string): string => {
+    const at = TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS ' + table + ' (');
+    return at < 0 ? '' : TABLES_SQL.slice(at, TABLES_SQL.indexOf('\n  );', at));
+  };
+  const versions = blockOf('program_ssp_versions');
+  const submissions = blockOf('program_sprs_submissions');
+  const events = blockOf('program_ssp_record_events');
+  const at = (t: string): number => TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS ' + t + ' (');
+  assert(
+    at('program_ssp_versions') > at('program_responsibility_suggestions') && at('program_sprs_submissions') > at('program_ssp_versions') &&
+      at('program_ssp_record_events') > at('program_sprs_submissions') && TABLES_SQL.lastIndexOf('CREATE TABLE IF NOT EXISTS ') === at('program_ssp_record_events'),
+    'SV-D1: the three tables are created after the responsibility suggestions, in order, the events table last'
+  );
+  assert(
+    versions.includes('UNIQUE (tenant_id, program_id, version_number)') && versions.includes('FOREIGN KEY (tenant_id, program_id) REFERENCES programs (tenant_id, id) ON DELETE CASCADE') &&
+      versions.includes("content_sha256 ~ '^[0-9a-f]{64}$'") && !/\b(text|html|boundary|document)\s+(TEXT|VARCHAR)/i.test(versions),
+    'SV-D2: a version is unique by number within its program, cascades with the program, holds a SHA-256 and has no column for the document text'
+  );
+  assert(
+    submissions.includes('score BETWEEN -203 AND 110') && submissions.includes('REFERENCES program_ssp_versions (tenant_id, program_id, version_number)') && submissions.includes('char_length(note) BETWEEN 1 AND 500'),
+    'SV-D3: a submission has a score range, a foreign key to the version number and a note of 1 to 500 characters'
+  );
+  assert(
+    events.includes("action IN ('approved', 'deleted')") && events.includes("action = 'voided'") && events.includes('UNIQUE (tenant_id, program_id, version_id, action)') &&
+      events.includes('UNIQUE (tenant_id, program_id, submission_id, action)'),
+    'SV-D4: the events CHECK holds the two action lists and each action happens once per version or submission'
+  );
+  assert(
+    SV_TABLES.every((t) => {
+      const guard = `CREATE TRIGGER trg_${t}_guard BEFORE UPDATE ON ${t}`;
+      const trunc = `CREATE TRIGGER trg_${t}_no_truncate BEFORE TRUNCATE ON ${t}`;
+      return TABLES_SQL.includes(guard) && TABLES_SQL.includes(trunc) && !new RegExp(`BEFORE[^;]*DELETE ON ${t}`).test(TABLES_SQL);
+    }),
+    'SV-D5: UPDATE and TRUNCATE are refused by the guard on all three tables; DELETE stays allowed (cascade with the program)'
+  );
+  const svAfter = TABLES_SQL.slice(at('program_ssp_versions'));
+  assert(!/ALTER TABLE/.test(svAfter) && !/DROP CONSTRAINT/.test(svAfter), 'SV-D6: nothing from the first of the three tables on alters an existing table or drops a CHECK (every CHECK and key is inline)');
+  for (const t of SV_TABLES) {
+    assert(
+      RLS_TENANT_TABLES.some((r) => r.table === t && r.tenantColumn === 'tenant_id') && (RLS_PROGRAM_TABLES as readonly string[]).includes(t) &&
+        blockOf(t).includes('program_id VARCHAR(64) NOT NULL') && buildRlsSql().includes(`ALTER TABLE ${t} FORCE ROW LEVEL SECURITY;`) && buildProgramRlsSql().includes(rlsProgramPolicyName(t)) &&
+        !(PROGRAM_BACKFILL_TABLES as readonly string[]).includes(t),
+      `SV-D7: ${t} is a tenant and a program table, FORCE row security, program_id NOT NULL from creation, not backfilled`
+    );
+  }
+  assert(
+    JSON.stringify(RLS_TENANT_TABLES.slice(-3).map((r) => r.table)) === JSON.stringify(SV_TABLES) && JSON.stringify(RLS_PROGRAM_TABLES.slice(-3)) === JSON.stringify(SV_TABLES),
+    'SV-D8: the three tables are the last three of both row-security lists, in creation order'
   );
 }
 
