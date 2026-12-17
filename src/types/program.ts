@@ -1,5 +1,6 @@
 import type { ComplianceFramework, OverlayFilters } from './framework';
 import type { EnclaveStackProfile } from './tenant';
+import type { SspReportOptions } from '../data/reports/sspReportOptions';
 
 /** NIST SP 800-53 baseline of a program, as the server holds it (upper case). Privacy is not a value; it is the separate `privacyBaseline` add-on. */
 export type ProgramBaseline = 'LOW' | 'MODERATE' | 'HIGH';
@@ -33,6 +34,8 @@ export interface Program {
   stackProfile: EnclaveStackProfile | null;
   /** CMMC Level 2 only: the SPRS score the organization is aiming for (-203 to 110). Absent or null: no goal set (the dashboard shows 110). */
   sprsGoal?: number | null;
+  /** The SSP report options the export window starts from (#363). Absent (an older server) or null: the full plan. */
+  sspReportOptions?: SspReportOptions | null;
   archived: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -78,4 +81,6 @@ export interface ProgramUpdate {
   stackProfile?: EnclaveStackProfile | null;
   /** CMMC Level 2 only: a whole number from -203 to 110; null clears the goal. The server answers 400 invalid_sprs_goal otherwise. */
   sprsGoal?: number | null;
+  /** The SSP report options the export window starts from (#363); null clears the default (the full plan). The server answers 400 invalid_ssp_report_options otherwise. */
+  sspReportOptions?: SspReportOptions | null;
 }

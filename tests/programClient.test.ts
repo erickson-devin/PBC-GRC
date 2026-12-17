@@ -28,6 +28,7 @@ import { nistControlsWithPrivacy,programBaselineToCia, programFrameworkControls 
 import { describeOverlayChange, isOverlayConflict, menuLockReason, overlayBannerText, overlayLockReason, overlayLockText, overlayRemovals, overlayScopeNote, overlaySaveErrorMessage, programOverlayLabels, summarizeOverlayChange } from '../src/data/overlayScoping';
 import type { OverlayLock, OverlayLockContext } from '../src/data/overlayScoping';
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
+import { sspReportPreset } from '../src/data/reports/sspReportOptions';
 import { StorageService } from '../src/services/storageService';
 import { ASSESSMENT_KEY_PREFIX } from '../src/services/browserStorageScrub';
 import type { AssessmentState } from '../src/types/cmmc';
@@ -899,6 +900,24 @@ async function headers() {
     let goalErr: { status?: number; reason?: string } | null = null;
     try { await ApiClient.updateProgram('t1', 'p1', { sprsGoal: 5 }); } catch (e) { goalErr = e as { status?: number; reason?: string }; }
     assert(goalErr?.status === 400 && goalErr.reason === 'invalid_sprs_goal', 'X2c a 400 invalid_sprs_goal rejects with that reason', goalErr);
+    const mgmt = sspReportPreset('managementSummary');
+    stub(200, { program: { id: 'p1', framework: 'CMMC_L2', baseline: null, name: 'N', sspReportOptions: mgmt } });
+    const optsSet = await ApiClient.updateProgram('t1', 'p1', { sspReportOptions: mgmt });
+    assert(
+      calls[0].init.method === 'PUT' && String(calls[0].init.body) === `{"sspReportOptions":${JSON.stringify(mgmt)}}` && JSON.stringify(optsSet.sspReportOptions) === JSON.stringify(mgmt),
+      'X2d updateProgram sends exactly { sspReportOptions } and the parsed program carries it', { body: calls[0].init.body }
+    );
+    stub(200, { program: { id: 'p1', framework: 'CMMC_L2', baseline: null, name: 'N', sspReportOptions: null } });
+    const optsCleared = await ApiClient.updateProgram('t1', 'p1', { sspReportOptions: null });
+    assert(String(calls[0].init.body) === '{"sspReportOptions":null}' && optsCleared.sspReportOptions === null, 'X2e null options are sent as null and parsed as null');
+    stub(200, { program: { id: 'p1', framework: 'CMMC_L2', baseline: null, name: 'N', sspReportOptions: { sections: 'x' } } });
+    const optsBad = await ApiClient.updateProgram('t1', 'p1', { name: 'N' });
+    stub(200, { program: { id: 'p1', framework: 'CMMC_L2', baseline: null, name: 'N', sspReportOptions: sspReportPreset('full') } });
+    const optsFull = await ApiClient.updateProgram('t1', 'p1', { name: 'N' });
+    assert(!('sspReportOptions' in optsBad) && optsFull.sspReportOptions === null, 'X2f malformed options from the server are dropped, and the all-on object reads as null (the full plan)', { optsBad, full: optsFull.sspReportOptions });
+    stub(200, { program: { id: 'p1', framework: 'CMMC_L2', baseline: null, name: 'N' } });
+    const optsAbsent = await ApiClient.updateProgram('t1', 'p1', { name: 'N' });
+    assert(!('sspReportOptions' in JSON.parse(String(calls[0].init.body))) && !('sspReportOptions' in optsAbsent), 'X2g an update without options sends none, and a server that sends none leaves the field absent');
 
     stub(200, { assignments: [{ targetKind: 'control', targetId: 'AC.L1-3.1.1', duty: 'owner' }], limit: 25000 });
     const asg = await ApiClient.listAssignments('t1', 'p1');
