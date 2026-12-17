@@ -3,7 +3,7 @@ import { Radar, CheckCircle2, Clock, AlertTriangle, CircleDashed } from 'lucide-
 import { ApiClient } from '../../services/apiClient';
 import { ErrorNotice } from '../common/ErrorNotice';
 import {
-  CONNECTED_SCANNERS_COPY, SOURCE_STATE_LABEL, latestRunBySource, pushSummary, sourceStatus,
+  CONNECTED_SCANNERS_COPY, CONNECTED_SCANNERS_RUN_LIMIT, SOURCE_STATE_LABEL, latestRunBySource, pushSummary, sourceStatus,
 } from '../../data/telemetry/vmSourcesView';
 import { tokenPrefixLabel } from '../../data/telemetry/vmTokensView';
 import type { SourceState } from '../../data/telemetry/vmSourcesView';
@@ -38,7 +38,7 @@ export const ConnectedScannersPanel: React.FC<ConnectedScannersPanelProps> = ({ 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, status: 'loading' }));
     try {
-      const [sources, runs] = await Promise.all([ApiClient.listVmSources(tenantId), ApiClient.listVmRuns(tenantId, 200)]);
+      const [sources, runs] = await Promise.all([ApiClient.listVmSources(tenantId), ApiClient.listVmRuns(tenantId, CONNECTED_SCANNERS_RUN_LIMIT)]);
       setState({ status: 'ready', sources, runs });
     } catch {
       setState((s) => ({ ...s, status: 'error' }));

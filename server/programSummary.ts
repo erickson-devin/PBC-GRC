@@ -5,10 +5,15 @@ import { readSspReviews } from './sspReviews';
 import { readSspMetadata } from './sspMetadata';
 import { summarizeOpenVmPoamDates } from './vm/findingsStore';
 import { programCatalogControls } from './programCatalog';
-import { programCatalogIds, type Program } from './programs';
+import { programCatalogIds, resolveVmTargetProgram, type Program } from './programs';
 import { listTools } from './inventory/registerStore';
 import { readDataInventory, readProgramInventory } from './inventory/programInventoryStore';
 import { listDocuments } from './documents/registerStore';
+import { listSources, listRuns } from './vm/store';
+import { listVmTokens } from './vm/tokens';
+import { latestSnapshotAt } from './vm/snapshotWriter';
+import { loadAssigneeContext, programResponsibilities, teamsOfUser } from './assignments/assignmentsService';
+import { logDetail } from './ssp/logDetail';
 import { readProgramDocuments } from './documents/programDocumentsStore';
 import { EXPECTED_CATALOG, expectedFor } from './documents/expectedCatalog';
 import { applicableExpected, expectedStatus, presentCounts } from '../src/data/documents/expectedDocuments';
@@ -17,11 +22,24 @@ import { buildSspInventoryCompletenessInput } from '../src/data/inventory/sspInv
 import { poamTargetSummary } from '../src/data/dashboard/poamTarget';
 import { calculateSprsScore, sprsAppliesTo } from '../src/data/reports/sprsCompiler';
 import { SSP_SIGNABLE_SECTION_IDS } from '../src/data/ssp/sspSections';
+import { summaryCounts } from '../src/data/documents/documentUiView';
+import { CONNECTED_SCANNERS_RUN_LIMIT, latestRunBySource, pushSummary, sourceStatus } from '../src/data/telemetry/vmSourcesView';
+import { tokenState } from '../src/data/telemetry/vmTokensView';
+import { dueThisWeek } from '../src/data/assignments/assignmentDueView';
 import { membershipExpired } from '../src/utils/memberProfile';
-import { OWNER_LEVEL_ROLES } from '../src/utils/roles';
+import { OWNER_LEVEL_ROLES, canRoleWrite } from '../src/utils/roles';
 import type { ControlState, ControlStatus } from '../src/types/cmmc';
 import type { SprsScoreResult } from '../src/types/audit';
-import type { PoamTargetSummary, ProgramSummary } from '../src/types/programSummary';
+import type { TenantRole } from '../src/types/tenant';
+import type {
+  AttentionDocuments,
+  AttentionResponsibilities,
+  AttentionScanners,
+  AttentionSnapshot,
+  PoamTargetSummary,
+  ProgramAttention,
+  ProgramSummary,
+} from '../src/types/programSummary';
 
 /**
  * What the program journey bar and the dashboard need of the server (#251, #252): counts, flags and dates only, never a note, a name, a file name or any
@@ -34,7 +52,7 @@ const CONTROL_STATUSES: readonly string[] = ['NOT_STARTED', 'IN_PROGRESS', 'MET'
 /** `now` as YYYY-MM-DD in UTC. */
 const utcDay = (now: Date): string => now.toISOString().slice(0, 10);
 
-export async function buildProgramSummary(program: Program, now: Date): Promise<ProgramSummary> {
+export async function buildProgramSummary(program: Program, now: Date, viewer: { userId: string | null; role: TenantRole | null | undefined }): Promise<ProgramSummary> {
   const scope: ProgramScope = { tenantId: program.tenantId, programId: program.id };
   const today = utcDay(now);
 
@@ -78,7 +96,81 @@ export async function buildProgramSummary(program: Program, now: Date): Promise<
     documents,
     reviews: { reviewed, total: SSP_SIGNABLE_SECTION_IDS.length },
     poam: (await readProgramControlFacts(program, today)).poam,
+    attention: await readProgramAttention({ program, scope, now, today, ...viewer }),
   };
+}
+
+/** What one attention reader needs: the program, the clock, and who is asking (the role gates the token pushes, the user picks the responsibilities). */
+export interface AttentionContext {
+  program: Program;
+  scope: ProgramScope;
+  now: Date;
+  today: string;
+  userId: string | null;
+  role: TenantRole | null | undefined;
+}
+
+export interface AttentionReaders {
+  documents: (c: AttentionContext) => Promise<AttentionDocuments>;
+  scanners: (c: AttentionContext) => Promise<AttentionScanners>;
+  tokenPushes: (c: AttentionContext) => Promise<{ refused: number }>;
+  snapshot: (c: AttentionContext) => Promise<AttentionSnapshot>;
+  myResponsibilities: (c: AttentionContext) => Promise<AttentionResponsibilities>;
+}
+
+/** Every reader reuses a store and a pure view that already exist; nothing here has SQL of its own. */
+export const ATTENTION_READERS: AttentionReaders = {
+  documents: async ({ program, today }) => {
+    const c = summaryCounts(await listDocuments(program.tenantId), today);
+    return { drafts: c.drafts, reviewOverdue: c.overdue };
+  },
+  scanners: async ({ program, now }) => {
+    const [sources, runs] = await Promise.all([listSources(program.tenantId), listRuns(program.tenantId, { limit: CONNECTED_SCANNERS_RUN_LIMIT })]);
+    const latest = latestRunBySource(runs);
+    const states = sources.map((s) => sourceStatus(s, latest.get(s.id) ?? null, now.getTime(), s.expectedIntervalMinutes).state);
+    return { total: sources.length, stale: states.filter((s) => s === 'stale').length, failed: states.filter((s) => s === 'failed').length };
+  },
+  tokenPushes: async ({ program, now }) => {
+    const tokens = await listVmTokens(program.tenantId);
+    return { refused: tokens.filter((t) => tokenState(t, now.getTime()) === 'active' && pushSummary(t).state === 'refused').length };
+  },
+  snapshot: async ({ program }) => {
+    const [target, lastAt] = await Promise.all([resolveVmTargetProgram(program.tenantId), latestSnapshotAt(program.tenantId)]);
+    return { lastAt, inThisProgram: target?.program.id === program.id };
+  },
+  myResponsibilities: async ({ program, scope, today, userId }) => {
+    if (!userId) return { dueThisWeek: 0, overdue: 0 };
+    const assignees = await loadAssigneeContext(program.tenantId);
+    const items = await programResponsibilities(scope, { kind: 'user', userId, teamIds: teamsOfUser(assignees, userId) });
+    const due = dueThisWeek({ programs: [{ programId: program.id, name: '', frameworkId: program.frameworkId, archived: program.archivedAt !== null, items }], truncated: false }, today);
+    return { dueThisWeek: due.thisWeek.length, overdue: due.overdue.length };
+  },
+};
+
+/**
+ * The dashboard attention card's facts (#366). Each section degrades on its own (one that cannot be read is null, the others still answer); the token
+ * pushes are for write roles only, so no other role's request even runs that reader. A failure logs the section, the ids and the error code or class only.
+ */
+export async function readProgramAttention(ctx: AttentionContext, readers: AttentionReaders = ATTENTION_READERS): Promise<ProgramAttention> {
+  const section = async <T>(key: string, read: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await read();
+    } catch (err: unknown) {
+      // the error class or code only: a message can carry a row's values
+      console.error('[Program Summary] attention ' + key + ' could not be read for tenant ' + ctx.program.tenantId + ' program ' + ctx.program.id + ': ' + logDetail(err, { codeOnly: true }));
+      return null;
+    }
+  };
+  const [documents, scanners, snapshot, myResponsibilities, pushes] = await Promise.all([
+    section('documents', () => readers.documents(ctx)),
+    section('scanners', () => readers.scanners(ctx)),
+    section('snapshot', () => readers.snapshot(ctx)),
+    section('myResponsibilities', () => readers.myResponsibilities(ctx)),
+    canRoleWrite(ctx.role) ? section('tokenPushes', () => readers.tokenPushes(ctx)) : Promise.resolve(undefined),
+  ]);
+  const tokenPushes: ProgramAttention['tokenPushes'] =
+    pushes === undefined ? { available: false, reason: 'role' } : pushes === null ? { available: false, reason: 'error' } : { available: true, refused: pushes.refused };
+  return { documents, scanners, tokenPushes, snapshot, myResponsibilities };
 }
 
 /**

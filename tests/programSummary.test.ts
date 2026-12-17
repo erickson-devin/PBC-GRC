@@ -5,6 +5,15 @@ import { server } from '../server/index';
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
 import { SSP_SIGNABLE_SECTION_IDS } from '../src/data/ssp/sspSections';
 import { insertPoamItems, loadSnapshotFindings, updateVmPoamItem } from '../server/vm/findingsStore';
+import { listSources, listRuns, recordReceivedRun, setSourceStaleSince, updateRun } from '../server/vm/store';
+import { createVmToken, recordVmTokenPush, revokeVmToken } from '../server/vm/tokens';
+import { latestSnapshotAt } from '../server/vm/snapshotWriter';
+import { createDocument, approveDocument, listDocuments } from '../server/documents/registerStore';
+import { getProgram, resolveVmTargetProgram } from '../server/programs';
+import { ATTENTION_READERS, readProgramAttention } from '../server/programSummary';
+import { summaryCounts } from '../src/data/documents/documentUiView';
+import { CONNECTED_SCANNERS_RUN_LIMIT, latestRunBySource, sourceStatus } from '../src/data/telemetry/vmSourcesView';
+import type { ProgramAttention } from '../src/types/programSummary';
 
 /**
  * The program summary (issues #251, #252) over HTTP: GET /api/v1/program-summary (people, inventory and document inputs, sign-off counts and the POA&M target
@@ -164,6 +173,109 @@ async function apiTests() {
   );
   assert(goalEvents.length === 5 && goalEvents.every((e) => Object.keys(e.detail).sort().join() === 'new,old'), 'only real changes are recorded (5 changes), each holding only the two numbers', goalEvents.length);
 
+  origLog('\n--- The attention block (#366) ---');
+  const attentionOf = async (program: string, token: string | null = owner) => (await summary(program, token)).body?.attention as Json | undefined;
+  const today = new Date().toISOString().slice(0, 10);
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const docCounts = async () => {
+    const c = summaryCounts(await listDocuments(T), today);
+    return { drafts: c.drafts, reviewOverdue: c.overdue };
+  };
+  const a0 = await attentionOf(P1);
+  assert(
+    JSON.stringify(a0?.scanners) === JSON.stringify({ total: 0, stale: 0, failed: 0 }) &&
+      JSON.stringify(a0?.tokenPushes) === JSON.stringify({ available: true, refused: 0 }) &&
+      JSON.stringify(a0?.myResponsibilities) === JSON.stringify({ dueThisWeek: 0, overdue: 0 }) &&
+      a0?.snapshot?.lastAt === null &&
+      JSON.stringify(a0?.documents) === JSON.stringify(await docCounts()),
+    'PS8a P1 as owner before any seeding -> no scanners, no refused pushes, nothing due, no snapshot, the documents from the register',
+    a0
+  );
+
+  // documents: two drafts, then the second one approved with a review date in the past
+  const docA = await createDocument(T, { kind: 'POLICY', title: 'MARK-DOC-1', origin: 'MANUAL' }, who);
+  const docB = await createDocument(T, { kind: 'POLICY', title: 'MARK-DOC-2', origin: 'MANUAL' }, who);
+  await approveDocument(T, docB.id, { version: '1', approvalDate: '2025-01-01', reviewBy: '2025-06-01', confirmReviewed: true }, docB.updatedAt, who);
+  const expectedDocs = await docCounts();
+  const a1 = await attentionOf(P1);
+  assert(
+    Boolean(docA.id) && JSON.stringify(a1?.documents) === JSON.stringify(expectedDocs) && expectedDocs.drafts >= 1 && expectedDocs.reviewOverdue >= 1 && JSON.stringify((await attentionOf(P2))?.documents) === JSON.stringify(expectedDocs),
+    'PS8b a draft and an approved document past its review date -> the counts follow the register, and another program of the organization sees the same',
+    [a1?.documents, expectedDocs]
+  );
+
+  // scanners: one ok, one marked stale, one whose newest run failed
+  const run = async (n: number, label: string) =>
+    (await recordReceivedRun(T, { id: crypto.randomUUID(), kind: 'WAZUH', label, collectedAt: null, exporterName: 'x', exporterVersion: '1', hostCount: 0, findingCount: 0, rawPath: 'MARK-PATH', rawSha256: String(n).repeat(64), rawBytes: 1 }));
+  await run(1, 'MARK-SRC-A');
+  const rb = await run(2, 'MARK-SRC-B');
+  const rc = await run(3, 'MARK-SRC-C');
+  assert(await setSourceStaleSince(T, rb.source.id, new Date().toISOString(), null), 'setup: source B is marked stale');
+  await updateRun(T, rc.run.id, { status: 'FAILED', error: 'MARK-ERR' });
+  const latestRuns = latestRunBySource(await listRuns(T, { limit: CONNECTED_SCANNERS_RUN_LIMIT }));
+  const states = (await listSources(T)).map((s) => sourceStatus(s, latestRuns.get(s.id) ?? null, Date.now(), s.expectedIntervalMinutes).state);
+  const a2 = await attentionOf(P1);
+  assert(
+    JSON.stringify(a2?.scanners) === JSON.stringify({ total: 3, stale: 1, failed: 1 }) && states.filter((s) => s === 'stale').length === 1 && states.filter((s) => s === 'failed').length === 1,
+    'PS8c three sources (one ok, one stale, one failed) -> { total: 3, stale: 1, failed: 1 }, the same as sourceStatus over the stores',
+    [a2?.scanners, states]
+  );
+
+  // service tokens: only an active token whose last push was refused counts
+  const mkToken = async (n: number) => (await createVmToken(T, { name: `MARK-TOK-${n}`, scopes: ['vm:ingest'], createdBy: 'ps seed', createdByUserId: null })).record.id;
+  const [t1, t2, t3] = [await mkToken(1), await mkToken(2), await mkToken(3)];
+  await recordVmTokenPush(T, t1, 'validation');
+  await recordVmTokenPush(T, t2, null);
+  await recordVmTokenPush(T, t3, 'too_large');
+  await revokeVmToken(T, t3);
+  const assessor = withRole('u_ps_assessor', T, 'ASSESSOR');
+  const aOwner = await attentionOf(P1);
+  const aViewer = await attentionOf(P1, viewer);
+  const aAssessor = await attentionOf(P1, assessor);
+  assert(JSON.stringify(aOwner?.tokenPushes) === JSON.stringify({ available: true, refused: 1 }), 'PS8d three tokens (refused, accepted, refused then revoked) -> an owner sees { available: true, refused: 1 }', aOwner?.tokenPushes);
+  const shared = (a: Json | undefined) => JSON.stringify({ documents: a?.documents, scanners: a?.scanners, snapshot: a?.snapshot });
+  assert(
+    JSON.stringify(aViewer?.tokenPushes) === JSON.stringify({ available: false, reason: 'role' }) && JSON.stringify(aAssessor?.tokenPushes) === JSON.stringify({ available: false, reason: 'role' }) && shared(aViewer) === shared(aOwner) && shared(aAssessor) === shared(aOwner),
+    'PS8d a viewer and an assessor get { available: false, reason: "role" } and the same organization-wide sections as the owner',
+    [aViewer?.tokenPushes, aAssessor?.tokenPushes]
+  );
+
+  // the evidence snapshot
+  const snap = await call('POST', `/tenants/${T}/vm/snapshot`, owner, T);
+  const latestAt = await latestSnapshotAt(T);
+  const targetId = (await resolveVmTargetProgram(T))?.program.id;
+  const a3 = await attentionOf(P1);
+  const a3b = await attentionOf(P2);
+  assert(snap.status === 201 && latestAt !== null && a3?.snapshot?.lastAt === latestAt && a3b?.snapshot?.lastAt === latestAt, 'PS8e a manual snapshot -> 201 and both programs report its time', [snap.status, a3?.snapshot, a3b?.snapshot]);
+  assert(a3?.snapshot?.inThisProgram === (targetId === P1) && a3b?.snapshot?.inThisProgram === (targetId === P2), 'PS8e inThisProgram is true only for the organization\'s VM target program', [targetId, a3?.snapshot, a3b?.snapshot]);
+
+  // responsibilities: one due in two days and one due yesterday, both assigned to the owner in P1
+  const assign = (control: string, dueOn: string) => ({ targetKind: 'control', targetId: control, duty: 'owner', assignee: { kind: 'user', id: 'u_ps_owner' }, expectedAssignee: null, dueOn });
+  const put2 = await call('PUT', '/assignments', owner, T, { items: [assign(controls[2].id, inDays(2)), assign(controls[3].id, inDays(-1))] }, P1);
+  assert(put2.status === 200, 'setup: two control assignments with due dates are set', put2.body);
+  assert(
+    JSON.stringify((await attentionOf(P1))?.myResponsibilities) === JSON.stringify({ dueThisWeek: 1, overdue: 1 }) &&
+      JSON.stringify((await attentionOf(P1, viewer))?.myResponsibilities) === JSON.stringify({ dueThisWeek: 0, overdue: 0 }) &&
+      JSON.stringify((await attentionOf(P2))?.myResponsibilities) === JSON.stringify({ dueThisWeek: 0, overdue: 0 }),
+    'PS8f the owner has 1 due this week and 1 overdue in P1; a viewer has none; the owner has none in P2'
+  );
+
+  // one section fails: it is null, the others answer, and the log holds the section and the error class or code only
+  const p1 = (await getProgram(T, P1))!;
+  const ctx = { program: p1, scope: { tenantId: T, programId: P1 }, now: new Date(), today, userId: 'u_ps_owner', role: 'TENANT_OWNER' as const };
+  const full = await attentionOf(P1);
+  const before = captured.length;
+  const noScanners = await readProgramAttention(ctx, { ...ATTENTION_READERS, scanners: async () => { throw new Error('MARK-CUI-SECRET'); } });
+  const same = (a: Json | ProgramAttention | undefined, b: Json | ProgramAttention | undefined, keys: string[]) => keys.every((k) => JSON.stringify((a as Json)?.[k]) === JSON.stringify((b as Json)?.[k]));
+  assert(noScanners.scanners === null && same(noScanners, full, ['documents', 'tokenPushes', 'snapshot', 'myResponsibilities']), 'PS8g a failing scanners reader -> scanners null, the other sections as the HTTP response', noScanners);
+  const noTokens = await readProgramAttention(ctx, { ...ATTENTION_READERS, tokenPushes: async () => { throw Object.assign(new Error('MARK-CUI-SECRET'), { code: '42P01' }); } });
+  assert(JSON.stringify(noTokens.tokenPushes) === JSON.stringify({ available: false, reason: 'error' }) && same(noTokens, full, ['documents', 'scanners', 'snapshot', 'myResponsibilities']), 'PS8g a failing token reader -> { available: false, reason: "error" }, the other sections as the HTTP response', noTokens);
+  const lines = captured.slice(before).filter((l) => l.startsWith('[Program Summary] attention'));
+  assert(lines.some((l) => l.includes('attention scanners') && l.endsWith('Error')) && lines.some((l) => l.includes('attention tokenPushes') && l.endsWith('code 42P01')), 'PS8g the log names the section and the error class (Error) or code (42P01)', lines);
+  assert(lines.every((l) => l.includes(T) && l.includes(P1)) && !captured.slice(before).some((l) => l.includes('MARK-CUI-SECRET')), 'PS8g the log names the tenant and program ids and never the error message');
+  const viewerRead = await summary(P1, viewer);
+  assert(!(await summary(P1)).text.includes('MARK') && !viewerRead.text.includes('MARK'), 'PS8h after all the seeding, no response body holds a title, label, path or error text (MARK)');
+
   origLog('\n--- An archived program ---');
   assert((await call('POST', `/tenants/${T}/programs/${P1}/archive`, owner, T)).status === 200, 'P1 is archived');
   const arch = await summary(P1);
@@ -175,6 +287,8 @@ async function apiTests() {
   const api = read('server', 'routes', 'api.ts');
   assert(/router\.use\('\/program-summary', authMiddleware, programContext, programSummaryRouter\)/.test(api), 'PS-S1 the route is mounted behind authMiddleware and programContext, with no write guard (every role reads)');
   assert(!read('server', 'routes', 'programSummary.ts').includes('requireWriteRole') && !/console\.\w+\([^)]*(notes|weakness|name)/.test(read('server', 'routes', 'programSummary.ts')), 'PS-S2 the route logs no text');
+  const summarySrc = read('server', 'programSummary.ts');
+  assert(!summarySrc.includes('console.log') && summarySrc.includes('logDetail(err, { codeOnly: true })') && read('server', 'routes', 'programSummary.ts').includes('logDetail(err, { codeOnly: true })'), 'PS-S3 the summary and its route log the error code or class only, and never with console.log');
   assert(captured.length > 0 && !captured.some((l) => l.includes('MARK')), 'PS7 no line the server logged contains a note or a weakness (MARK)', captured.filter((l) => l.includes('MARK')));
 }
 

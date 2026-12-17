@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import fs from 'fs';
 import path from 'path';
 import {
-  evidenceVaultCardView,
   GOAL_RANGE_TEXT,
   goalGapText,
   heroBarLabel,
@@ -21,14 +20,19 @@ import { computeDomainStats } from '../src/data/frameworks/domainStats';
 import { SprsGoalCard } from '../src/components/dashboard/SprsGoalCard';
 import { PoamTargetCard } from '../src/components/dashboard/PoamTargetCard';
 import { DomainStatusChart } from '../src/components/dashboard/DomainStatusChart';
+import { AttentionCard } from '../src/components/dashboard/AttentionCard';
+import { ATTENTION_CARD_TEXT, attentionFailedText, attentionQueueLoad, attentionRetryPlan, attentionRowName, attentionScopeText } from '../src/data/dashboard/attentionUiView';
+import { ATTENTION_LABELS, ATTENTION_ROW_IDS, ATTENTION_SCOPES, ATTENTION_TARGETS, attentionCard } from '../src/data/dashboard/attentionView';
+import type { AttentionCardView, AttentionInput, AttentionRow, AttentionRowId, AttentionTone } from '../src/data/dashboard/attentionView';
 import { InheritanceBreakdownSection } from '../src/components/dashboard/InheritanceBreakdownSection';
 import { inheritanceView } from '../src/data/dashboard/inheritanceView';
 import type { InheritanceCounts } from '../src/data/dashboard/inheritanceBreakdown';
 import type { SprsScoreResult } from '../src/types/audit';
-import type { PoamTargetSummary } from '../src/types/programSummary';
+import type { PoamTargetSummary, ProgramSummary } from '../src/types/programSummary';
+import type { ReviewQueueResponse } from '../src/types/reviewQueue';
 
 /**
- * #252: the goal and deadline cards and the status-per-domain chart. The field parsing and the texts, the three components rendered without a
+ * #252: the goal and deadline cards and the status-per-domain chart; #366: the attention card's text, retry plan and wiring. The field parsing and the texts, the three components rendered without a
  * browser, and the source rules (no storage, console or raw HTML; the screen keeps its existing pins).
  */
 
@@ -185,22 +189,127 @@ console.log('\n--- DU8: source rules ---');
     ['dashboardUiView.ts', read('src', 'data', 'dashboard', 'dashboardUiView.ts')],
     ['InheritanceBreakdownSection.tsx', read('src', 'components', 'dashboard', 'InheritanceBreakdownSection.tsx')],
     ['inheritanceView.ts', read('src', 'data', 'dashboard', 'inheritanceView.ts')],
+    ['AttentionCard.tsx', read('src', 'components', 'dashboard', 'AttentionCard.tsx')],
+    ['attentionUiView.ts', read('src', 'data', 'dashboard', 'attentionUiView.ts')],
   ];
   for (const [n, s] of files) assert(!/\b(localStorage|sessionStorage|console\.|dangerouslySetInnerHTML|alert\()/.test(s) && !/javascript:/.test(s), `DU8 ${n} has no storage, console, alert or raw HTML`);
   assert(!/from 'react'|\/services\/|\/context\//.test(files[3][1]), 'DU8 dashboardUiView.ts imports nothing from react, services or context');
+  assert(!/from 'react'|\/services\/|\/context\/|\/hooks\//.test(files[7][1]), 'DU8 attentionUiView.ts imports nothing from react, services, context or hooks');
   assert(!/<form/.test(files[0][1]) && files[0][1].includes("e.key === 'Escape'") && files[0][1].includes('e.preventDefault()'), 'DU8 the goal editor is no form and Escape only cancels it');
 }
 
-console.log('\n--- DU9: evidence card (#357) ---');
+console.log('\n--- DU9: attention card text and retry plan (#366) ---');
+const r = (id: AttentionRowId, status: string, tone: AttentionTone, dateTime: string | null = null): AttentionRow => ({ id, label: ATTENTION_LABELS[id], scope: ATTENTION_SCOPES[id], status, tone, dateTime, target: ATTENTION_TARGETS[id] });
 {
-  const j = JSON.stringify;
-  assert(j(evidenceVaultCardView([], 'loading', true)) === j({ storage: "This server's disk", digest: 'Loading…', count: 'Loading…' }), 'DU9a loading');
-  assert(j(evidenceVaultCardView([], 'unavailable', true)) === j({ storage: "This server's disk", digest: 'Not loaded from the server', count: 'Not loaded' }), 'DU9b unavailable');
-  assert(j(evidenceVaultCardView([], 'loaded', true)) === j({ storage: "This server's disk", digest: 'No evidence yet', count: '0' }), 'DU9c none yet');
-  assert(j(evidenceVaultCardView([{ fileHash: 'a'.repeat(64) }, {}, { fileHash: '  ' }], 'browser', false)) === j({ storage: 'This browser only', digest: '1 of 3 have a recorded SHA-256', count: '3' }), 'DU9d counts only recorded digests');
-  assert(evidenceVaultCardView([{ fileHash: 'b'.repeat(64) }], 'loaded', true).digest === '1 of 1 has a recorded SHA-256', 'DU9e singular');
-  const co = read('src', 'components', 'dashboard', 'ComplianceOverview.tsx');
-  assert(co.includes('evidenceVaultCardView(state.evidenceIndex, notesStatus, serverBacked)') && !['SHA-256 Validated', '3-Year', 'Verified Files', 'Air-Gapped Enclave', 'DFARS 252.204-7012', 'Files are stored on this server'].some((t) => co.includes(t)), 'DU9f the card shows real values only');
+  assert(attentionScopeText('program') === 'This program' && attentionScopeText('tenant') === 'Whole organization', 'DU9a program and tenant scope words');
+  assert(attentionScopeText('program_and_tenant') === 'This program and the whole organization' && attentionScopeText('me') === 'You, in this program', 'DU9a both and me scope words');
+  const poam = r('poam_overdue', '3 overdue', 'attention');
+  assert(attentionRowName(poam, true) === 'Overdue POA&M entries: 3 overdue. This program. Opens the POA&M.', 'DU9b a button names its status, scope and destination');
+  assert(attentionRowName(poam, false) === 'Overdue POA&M entries: 3 overdue. This program.', 'DU9b a plain row has no destination');
+  const ends: [AttentionRowId, string][] = [
+    ['scanners', ' Opens the API Keys & Service Tokens window.'],
+    ['documents', ' Opens the Document Register.'],
+    ['review_queue', ' Opens the Review Queue.'],
+    ['snapshot', ' Opens the Evidence Vault.'],
+    ['responsibilities', ' Opens My Responsibilities.'],
+  ];
+  for (const [id, end] of ends) assert(attentionRowName(r(id, 'x', 'clear'), true).endsWith(end), `DU9c ${id} says where it opens`);
+
+  const clearRows = ATTENTION_ROW_IDS.map((id) => r(id, 'ok', 'clear'));
+  const view = (phase: AttentionCardView['phase'], rows: AttentionRow[], failed: boolean): AttentionCardView => ({ phase, rows, failed });
+  assert(attentionFailedText(view('ready', clearRows, false)) === null, 'DU9d nothing failed: no line');
+  assert(attentionFailedText(view('ready', [r('poam_overdue', 'Could not be checked', 'unavailable'), ...clearRows.slice(1)], true)) === 'Some of these could not be checked.', 'DU9d one failed row: some');
+  assert(attentionFailedText(view('ready', ATTENTION_ROW_IDS.map((id) => r(id, 'Could not be checked', 'unavailable')), true)) === 'None of these could be checked.', 'DU9d all six failed: none');
+  assert(attentionFailedText(view('browser_only', clearRows, false)) === null && attentionFailedText(view('loading', clearRows, true)) === null, 'DU9d browser-only and loading say nothing');
+
+  const attentionOk = {
+    documents: { drafts: 0, reviewOverdue: 0 },
+    scanners: { total: 1, stale: 0, failed: 0 },
+    tokenPushes: { available: true, refused: 0 },
+    snapshot: { lastAt: null, inThisProgram: true },
+    myResponsibilities: { dueThisWeek: 0, overdue: 0 },
+  };
+  const sum = (attention: unknown): AttentionInput['summary'] => ({ status: 'ready', summary: { attention } as unknown as ProgramSummary });
+  const queue = (reason?: 'error' | 'role'): AttentionInput['reviewQueue'] => {
+    const data: ReviewQueueResponse = {
+      programId: 'p1',
+      generatedAt: '2026-12-01T00:00:00.000Z',
+      sources: [reason ? { id: 'draft_document', scope: 'tenant', available: false, reason } : { id: 'draft_document', scope: 'tenant', available: true, count: 0, oldestAt: null, focusId: null }],
+    };
+    return { status: 'ready', data };
+  };
+  const plan = (summary: AttentionInput['summary'], reviewQueue: AttentionInput['reviewQueue']) => JSON.stringify(attentionRetryPlan({ serverBacked: true, summary, reviewQueue }));
+  const P = (summary: boolean, reviewQueue: boolean) => JSON.stringify({ summary, reviewQueue });
+  assert(plan({ status: 'error', summary: null }, queue()) === P(true, false), 'DU9e a failed summary repeats only the summary');
+  assert(plan(sum({ ...attentionOk, scanners: null }), queue()) === P(true, false), 'DU9e an unreadable section repeats the summary');
+  assert(plan(sum({ ...attentionOk, tokenPushes: { available: false, reason: 'error' } }), queue()) === P(true, false), 'DU9e unread token pushes repeat the summary');
+  assert(plan(sum(attentionOk), { status: 'error' }) === P(false, true), 'DU9e a failed queue repeats only the queue');
+  assert(plan(sum(attentionOk), queue('error')) === P(false, true), 'DU9e a source that failed repeats the queue');
+  assert(plan(sum({ ...attentionOk, tokenPushes: { available: false, reason: 'role' } }), queue('role')) === P(true, true), 'DU9e nothing failed (role only): both, never neither');
+  assert(plan({ status: 'error', summary: null }, { status: 'error' }) === P(true, true), 'DU9e both failed: both');
+
+  const data = queue().data as ReviewQueueResponse;
+  const loading = attentionQueueLoad({ status: 'ready', data: { ...data, programId: 'p2' } }, 'p1');
+  assert(JSON.stringify(loading) === JSON.stringify({ status: 'loading' }), 'DU9f another program\'s queue counts as loading');
+  const same: AttentionInput['reviewQueue'] = { status: 'ready', data: { ...data, programId: 'p2' } };
+  assert(attentionQueueLoad(same, 'p2') === same, 'DU9f the open program\'s queue is kept');
+  const failedLoad: AttentionInput['reviewQueue'] = { status: 'error' };
+  assert(attentionQueueLoad(failedLoad, 'p1') === failedLoad, 'DU9f an error is kept');
+}
+
+console.log('\n--- DU10: attention card rendered (#366) ---');
+{
+  const card = (view: AttentionCardView, p: Partial<React.ComponentProps<typeof AttentionCard>> = {}) =>
+    renderToStaticMarkup(React.createElement(AttentionCard, { view, programUnavailable: false, onOpen: () => {}, onRetry: async () => {}, ...p }));
+  const count = (html: string, needle: string) => html.split(needle).length - 1;
+  const rows = [
+    r('poam_overdue', '3 overdue', 'attention'),
+    r('documents', 'No drafts or overdue reviews', 'clear'),
+    r('review_queue', 'Nothing waiting', 'clear'),
+    r('scanners', '1 stale', 'attention'),
+    r('snapshot', 'Last taken 1 Dec 2026', 'info', '2026-12-01T03:00:00.000Z'),
+    r('responsibilities', 'Nothing due this week', 'clear'),
+  ];
+  const ready: AttentionCardView = { phase: 'ready', rows, failed: false };
+
+  const a = card(ready);
+  assert(a.includes('<section') && a.includes('aria-labelledby') && /<h3[^>]*>Attention and health<\/h3>/.test(a) && /<h3[^>]*tabindex="-1"/.test(a), 'DU10a a labelled section with a focusable heading');
+  assert(count(a, '<li') === 6 && count(a, '<button') === 6, 'DU10a six rows, six buttons');
+  assert(a.includes('aria-label="Overdue POA&amp;M entries: 3 overdue. This program. Opens the POA&amp;M."'), 'DU10a a row button carries its full name');
+  assert(a.includes('aria-label="Scanner connections: 1 stale. Whole organization. Opens the API Keys &amp; Service Tokens window."'), 'DU10a the scanner row names the window');
+  assert(count(a, 'aria-haspopup="dialog"') === 1, 'DU10a only the scanner row opens a dialog');
+
+  assert(/<time date[tT]ime="2026-12-01T03:00:00.000Z"/.test(a) && a.includes('Last taken 1 Dec 2026'), 'DU10b the snapshot date is a time element');
+  assert(rows.every((row) => a.includes(row.status)), 'DU10b every status is written out');
+  assert(!a.includes('Try again') && !a.includes('role="alert"') && a.includes('focus-visible:ring-2'), 'DU10b nothing failed: no retry; buttons show focus');
+
+  const b = card(attentionCard({ serverBacked: false, summary: { status: 'unsupported', summary: null }, reviewQueue: { status: 'unsupported' } }));
+  assert(count(b, '<button') === 0 && count(b, '<li') === 6, 'DU10c browser-only: six plain rows, no button');
+  assert(count(b, 'Needs a server-backed organization') === 6 && b.includes(ATTENTION_CARD_TEXT.browserOnly) && b.includes('role="note"'), 'DU10c browser-only: the status on every row and the note');
+
+  const c = card(attentionCard({ serverBacked: true, summary: { status: 'loading', summary: null }, reviewQueue: { status: 'loading' } }));
+  assert(c.includes('aria-busy="true"') && /role="status"[^>]*>Checking what needs attention…</.test(c), 'DU10d loading: busy list and a polite status');
+  assert(count(c, '<button') === 6 && count(c, '>Checking…<') === 6, 'DU10d loading: six buttons show Checking… as visible text');
+
+  const d = card({ phase: 'ready', rows: [r('poam_overdue', 'Could not be checked', 'unavailable'), ...rows.slice(1)], failed: true });
+  assert(d.includes('role="alert"') && d.includes('Some of these could not be checked.') && d.includes('Try again') && count(d, '<button') === 7, 'DU10e a failure: the line and Try again');
+  const e = card({ phase: 'ready', rows: ATTENTION_ROW_IDS.map((id) => r(id, 'Could not be checked', 'unavailable')), failed: true });
+  assert(e.includes('None of these could be checked.'), 'DU10e all six failed says none');
+
+  const f = card({ phase: 'no_program', rows: [], failed: false });
+  assert(f.includes('Loading the program…') && !f.includes('<ul'), 'DU10f no program yet: a loading line, no list');
+  const g = card({ phase: 'no_program', rows: [], failed: false }, { programUnavailable: true });
+  assert(g.includes('role="alert"') && g.includes('The program could not be loaded, so nothing can be checked.'), 'DU10f programs failed to load: an alert');
+}
+
+console.log('\n--- DU11: dashboard wiring (#366) ---');
+{
+  const co = read('src', 'components', 'dashboard', 'ComplianceOverview.tsx').replace(/\r\n/g, '\n');
+  assert(co.includes('<AttentionCard view={attention}') && co.includes('useReviewQueue()') && co.includes('attentionCard(attentionInput)') && co.includes('attentionQueueLoad(reviewQueue.load, activeProgram?.id ?? null)'), 'DU11a the dashboard feeds the card from the summary and the queue');
+  assert(co.includes("if (target.kind === 'tab') setActiveTab(target.tab);") && co.includes('{tokensOpen && <ApiTokensModal isOpen'), 'DU11b a row opens its tab or the tokens window');
+  assert(co.indexOf('High-Yield Remediation Priority') < co.indexOf('<AttentionCard') && co.indexOf('<AttentionCard') < co.indexOf('Domain Assessment Breakdown'), 'DU11c the card sits beside the remediation list, above the domains');
+  assert(!['evidenceVaultCardView', 'SERVER VAULT', 'LOCAL VAULT', 'Integrity Digest', 'notesStatus'].some((t) => co.includes(t)) && !read('src', 'data', 'dashboard', 'dashboardUiView.ts').includes('evidenceVaultCardView'), 'DU11d the old evidence widget is gone');
+  assert(read('src', 'components', 'auth', 'UserProfileDropdown.tsx').includes("import { ApiTokensModal } from './ApiTokensModal';"), 'DU11e the dialog is already in the first download; if the header loads it on demand, the dashboard must too');
 }
 
 console.log('\n================================================================');

@@ -2,7 +2,7 @@ import type { SspInventoryCompletenessInput } from '../data/inventory/sspInvento
 import type { SspDocumentsCompletenessInput } from '../data/documents/sspDocuments';
 
 /**
- * What GET /api/v1/program-summary returns (#251, #252): the facts the client lacks or that are costly to load on every screen. Counts, flags and
+ * What GET /api/v1/program-summary returns (#251, #252, #366): the facts the client lacks or that are costly to load on every screen. Counts, flags and
  * dates only: never a note, a name, a file name or any text a person typed (it may be CUI).
  */
 
@@ -21,6 +21,26 @@ export interface PoamTargetSummary {
   overdueCount: number;
 }
 
+export interface AttentionDocuments { drafts: number; reviewOverdue: number }
+export interface AttentionScanners { total: number; stale: number; failed: number }
+export type AttentionTokenPushes = { available: true; refused: number } | { available: false; reason: 'role' | 'error' };
+export interface AttentionSnapshot { lastAt: string | null; inThisProgram: boolean }
+export interface AttentionResponsibilities { dueThisWeek: number; overdue: number }
+
+/** Dashboard attention card (#366): counts, flags and dates only. A section that could not be read is null (token pushes: reason 'error'). */
+export interface ProgramAttention {
+  /** The whole organization. */
+  documents: AttentionDocuments | null;
+  /** The whole organization. */
+  scanners: AttentionScanners | null;
+  /** The whole organization; write roles only. */
+  tokenPushes: AttentionTokenPushes;
+  /** The organization's VM evidence snapshot. */
+  snapshot: AttentionSnapshot | null;
+  /** The caller's, in this program. */
+  myResponsibilities: AttentionResponsibilities | null;
+}
+
 export interface ProgramSummary {
   programId: string;
   generatedAt: string;
@@ -36,4 +56,5 @@ export interface ProgramSummary {
   documents: (SspDocumentsCompletenessInput & { recommendedPresent: number; recommendedTotal: number }) | null;
   reviews: { reviewed: number; total: number };
   poam: PoamTargetSummary;
+  attention: ProgramAttention;
 }

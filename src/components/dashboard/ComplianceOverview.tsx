@@ -1,18 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Paperclip,
   FileText,
   ArrowRight,
   Shield,
   Building2,
   Lock,
   Target,
-  Database,
-  ExternalLink,
-  Hash,
-  HardDrive,
 } from 'lucide-react';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useTenant } from '../../context/TenantContext';
@@ -26,11 +21,17 @@ import { SprsGoalCard } from './SprsGoalCard';
 import { PoamTargetCard } from './PoamTargetCard';
 import { DomainStatusChart } from './DomainStatusChart';
 import { useProgramSummary } from '../../hooks/useProgramSummary';
+import { useReviewQueue } from '../../hooks/useReviewQueue';
+import { AttentionCard } from './AttentionCard';
+import { ApiTokensModal } from '../auth/ApiTokensModal';
+import { attentionCard } from '../../data/dashboard/attentionView';
+import type { AttentionInput, AttentionTarget } from '../../data/dashboard/attentionView';
+import { attentionQueueLoad, attentionRetryPlan } from '../../data/dashboard/attentionUiView';
 import { domainChartRows, domainChartSummary } from '../../data/dashboard/domainChart';
 import { objectiveInheritanceBreakdown } from '../../data/dashboard/inheritanceBreakdown';
 import { inheritanceView } from '../../data/dashboard/inheritanceView';
 import { poamTargetSummary } from '../../data/dashboard/poamTarget';
-import { evidenceVaultCardView, heroBarLabel, utcToday } from '../../data/dashboard/dashboardUiView';
+import { heroBarLabel, utcToday } from '../../data/dashboard/dashboardUiView';
 import { LegacyTenantNotice } from '../common/LegacyTenantNotice';
 import { ROLE_LABELS } from '../../utils/roles';
 import { SspGateBanner } from './SspGateBanner';
@@ -42,15 +43,27 @@ import { refusedMetControls } from '../../data/cmmcGuide/controlStatusGuard';
 import { metMismatchesInView, metMismatchOverviewText } from '../../data/cmmcGuide/controlStatusView';
 
 export const ComplianceOverview: React.FC = () => {
-  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, setSelectedStatusFilter, setSelectedResponsibilityFilter, objectivesReady, notesEditable, getObjectivesForControl, notesStatus } = useAssessment();
-  const { currentTenant, canEdit, currentRole, activeFramework, activeProgram, canManagePrograms, updateProgram } = useTenant();
+  const { metrics, state, frameworkControls, setActiveTab, openExportModal, setSelectedControlId, setSelectedDomainFilter, setSelectedStatusFilter, setSelectedResponsibilityFilter, objectivesReady, notesEditable, getObjectivesForControl } = useAssessment();
+  const { currentTenant, canEdit, currentRole, activeFramework, activeProgram, canManagePrograms, updateProgram, programsStatus } = useTenant();
   const catalogUpdate = useCatalogUpdateChanges();
 
   const frameworkTitle = getFrameworkTitle(activeFramework);
   const guidance = frameworkGuidance(activeFramework);
   const summary = useProgramSummary();
   const serverBacked = Boolean(currentTenant.serverBacked);
-  const evidenceCard = evidenceVaultCardView(state.evidenceIndex, notesStatus, serverBacked);
+  // What may need a look (#366): the summary's attention counts and the review queue, each row opens its screen
+  const reviewQueue = useReviewQueue();
+  const [tokensOpen, setTokensOpen] = useState(false);
+  const attentionInput: AttentionInput = { serverBacked, summary: { status: summary.status, summary: summary.summary }, reviewQueue: attentionQueueLoad(reviewQueue.load, activeProgram?.id ?? null) };
+  const attention = attentionCard(attentionInput);
+  const openAttention = (target: AttentionTarget): void => {
+    if (target.kind === 'tab') setActiveTab(target.tab);
+    else setTokensOpen(true);
+  };
+  const retryAttention = async (): Promise<void> => {
+    const plan = attentionRetryPlan(attentionInput);
+    await Promise.all([plan.summary ? summary.reload() : Promise.resolve(), plan.reviewQueue ? reviewQueue.reload() : Promise.resolve()]);
+  };
   const totalCount = metrics.totalControls || frameworkControls.length || 1;
 
   // Real-time CMMC L2 SPRS score (-203 to +110)
@@ -427,63 +440,8 @@ export const ComplianceOverview: React.FC = () => {
           </div>
         </div>
 
-        {/* Widget 2: Evidence Vault: where the files are and what is recorded about them, nothing this screen does not check (#357) */}
-        <div className="stitch-card p-6 shadow-xl flex flex-col justify-between border-slate-800 hover:border-cyan-500/30 transition-all">
-          <div>
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center">
-                  <Database className="w-4 h-4" aria-hidden="true" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-white tracking-tight">Evidence Vault</h3>
-                  <p className="text-xs text-slate-400">Evidence files attached to this program's controls</p>
-                </div>
-              </div>
-              <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                {serverBacked ? 'SERVER VAULT' : 'LOCAL VAULT'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 my-3">
-              <div className="p-3 rounded-xl bg-slate-850/80 border border-slate-800">
-                <p className="text-xs font-mono uppercase text-slate-400">Integrity Digest</p>
-                <div className="flex items-center gap-1.5 mt-1">
-                  <Hash className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-                  <span className="text-xs font-bold text-white">{evidenceCard.digest}</span>
-                </div>
-                <p className="text-xs text-slate-400 mt-1">Recorded at upload; not re-checked here</p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-850/80 border border-slate-800">
-                <p className="text-xs font-mono uppercase text-slate-400">Storage</p>
-                <div className="flex items-center gap-1.5 mt-1">
-                  <HardDrive className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />
-                  <span className="text-xs font-bold text-white">{evidenceCard.storage}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
-                <Paperclip className="w-4 h-4 text-slate-400" aria-hidden="true" />
-                <span className="text-slate-300">Evidence items attached:</span>
-              </div>
-              <span className="font-mono font-bold text-white">{evidenceCard.count}</span>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-slate-800/80 flex items-center justify-end text-xs">
-            <button
-              type="button"
-              onClick={() => setActiveTab('vault')}
-              className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5 hover:border-cyan-500/40 shrink-0"
-            >
-              <span>Open Evidence Vault</span>
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
+        {/* Widget 2: Attention and health: what may need a look, each row opens the screen where it is handled (#366) */}
+        <AttentionCard view={attention} programUnavailable={programsStatus === 'error'} onOpen={openAttention} onRetry={retryAttention} />
 
       </div>
 
@@ -513,6 +471,8 @@ export const ComplianceOverview: React.FC = () => {
         <DomainCards />
       </div>
 
+      {/* Scanner connections (#366): the account menu's API Keys & Service Tokens window; focus returns to the row on close, the counts are read again */}
+      {tokensOpen && <ApiTokensModal isOpen onClose={() => { setTokensOpen(false); void summary.reload(); }} />}
     </div>
   );
 };

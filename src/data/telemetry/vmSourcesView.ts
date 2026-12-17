@@ -9,6 +9,9 @@ export type SourceState = 'never' | 'ok' | 'stale' | 'failed';
 
 export const DEFAULT_EXPECTED_INTERVAL_MINUTES = 1440;
 
+/** How many recent runs are read to find the newest run of each source (the connected scanners panel and the dashboard attention card). */
+export const CONNECTED_SCANNERS_RUN_LIMIT = 200;
+
 export interface SourceStatus {
   state: SourceState;
   /** When the newest run was received (ISO), or null when the source has never pushed. */

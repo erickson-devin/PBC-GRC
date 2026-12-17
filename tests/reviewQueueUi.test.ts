@@ -4,6 +4,7 @@ import {
   REVIEW_QUEUE_HINTS,
   REVIEW_QUEUE_TEXT,
   reviewQueueAction,
+  reviewQueueCountText,
   reviewQueueDisplay,
   reviewQueueHeadline,
   reviewQueueOldest,
@@ -182,6 +183,9 @@ console.log('\n--- RQU11: the profile menu entry stays ---');
 {
   assert(read('src/components/auth/UserProfileDropdown.tsx').includes('<VmRemediationModal'), 'RQU11 the profile menu still opens the remediation window');
 }
+
+console.log('\n--- RQU-C: reviewQueueCountText ---');
+assert(reviewQueueCountText(0) === 'Nothing waiting' && reviewQueueCountText(1) === '1 item waiting' && reviewQueueCountText(1234) === '1,234 items waiting', 'RQU-C 0 -> Nothing waiting, 1 -> 1 item waiting, 1234 -> 1,234 items waiting');
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);
 if (passed !== total) process.exit(1);
