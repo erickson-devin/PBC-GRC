@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import type { ProgramScope } from '../db';
-import { inTenantTx, isMemory, type InventoryActor, type Q } from '../inventory/events';
+import { inProgramTx, isMemory, type InventoryActor, type Q } from '../inventory/events';
 import { recordProgramInventoryEvent, recordProgramInventoryEventTx } from '../inventory/programInventoryStore';
 import {
   MAX_ASSIGNMENTS_PER_PROGRAM,
@@ -119,14 +119,6 @@ function fromRow(r: pg.QueryResultRow): StoredAssignment {
     assignedAt: iso(r.assigned_at),
     assignedBy: r.assigned_by ?? null,
   };
-}
-
-/** One transaction under the tenant's and the program's row policies. */
-function inProgramTx<T>(scope: ProgramScope, fn: (q: Q) => Promise<T>): Promise<T> {
-  return inTenantTx(scope.tenantId, async (q) => {
-    await q('SELECT set_config($1, $2, true)', ['app.current_program_id', scope.programId]);
-    return fn(q);
-  });
 }
 
 /** Serializes the program's assignment writers (a lock that does not block the foreign keys of other tables). */

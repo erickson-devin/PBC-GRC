@@ -440,6 +440,36 @@ async function headers() {
     const riBad = await ApiClient.createResponsibilityImport('t1', 'x', 'v1', 'p1').then(() => 'no error', (e: { status?: number }) => `${e.status}`);
     assert(riBad === '502', 'RI-H8 an unexpected create response is refused (502)', riBad);
 
+    // #361, #362: stored SSP versions and the SPRS submission history
+    stub(200, { versions: [{ versionNumber: 1 }] });
+    const svList = await ApiClient.listSspVersions('t1', 'p1');
+    assert(calls[0].url === '/api/v1/ssp-versions' && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-tenant-id') === 't1' && headerOf(calls[0], 'x-program-id') === 'p1' && svList.length === 1, 'SV-H1 listSspVersions reads GET /ssp-versions with x-program-id', calls[0].url);
+    await ApiClient.listSspVersions('t1', null);
+    assert(headerOf(calls[1], 'x-program-id') === undefined, 'SV-H1b listSspVersions with a null program sends no x-program-id');
+    stub(201, { version: { versionNumber: 1 }, sprs: { serverScore: null, serverStatus: null, clientScore: 80, differs: false } });
+    const svCreate = await ApiClient.createSspVersion('t1', { documentType: 'NIST_SP_800_18_SSP', contentSha256: 'a'.repeat(64), contentLength: 10, fileFormat: 'html', clientSprsScore: 80 }, 'p1');
+    const svSent = JSON.parse(String(calls[0].init.body));
+    assert(calls[0].url === '/api/v1/ssp-versions' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && Object.keys(svSent).sort().join(',') === 'clientSprsScore,contentLength,contentSha256,documentType,fileFormat' && svCreate.sprs.clientScore === 80, 'SV-H2 createSspVersion sends POST /ssp-versions with the hash, the length, the format and the client score only', svSent);
+    stub(200, { version: { versionNumber: 3, status: 'APPROVED' } });
+    const svApprove = await ApiClient.approveSspVersion('t1', 3, 'p1');
+    assert(calls[0].url === '/api/v1/ssp-versions/3/approve' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && svApprove.status === 'APPROVED', 'SV-H3 approveSspVersion sends POST /ssp-versions/:n/approve', calls[0].url);
+    stub(200, { version: { versionNumber: 3, status: 'DELETED' } });
+    const svDelete = await ApiClient.deleteSspVersion('t1', 3, 'p1');
+    assert(calls[0].url === '/api/v1/ssp-versions/3' && calls[0].init.method === 'DELETE' && headerOf(calls[0], 'x-program-id') === 'p1' && svDelete.status === 'DELETED', 'SV-H4 deleteSspVersion sends DELETE /ssp-versions/:n', calls[0].url);
+    stub(200, { versions: 1 });
+    const svBad = await ApiClient.listSspVersions('t1', 'p1').then(() => 'no error', (e: { status?: number }) => `${e.status}`);
+    assert(svBad === '502', 'SV-H5 an unexpected list response is refused (502)', svBad);
+    stub(200, { submissions: [{ id: 's1' }] });
+    const ssList = await ApiClient.listSprsSubmissions('t1', 'p1');
+    assert(calls[0].url === '/api/v1/sprs-submissions' && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-program-id') === 'p1' && ssList.length === 1, 'SS-H1 listSprsSubmissions reads GET /sprs-submissions with x-program-id', calls[0].url);
+    stub(201, { submission: { id: 's1', score: 88 } });
+    const ssCreate = await ApiClient.createSprsSubmission('t1', { submittedOn: '2026-12-01', score: 88, sspVersionNumber: null, note: null }, 'p1');
+    const ssSent = JSON.parse(String(calls[0].init.body));
+    assert(calls[0].url === '/api/v1/sprs-submissions' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && Object.keys(ssSent).sort().join(',') === 'note,score,sspVersionNumber,submittedOn' && ssCreate.score === 88, 'SS-H2 createSprsSubmission sends POST /sprs-submissions with the date, the score, the version number and the note only', ssSent);
+    stub(200, { submission: { id: 'a b', voided: true } });
+    const ssVoid = await ApiClient.voidSprsSubmission('t1', 'a b', 'p1');
+    assert(calls[0].url === '/api/v1/sprs-submissions/a%20b/void' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && ssVoid.voided === true, 'SS-H3 voidSprsSubmission sends POST /sprs-submissions/:id/void', calls[0].url);
+
     stub(200, { programId: 'p2', isTarget: false, eligible: true, ineligibleReason: null, currentTargetId: 'p1', currentTargetExplicit: false, openPoamInCurrent: 2, overdueWithoutItem: 3, autocreateEnabled: true });
     const prev = await ApiClient.getVmTargetProgramPreview('t1', 'p2');
     assert(calls[0].url.endsWith('/api/v1/tenants/t1/programs/p2/vm-target/preview') && (calls[0].init.method ?? 'GET') === 'GET' && headerOf(calls[0], 'x-tenant-id') === 't1' && prev.overdueWithoutItem === 3, 'H3i getVmTargetProgramPreview reads GET /programs/:id/vm-target/preview', calls[0].url);
@@ -1054,7 +1084,7 @@ async function main() {
   console.log('\n--- Static checks ---');
   const root = process.cwd();
   const api = fs.readFileSync(path.join(root, 'src/services/apiClient.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getDeviceLifecycleEvents', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions', 'listResponsibilityImports', 'createResponsibilityImport', 'getResponsibilityImport', 'acceptResponsibilitySuggestion', 'rejectResponsibilitySuggestion', 'deleteResponsibilityImport'];
+  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getDeviceLifecycleEvents', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions', 'listResponsibilityImports', 'createResponsibilityImport', 'getResponsibilityImport', 'acceptResponsibilitySuggestion', 'rejectResponsibilitySuggestion', 'deleteResponsibilityImport', 'listSspVersions', 'createSspVersion', 'approveSspVersion', 'deleteSspVersion', 'listSprsSubmissions', 'createSprsSubmission', 'voidSprsSubmission'];
   const methods: { name: string; params: string; body: string }[] = [];
   const re = /^ {2}(?:async )?(\w+)\(([\s\S]*?)\)\s*:\s*[A-Za-z]/gm;
   let m: RegExpExecArray | null;

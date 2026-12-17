@@ -20,6 +20,8 @@ import {
   Info,
   HardDrive,
   Package,
+  History,
+  Loader2,
 } from 'lucide-react';
 import { SspGateBanner } from '../dashboard/SspGateBanner';
 import { useAssessment } from '../../context/AssessmentContext';
@@ -52,6 +54,7 @@ import {
   downloadJsonPackage,
   downloadPoamCsv,
   downloadInventoryCsv,
+  generatePrintableHtml,
 } from '../../data/reports/reportExporters';
 import { isInventoryDocumentType } from '../../data/reports/inventoryDocuments';
 import { getExportGaps } from '../../data/reports/exportReadiness';
@@ -78,7 +81,7 @@ import { ErrorNotice } from '../common/ErrorNotice';
 import { PoamWorkspace } from './PoamWorkspace';
 import { useVmPoam } from '../../hooks/useVmPoam';
 import { useControlPoam } from '../../hooks/useControlPoam';
-import { controlPoamExportNotice } from '../../data/reports/controlPoamForm';
+import { controlPoamExportNotice, todayIso } from '../../data/reports/controlPoamForm';
 import { vmPoamExportFor, poamTabLabel, poamTabAriaLabel } from '../../data/reports/vmPoamView';
 import { useDeviceLifecycle } from '../../hooks/useDeviceLifecycle';
 import { userDevicesExportLine } from '../../data/ssp/userDevicesPanelView';
@@ -87,6 +90,13 @@ import { osPoamExportItems, osPoamExportNotice } from '../../data/reports/osLife
 import { useSspDiagramImages } from '../../hooks/useSspDiagramImages';
 import { SSP_DIAGRAMS_COPY, diagramChecklistApplies, diagramFigureView, diagramsExportLine, sspDiagramFilesOf } from '../../data/ssp/sspDiagramsPanelView';
 import { SMALL_BUTTON } from './PoamGroupPanel';
+import { useSspVersions } from '../../hooks/useSspVersions';
+import { useSprsSubmissions } from '../../hooks/useSprsSubmissions';
+import { SspRevisionHistory } from './SspRevisionHistory';
+import { SprsSubmissionsPanel } from './SprsSubmissionsPanel';
+import { sspDocumentDigest } from '../../data/ssp/sspVersionsView';
+import { SSP_RECORDS_COPY, saveVersionAvailability, savedVersionNotice, sspRecordErrorText, sprsRecordFailure } from '../../data/ssp/sspVersionsUiView';
+import type { CreateSspVersionResponse } from '../../types/sspVersions';
 interface ArtifactExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -115,6 +125,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     activeProgram,
     programs,
     canEdit,
+    currentRole,
   } = useTenant();
 
   // The SSP boundary summary and FIPS list: the active program's declared assets, or the whole inventory while it declares
@@ -141,8 +152,8 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     return exportModalInitialDocType || getDefaultDocumentTypeForFramework(activeFramework);
   });
 
-  // Active View Tab: 'preview' | 'metadata' | 'poam' | 'sprs'
-  const [activeTab, setActiveTab] = useState<'preview' | 'metadata' | 'poam' | 'sprs'>(propInitialTab ?? 'preview');
+  // Active View Tab: 'preview' | 'metadata' | 'poam' | 'sprs' | 'versions'
+  const [activeTab, setActiveTab] = useState<'preview' | 'metadata' | 'poam' | 'sprs' | 'versions'>(propInitialTab ?? 'preview');
 
   // The inventory documents have no POA&M or SPRS / eMASS view: leave those tabs if one is selected
   const isInventoryDoc = isInventoryDocumentType(selectedDocType);
@@ -275,6 +286,14 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const [docxExportError, setDocxExportError] = useState<string | null>(null);
   const sprsApplies = sprsAppliesTo(activeFramework);
   const emassHeadingId = useId();
+  // #361 / #362: the saved SSP versions (Revision history, and the version choice of an SPRS submission) and the recorded SPRS submissions; loaded only while their view is open
+  const archived = Boolean(activeProgram?.archived);
+  const sspVersions = useSspVersions({ enabled: isOpen && (activeTab === 'versions' || (activeTab === 'sprs' && sprsApplies)) });
+  const sprsSubs = useSprsSubmissions({ enabled: isOpen && activeTab === 'sprs' && sprsApplies });
+  const [savingVersion, setSavingVersion] = useState(false);
+  const [saveVersionError, setSaveVersionError] = useState<string | null>(null);
+  const [savedVersion, setSavedVersion] = useState<{ response: CreateSspVersionResponse; doc: typeof compiledDoc; images: typeof diagramImagesForExport } | null>(null);
+  useEffect(() => { setSavedVersion(null); setSaveVersionError(null); }, [currentTenant.id, activeProgram?.id, selectedDocType, isOpen]);
 
   useEffect(() => { if (!isOpen) setJsonExportError(null); }, [isOpen]);
 
@@ -354,6 +373,17 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     );
   }, [selectedDocType, formData, assetScope, cryptoModules, providerNames, boundaryList, softwareInScope, scopeUnavailable, frameworkControls, state.controls, state.evidenceIndex, state.objectives, vmPoamExport, controlPoamRecorded, scanner.status, scannerObserved, userDevicesSummary, osLifecyclePoam]);
 
+  // #361: Save as version waits for every input of the SSP to finish loading, so the fingerprint is of the document the user then downloads
+  const saveVersion = saveVersionAvailability({
+    isSsp: selectedDocType === 'NIST_SP_800_18_SSP',
+    serverBacked: Boolean(currentTenant.serverBacked),
+    canEdit,
+    archived,
+    inputsLoading: scopeUnavailable || sspProfile.status === 'loading' || sspInventory.status === 'loading' || sspDocs.status === 'loading' || sspDiagramImages.status === 'loading'
+      || (vmPolicyApplies && vmPolicyStatus === 'loading') || controlPoam.load.status === 'loading' || deviceLifecycle.status === 'loading',
+    saving: savingVersion,
+  });
+
   // Export readiness (#151, B-1): advisory only, exports stay allowed. Labels are fixed text; values are never echoed.
   const metaIdBase = useId();
   const metaId = (field: string) => `${metaIdBase}-meta-${field}`;
@@ -380,6 +410,24 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   // Export handlers
   const handleDownloadHtml = () => {
     downloadHtmlDocument(compiledDoc, diagramImagesForExport);
+  };
+
+  // #361: records the SHA-256 and size of the HTML document exactly as Download Official Document produces it; the document's text is never sent
+  const handleSaveVersion = async () => {
+    if (!saveVersion.show || saveVersion.disabled) return;
+    const doc = compiledDoc;
+    const images = diagramImagesForExport;
+    setSaveVersionError(null);
+    setSavingVersion(true);
+    try {
+      const { sha256, length } = await sspDocumentDigest(generatePrintableHtml(doc, { theme: 'light', diagramImages: images }));
+      const response = await sspVersions.create({ documentType: 'NIST_SP_800_18_SSP', contentSha256: sha256, contentLength: length, fileFormat: 'html', clientSprsScore: sprsResult ? sprsResult.score : null });
+      setSavedVersion({ response, doc, images });
+    } catch (err) {
+      setSaveVersionError(sspRecordErrorText(err, 'The version could not be saved, so nothing was stored. Try again.'));
+    } finally {
+      setSavingVersion(false);
+    }
   };
 
   const handlePrint = () => {
@@ -591,6 +639,19 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
               </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('versions')}
+              aria-pressed={activeTab === 'versions'}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                activeTab === 'versions'
+                  ? 'bg-brand-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{SSP_RECORDS_COPY.tab}</span>
+            </button>
           </div>
         </div>
 
@@ -1286,6 +1347,24 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
 
               </div>
 
+              {/* #362: the scores recorded as submitted to SPRS */}
+              <SprsSubmissionsPanel
+                status={sprsSubs.status}
+                submissions={sprsSubs.submissions}
+                approvedVersions={sspVersions.versions.filter((v) => v.status === 'APPROVED')}
+                role={currentRole}
+                archived={archived}
+                currentScore={sprsResult.score}
+                today={todayIso()}
+                onRetry={() => { void sprsSubs.reload(); }}
+                onRecord={async (input) => {
+                  try { await sprsSubs.record(input); return { ok: true }; } catch (e) { return { ok: false, ...sprsRecordFailure(e) }; }
+                }}
+                onVoid={async (id) => {
+                  try { await sprsSubs.voidOne(id); return null; } catch (e) { return sspRecordErrorText(e, 'The submission could not be voided. Try again.'); }
+                }}
+              />
+
             </div>
           )}
 
@@ -1319,10 +1398,51 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
             </div>
           )}
 
+          {/* #361: the saved versions of the SSP */}
+          {activeTab === 'versions' && (
+            <SspRevisionHistory
+              status={sspVersions.status}
+              versions={sspVersions.versions}
+              role={currentRole}
+              archived={archived}
+              isSspSelected={selectedDocType === 'NIST_SP_800_18_SSP'}
+              frameworkShortName={(id) => (FRAMEWORK_REGISTRY as Record<string, { shortName: string } | undefined>)[id]?.shortName ?? id}
+              onRetry={() => { void sspVersions.reload(); }}
+              onApprove={async (n) => {
+                try { await sspVersions.approve(n); return null; } catch (e) { return sspRecordErrorText(e, 'The version could not be approved. Try again.'); }
+              }}
+              onDelete={async (n) => {
+                try { await sspVersions.remove(n); return null; } catch (e) { return sspRecordErrorText(e, 'The version could not be deleted. Try again.'); }
+              }}
+            />
+          )}
+
         </div>
 
         <ErrorNotice message={jsonExportError} className="mx-5 mb-3 shrink-0" />
         <ErrorNotice message={docxExportError} className="mx-5 mb-3 shrink-0" />
+        <ErrorNotice message={saveVersionError} className="mx-5 mb-3 shrink-0" />
+        {savedVersion && (() => {
+          const n = savedVersionNotice(savedVersion.response);
+          return (
+            <div role="status" data-testid="ssp-version-saved" className="mx-5 mb-3 shrink-0 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs text-cyan-100 space-y-2">
+              <p className="font-semibold">{n.title}</p>
+              <p>{n.stored}</p>
+              <p>{SSP_RECORDS_COPY.keepFile}</p>
+              {n.differsText && (
+                <p className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+                  {n.differsText}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => downloadHtmlDocument(savedVersion.doc, savedVersion.images)} className={SMALL_BUTTON}>{SSP_RECORDS_COPY.downloadExact}</button>
+                <button type="button" onClick={() => setActiveTab('versions')} className={SMALL_BUTTON}>{SSP_RECORDS_COPY.viewHistory}</button>
+                <button type="button" onClick={() => setSavedVersion(null)} className={SMALL_BUTTON}>{SSP_RECORDS_COPY.dismiss}</button>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Export readiness (#151): advisory, never blocks an export, never echoes values */}
         <div role="status" data-testid="export-readiness"
@@ -1448,6 +1568,22 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
               <FileText className="w-4 h-4 text-sky-400" aria-hidden="true" />
               <span>{isExportingDocx ? 'Preparing Word…' : 'Download Word (.docx)'}</span>
             </button>
+
+            {/* Save the SSP as a version (#361): its fingerprint, not its text */}
+            {saveVersion.show && (
+              <button
+                type="button"
+                onClick={() => { void handleSaveVersion(); }}
+                disabled={saveVersion.disabled}
+                aria-busy={savingVersion || undefined}
+                title={saveVersion.hint}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-200 border border-cyan-500/40 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                {savingVersion ? <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="w-4 h-4" aria-hidden="true" />}
+                <span>{savingVersion ? SSP_RECORDS_COPY.saving : SSP_RECORDS_COPY.saveButton}</span>
+                <span className="sr-only">{saveVersion.hint}</span>
+              </button>
+            )}
 
             {/* Download Official Document (HTML) */}
             <button

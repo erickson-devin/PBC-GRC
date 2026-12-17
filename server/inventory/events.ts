@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type pg from 'pg';
-import { getDbMode, pool } from '../db';
+import { getDbMode, pool, type ProgramScope } from '../db';
 import { notesDigest } from '../controlAssessments';
 import type { InventoryEvent, InventoryTool, InventoryVendor } from '../../src/types/inventory';
 
@@ -30,6 +30,14 @@ export async function inTenantTx<T>(tenantId: string, fn: (q: Q) => Promise<T>):
   } finally {
     client.release();
   }
+}
+
+/** One transaction under the tenant's and the program's row policies. */
+export async function inProgramTx<T>(scope: ProgramScope, fn: (q: Q) => Promise<T>): Promise<T> {
+  return inTenantTx(scope.tenantId, async (q) => {
+    await q('SELECT set_config($1, $2, true)', ['app.current_program_id', scope.programId]);
+    return fn(q);
+  });
 }
 
 /** Who made a change, as recorded: the signed-in user, never a name from a request body. */

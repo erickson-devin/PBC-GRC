@@ -49,6 +49,7 @@ import { MAX_TOOLS_PER_TENANT, MAX_VENDORS_PER_TENANT } from '../types/inventory
 import type { DataInventoryRecord, InventoryEvent, InventoryTool, InventoryVendor, ProgramInventory, ProgramInventoryEvent, ToolBatchResult, ToolControlLink, ToolInput, ToolMembership, ToolUsage, VendorDocumentKind, VendorDocumentLink } from '../types/inventory';
 import type { ToolInputWithSeed, VendorInput } from '../data/inventory/inventorySchema';
 import { MAX_DOCUMENTS_PER_TENANT, type DocumentAttachment, type DocumentInput, type DocumentOrigin, type GovernanceDocument, type ProgramDocuments } from '../types/documents';
+import type { CreateSprsSubmissionInput, CreateSspVersionInput, CreateSspVersionResponse, SprsSubmission, SspVersion } from '../types/sspVersions';
 import type { CreateResponsibilityImportResponse, GetResponsibilityImportResponse, ResponsibilityImport, ResponsibilitySuggestion } from '../types/responsibilityImport';
 import { parseServerSoftwareItems } from '../data/telemetry/softwareItems';
 import { AssetInput, AssetScopeSummary, parseServerAssets, summarizeScope } from '../data/telemetry/assetScope';
@@ -1702,6 +1703,63 @@ export const ApiClient = {
   /** DELETE /api/v1/responsibility-imports/:id for the program (x-program-id), write roles: removes the import and its suggestions; labels already accepted stay on their objectives. */
   async deleteResponsibilityImport(tenantId: string, importId: string, programId?: string | null): Promise<void> {
     await authedJson('DELETE', `/responsibility-imports/${encodeURIComponent(importId)}`, { tenantId, programId });
+  },
+
+  /** GET /api/v1/ssp-versions for the program (x-program-id): the stored SSP versions (#361), newest first, each with its status. Every role reads; hashes, counts and dates only, never the document text. */
+  async listSspVersions(tenantId: string, programId?: string | null): Promise<SspVersion[]> {
+    const data = await authedJson<{ versions?: SspVersion[] }>('GET', '/ssp-versions', { tenantId, programId });
+    if (!Array.isArray(data?.versions)) throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.versions;
+  },
+
+  /**
+   * POST /api/v1/ssp-versions for the program (x-program-id), write roles: saves a DRAFT version of the SSP the person generated, from its SHA-256 and byte length (the text is never sent).
+   * The server reads the SPRS score, POA&M dates and sign-offs itself; `clientSprsScore` only decides `sprs.differs`. Reasons: `invalid_ssp_version` (400, with `field`), `program_archived` (409).
+   */
+  async createSspVersion(tenantId: string, input: CreateSspVersionInput, programId?: string | null): Promise<CreateSspVersionResponse> {
+    const body = { documentType: input.documentType, contentSha256: input.contentSha256, contentLength: input.contentLength, fileFormat: input.fileFormat, clientSprsScore: input.clientSprsScore };
+    const data = await authedJson<Partial<CreateSspVersionResponse>>('POST', '/ssp-versions', { tenantId, programId, body });
+    if (!data?.version || typeof data.version !== 'object' || !data.sprs || typeof data.sprs !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data as CreateSspVersionResponse;
+  },
+
+  /** POST /api/v1/ssp-versions/:n/approve for the program (x-program-id), owner level: a draft becomes approved for good. Reasons: `owner_required` (403), `version_not_found` (404), `version_already_approved`, `version_deleted`, `program_archived` (409). */
+  async approveSspVersion(tenantId: string, versionNumber: number, programId?: string | null): Promise<SspVersion> {
+    const data = await authedJson<{ version?: SspVersion }>('POST', `/ssp-versions/${encodeURIComponent(String(versionNumber))}/approve`, { tenantId, programId, body: {} });
+    if (!data?.version || typeof data.version !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.version;
+  },
+
+  /** DELETE /api/v1/ssp-versions/:n for the program (x-program-id), write roles: deletes a draft (it stays listed as deleted). Reasons: `version_not_found` (404), `version_approved`, `version_deleted`, `program_archived` (409). */
+  async deleteSspVersion(tenantId: string, versionNumber: number, programId?: string | null): Promise<SspVersion> {
+    const data = await authedJson<{ version?: SspVersion }>('DELETE', `/ssp-versions/${encodeURIComponent(String(versionNumber))}`, { tenantId, programId });
+    if (!data?.version || typeof data.version !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.version;
+  },
+
+  /** GET /api/v1/sprs-submissions for the program (x-program-id): the SPRS submission history (#362), newest first; empty for a program with no SPRS score. Every role reads. */
+  async listSprsSubmissions(tenantId: string, programId?: string | null): Promise<SprsSubmission[]> {
+    const data = await authedJson<{ submissions?: SprsSubmission[] }>('GET', '/sprs-submissions', { tenantId, programId });
+    if (!Array.isArray(data?.submissions)) throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.submissions;
+  },
+
+  /**
+   * POST /api/v1/sprs-submissions for the program (x-program-id), write roles, CMMC Level 2 only: records a score submitted to SPRS, optionally tied to an approved SSP version.
+   * Reasons: `framework_not_supported`, `invalid_sprs_submission` (400, with `field`), `version_not_found` (404), `version_not_approved`, `program_archived` (409).
+   */
+  async createSprsSubmission(tenantId: string, input: CreateSprsSubmissionInput, programId?: string | null): Promise<SprsSubmission> {
+    const body = { submittedOn: input.submittedOn, score: input.score, sspVersionNumber: input.sspVersionNumber, note: input.note };
+    const data = await authedJson<{ submission?: SprsSubmission }>('POST', '/sprs-submissions', { tenantId, programId, body });
+    if (!data?.submission || typeof data.submission !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.submission;
+  },
+
+  /** POST /api/v1/sprs-submissions/:id/void for the program (x-program-id), owner level: marks a submission voided (it stays in the history). Reasons: `owner_required` (403), `submission_not_found` (404), `submission_voided`, `program_archived` (409). */
+  async voidSprsSubmission(tenantId: string, submissionId: string, programId?: string | null): Promise<SprsSubmission> {
+    const data = await authedJson<{ submission?: SprsSubmission }>('POST', `/sprs-submissions/${encodeURIComponent(submissionId)}/void`, { tenantId, programId, body: {} });
+    if (!data?.submission || typeof data.submission !== 'object') throw new ApiError(502, 'The server returned an unexpected response.');
+    return data.submission;
   },
 
   /** POST /api/v1/device-lifecycle/drafts/stage for the program (x-program-id), write roles: stages a draft POA&M item per past-end-of-life row. Reasons: `lifecycle_unverified`, `no_mapped_controls`, `program_archived`. Staged only: nothing becomes a POA&M item. */

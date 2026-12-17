@@ -2,6 +2,7 @@ import { listTenantMembers, queryWithProgram, type ProgramScope } from './db';
 import { readControlAssessments } from './controlAssessments';
 import { readControlPoam } from './controlPoam';
 import { readSspReviews } from './sspReviews';
+import { readSspMetadata } from './sspMetadata';
 import { summarizeOpenVmPoamDates } from './vm/findingsStore';
 import { programCatalogControls } from './programCatalog';
 import { programCatalogIds, type Program } from './programs';
@@ -14,11 +15,13 @@ import { applicableExpected, expectedStatus, presentCounts } from '../src/data/d
 import { buildSspDocumentsCompletenessInput, buildSspDocumentsSnapshot } from '../src/data/documents/sspDocuments';
 import { buildSspInventoryCompletenessInput } from '../src/data/inventory/sspInventory';
 import { poamTargetSummary } from '../src/data/dashboard/poamTarget';
+import { calculateSprsScore, sprsAppliesTo } from '../src/data/reports/sprsCompiler';
 import { SSP_SIGNABLE_SECTION_IDS } from '../src/data/ssp/sspSections';
 import { membershipExpired } from '../src/utils/memberProfile';
 import { OWNER_LEVEL_ROLES } from '../src/utils/roles';
-import type { ControlStatus } from '../src/types/cmmc';
-import type { ProgramSummary } from '../src/types/programSummary';
+import type { ControlState, ControlStatus } from '../src/types/cmmc';
+import type { SprsScoreResult } from '../src/types/audit';
+import type { PoamTargetSummary, ProgramSummary } from '../src/types/programSummary';
 
 /**
  * What the program journey bar and the dashboard need of the server (#251, #252): counts, flags and dates only, never a note, a name, a file name or any
@@ -67,14 +70,6 @@ export async function buildProgramSummary(program: Program, now: Date): Promise<
   const reviews = await readSspReviews(scope);
   const reviewed = reviews.sections.filter((s) => s.reviewed).length;
 
-  // POA&M: every control not recorded as Met (with the date of its entry) plus the open vulnerability items
-  const [assessments, controlPoam, vm] = await Promise.all([readControlAssessments(scope), readControlPoam(scope), summarizeOpenVmPoamDates(scope, today)]);
-  const dateOf = new Map(controlPoam.map((e) => [e.controlId, e.scheduledCompletion] as const));
-  const controls = programCatalogControls(program).map((c) => {
-    const stored = assessments.get(c.id)?.status ?? 'NOT_STARTED';
-    return { status: (CONTROL_STATUSES.includes(stored) ? stored : 'NOT_STARTED') as ControlStatus, scheduledCompletion: dateOf.get(c.id) ?? null };
-  });
-
   return {
     programId: program.id,
     generatedAt: now.toISOString(),
@@ -82,8 +77,34 @@ export async function buildProgramSummary(program: Program, now: Date): Promise<
     inventory,
     documents,
     reviews: { reviewed, total: SSP_SIGNABLE_SECTION_IDS.length },
-    poam: poamTargetSummary(controls, vm, today),
+    poam: (await readProgramControlFacts(program, today)).poam,
   };
+}
+
+/**
+ * What the program's controls say today, read once for the program summary and for a stored SSP version (#361): the POA&M target (every control not
+ * recorded as Met, with the date of its entry, plus the open vulnerability items), the control count of the program's catalog and, when `opts.sprs` is
+ * set and the framework has one (CMMC Level 2), the SPRS score computed here from the stored states and SSP identity fields: never a client's number.
+ */
+export async function readProgramControlFacts(program: Program, today: string, opts: { sprs?: boolean } = {}): Promise<{ poam: PoamTargetSummary; sprs: SprsScoreResult | null; controlCount: number }> {
+  const scope: ProgramScope = { tenantId: program.tenantId, programId: program.id };
+  const [assessments, controlPoam, vm] = await Promise.all([readControlAssessments(scope), readControlPoam(scope), summarizeOpenVmPoamDates(scope, today)]);
+  const dateOf = new Map(controlPoam.map((e) => [e.controlId, e.scheduledCompletion] as const));
+  const catalog = programCatalogControls(program);
+  const controls = catalog.map((c) => {
+    const stored = assessments.get(c.id)?.status ?? 'NOT_STARTED';
+    return { status: (CONTROL_STATUSES.includes(stored) ? stored : 'NOT_STARTED') as ControlStatus, scheduledCompletion: dateOf.get(c.id) ?? null };
+  });
+  let sprs: SprsScoreResult | null = null;
+  if (opts.sprs && sprsAppliesTo(program.frameworkId)) {
+    const states: Record<string, ControlState> = {};
+    catalog.forEach((c, i) => {
+      states[c.id] = { id: c.id, status: controls[i].status } as ControlState;
+    });
+    const meta = (await readSspMetadata(scope)).metadata ?? {};
+    sprs = calculateSprsScore(catalog, states, { systemName: meta.systemName ?? '', organizationName: meta.organizationName ?? '', systemOwner: meta.systemOwner ?? '', systemBoundaryScope: meta.systemBoundaryScope ?? '' });
+  }
+  return { poam: poamTargetSummary(controls, vm, today), sprs, controlCount: catalog.length };
 }
 
 /** The program's own evidence files (id and file name: the file name only resolves a primary copy, it is never returned), the inherited copies left out. */
