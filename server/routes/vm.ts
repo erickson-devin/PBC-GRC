@@ -26,13 +26,12 @@ import { StaleWriteError } from '../controlAssessments';
 import { parseVmPoamPatch } from '../../src/data/vmPoamEdit';
 import { PoamMilestoneError } from '../../src/data/poamMilestones';
 import { VM_POAM_CONTROL_ID, isPoamAutocreateEnabled } from '../vm/transitions';
-import { getConfigScan, listConfigResults, listConfigScans, loadLatestConfigResults, summarizeConfigScansByAsset } from '../vm/configStore';
-import { computeConfigSuggestions } from '../vm/configSuggestions';
+import { getConfigScan, listConfigResults, listConfigScans, summarizeConfigScansByAsset } from '../vm/configStore';
+import { readProgramConfigSuggestions } from '../vm/programConfigSuggestions';
 import { aggregateObservedSoftware, getObservedHosts, listObservedHostsForAssets, listObservedSoftware } from '../vm/inventoryStore';
-import { getAsset, listAssets } from '../assets';
+import { getAsset } from '../assets';
 import { getProgram, resolveVmTargetProgram } from '../programs';
 import { getProgramBoundary } from '../programAssets';
-import { frameworksDefiningControl } from '../middleware/frameworkGuard';
 import { mapConfigRule } from '../../src/data/telemetry/configRuleMap';
 import { enqueueVmRun, isVmRunActive, recoverStaleRuns } from '../vm/worker';
 import {
@@ -693,29 +692,15 @@ router.get('/config/suggestions', async (req: Request, res: Response): Promise<v
       res.status(404).json({ error: 'Program not found', code: 'program_not_found' });
       return;
     }
-    const boundary = await getProgramBoundary(tenantId, program.id);
-    const inventory = await listAssets(tenantId);
-    const members = new Set(boundary.assetIds);
-    const assets = (boundary.declared ? inventory.filter((a) => members.has(a.id)) : inventory).map((a) => ({
-      id: a.id,
-      discoveryStatus: a.discoveryStatus ?? 'ACTIVE',
-      cmmcCategory: a.cmmcAssetCategory,
-    }));
-    const { scans, results } = await loadLatestConfigResults(tenantId, assets.map((a) => a.id));
-    const computed = computeConfigSuggestions({
-      scans,
-      results,
-      boundary: { declared: boundary.declared, assets },
-      framework: program.frameworkId,
-    });
+    const computed = await readProgramConfigSuggestions(program);
     res.json({
       tenantId,
       programId: program.id,
       frameworkId: program.frameworkId,
       supported: computed.supported,
-      boundary: { declared: boundary.declared, inScope: computed.inScope, evaluated: computed.evaluated },
+      boundary: computed.boundary,
       generatedAt: new Date().toISOString(),
-      controls: computed.controls.filter((c) => frameworksDefiningControl(c.controlId).has(program.frameworkId)),
+      controls: computed.controls,
       unmappedRuleCount: computed.unmappedRuleCount,
     });
   } catch (err: unknown) {
