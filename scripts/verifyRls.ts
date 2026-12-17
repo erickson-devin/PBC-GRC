@@ -27,6 +27,7 @@
  *   17. Provider responsibility matrix imports (#334): 8ak program_responsibility_imports (program isolation, the CHECK, the composite program and vendor keys, deleting the vendor clears the provider only, the cascade from a program); 8al program_responsibility_suggestions (program isolation, one suggestion per import and objective, the label / state / decision CHECK, the composite import key, the cascades from an import and from a program). Rows are prefixed rls_verify.
  *   18. SSP versions and SPRS submissions (#361, #362): 8am program_ssp_versions, program_sprs_submissions and program_ssp_record_events (program isolation and the WITH CHECK, the cascade from a program); 8an program_ssp_versions (the digest, length and score / status CHECKs, the unique number, the composite program key); 8ao program_sprs_submissions and program_ssp_record_events (the CHECKs, the composite version and submission keys, one event per action, the append-only guard refusing every UPDATE); 8ap the store functions (createSspVersion, approveSspVersion, deleteSspVersion, listSspVersions, createSprsSubmission, voidSprsSubmission, listSprsSubmissions) against the live database: the numbering under the program-row lock (two saves started together), the status read from the events, the SspRecordError codes, a date and an array through pg. Rows are prefixed rls_verify.
  *   19. Review queue (#365): 8aq the store function countPendingStaged against the live database (the PENDING count per job under the program row policy, another program sees none, no query for an empty list). Rows are prefixed rls_verify.
+ *   20. SSP report options (#363): 8ar programs.ssp_report_options (the inline CHECK: exactly the six known booleans, the all-on object refused, NULL and a tailored object accepted; tenant isolation; updateProgram stores it and records an ssp_report_options_changed inventory event of option keys). Rows are prefixed rls_verify.
  * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
@@ -2716,6 +2717,40 @@ async function verifyProgramIsolation() {
       const rqPendingNone = await countPendingStaged(scopeA, []);
       check(rqPendingNone.size === 0, '8aq. countPendingStaged: an empty list of jobs gives an empty map', 'saw ' + rqPendingNone.size);
       await deleteJob(scopeA, rqJobId); // the staged suggestions cascade
+
+      // 8ar. SSP report options (#363): programs.ssp_report_options rides the programs tenant policy; the inline CHECK keeps exactly the six known booleans and never the all-on object
+      const roProgram = await createSmProgram(TENANT_X, { name: 'rls_verify_ssp_options', frameworkId: 'CMMC_L2' }, null);
+      const setOptions = 'UPDATE programs SET ssp_report_options = $3::jsonb WHERE tenant_id = $1 AND id = $2';
+      const roMgmt = { sections: { environment: false, executiveSummary: true, controlStatements: false }, objectiveDetail: false, inventories: false, diagrams: false };
+      const roAllOn = { sections: { environment: true, executiveSummary: true, controlStatements: true }, objectiveDetail: true, inventories: true, diagrams: true };
+      const roRefused: [string, unknown][] = [
+        ['the all-on object', roAllOn],
+        ['an object missing diagrams', { sections: roMgmt.sections, objectiveDetail: false, inventories: false }],
+        ['an extra top-level key', { ...roMgmt, extra: true }],
+        ['an extra section key', { ...roMgmt, sections: { ...roMgmt.sections, extra: false } }],
+        ['a string where a boolean belongs', { ...roMgmt, objectiveDetail: 'false' }],
+        ['the scalar 1', 1],
+        ['an array', []],
+      ];
+      for (const [what, value] of roRefused) {
+        const refused = await rejectsTenant(TENANT_X, setOptions, [TENANT_X, roProgram.id, JSON.stringify(value)], { code: '23514', constraint: 'programs_ssp_report_options_check' });
+        check(refused.ok, '8ar. programs.ssp_report_options: ' + what + ' is refused (23514, programs_ssp_report_options_check)', refused.detail);
+      }
+      const roMgmtSet = await queryWithTenant(TENANT_X, setOptions + ' RETURNING ssp_report_options', [TENANT_X, roProgram.id, JSON.stringify(roMgmt)]);
+      check(roMgmtSet.rows[0]?.ssp_report_options?.objectiveDetail === false, '8ar. programs.ssp_report_options: the management-summary object is accepted and reads back', JSON.stringify(roMgmtSet.rows[0]?.ssp_report_options));
+      const roNullSet = await queryWithTenant(TENANT_X, setOptions + ' RETURNING ssp_report_options', [TENANT_X, roProgram.id, null]);
+      check(roNullSet.rows[0]?.ssp_report_options === null, '8ar. programs.ssp_report_options: NULL (the full plan) is accepted and reads back as NULL');
+      const roYUpdates = await queryWithTenant(TENANT_Y, setOptions, [TENANT_X, roProgram.id, JSON.stringify(roMgmt)]);
+      check((roYUpdates.rowCount ?? 0) === 0, "8ar. programs.ssp_report_options: tenant Y cannot change tenant X's program (0 rows)", 'changed ' + roYUpdates.rowCount);
+      const { updateProgram: updateSmProgram } = await import('../server/programs');
+      const roSaved = await updateSmProgram(TENANT_X, roProgram.id, { sspReportOptions: roMgmt }, { actor: 'rls_verify_actor', userId: null });
+      check(JSON.stringify(roSaved.sspReportOptions) === JSON.stringify(roMgmt), '8ar. updateProgram stores the report options and returns them', JSON.stringify(roSaved.sspReportOptions));
+      const roEvents = await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "SELECT detail FROM program_inventory_events WHERE tenant_id = $1 AND program_id = $2 AND action = 'ssp_report_options_changed'", [TENANT_X, roProgram.id]);
+      check(
+        roEvents.rows.length === 1 && JSON.stringify(roEvents.rows[0].detail) === JSON.stringify({ old: [], new: ['environment', 'controlStatements', 'objectiveDetail', 'inventories', 'diagrams'] }),
+        '8ar. program_inventory_events: one ssp_report_options_changed event holding the option keys that are off, before and after (no text)', JSON.stringify(roEvents.rows.map((r) => r.detail))
+      );
+      await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
     }
 
     await verifyUpgrade();

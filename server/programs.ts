@@ -29,6 +29,8 @@ import type { ProgramScoping } from '../src/types/program';
 import type { EnclaveStackProfile } from '../src/types/tenant';
 import { STACK_PROFILE_ENUM_KEYS, validateStackProfile } from '../src/data/stackProfileSchema';
 import { validateSprsGoal } from '../src/data/dashboard/sprsGoal';
+import { sspReportOptionsOffKeys, validateSspReportOptions } from '../src/data/ssp/sspReportOptionsShape';
+import type { SspReportOptions } from '../src/data/reports/sspReportOptions';
 
 /**
  * Programs: a tenant's authorization boundaries (an ATO effort or project). Each program has one framework and, for NIST SP 800-53,
@@ -68,6 +70,8 @@ export interface Program {
   stackProfile: EnclaveStackProfile | null;
   /** The SPRS score a CMMC Level 2 program aims for (-203 to 110); null shows the default, 110. Always null for any other framework. */
   sprsGoal: number | null;
+  /** The SSP report options the export window starts from (#363); null is the full plan. Booleans only. */
+  sspReportOptions: SspReportOptions | null;
   isDefault: boolean;
   archivedAt: string | null;
   createdBy: string | null;
@@ -91,6 +95,7 @@ export type ProgramErrorCode =
   | 'invalid_vm_target'
   | 'invalid_stack_profile'
   | 'invalid_sprs_goal'
+  | 'invalid_ssp_report_options'
   | 'invalid_asset_ids'
   | 'unknown_assets'
   | 'program_is_vm_target'
@@ -141,6 +146,8 @@ export interface ProgramPatch {
   stackProfile?: unknown;
   /** Mutable (CMMC Level 2 programs only): a whole number from -203 to 110, or null for the default. Absent leaves it. Anything else is invalid_sprs_goal. */
   sprsGoal?: unknown;
+  /** Mutable: the six report options as booleans, or null for the full plan (#363). Absent leaves it. Anything else is invalid_ssp_report_options. */
+  sspReportOptions?: unknown;
 }
 
 /** Who made a change, as the program events record it. */
@@ -221,6 +228,13 @@ function canonicalJson(v: unknown): string {
 }
 
 const sameStackProfile = (a: EnclaveStackProfile | null, b: EnclaveStackProfile | null): boolean => canonicalJson(a) === canonicalJson(b);
+const sameSspReportOptions = (a: SspReportOptions | null, b: SspReportOptions | null): boolean => canonicalJson(a) === canonicalJson(b);
+
+/** A stored value read back through the same strict check the writer used; anything unexpected reads as the full plan (null). */
+const storedSspReportOptions = (raw: unknown): SspReportOptions | null => {
+  const checked = validateSspReportOptions(raw ?? null);
+  return checked.ok ? checked.value : null;
+};
 
 /** The profile fields that differ, with the digest of the value on each side (null when absent). Never the values: customLabels and odpParams are free text. */
 function stackProfileDigests(before: EnclaveStackProfile | null, after: EnclaveStackProfile | null): { oldValue: Record<string, unknown> | null; newValue: Record<string, unknown> } {
@@ -250,6 +264,7 @@ function rowToProgram(r: pg.QueryResultRow): Program {
     vmTarget: r.vm_target === true,
     stackProfile: (r.stack_profile ?? null) as EnclaveStackProfile | null,
     sprsGoal: r.sprs_goal === null || r.sprs_goal === undefined ? null : Number(r.sprs_goal),
+    sspReportOptions: storedSspReportOptions(r.ssp_report_options),
     isDefault: Boolean(r.is_default),
     archivedAt: r.archived_at ? iso(r.archived_at) : null,
     createdBy: r.created_by ?? null,
@@ -351,6 +366,7 @@ async function resolveDefaultProgram(tenantId: string): Promise<Program> {
       vmTarget: false,
       stackProfile: null,
       sprsGoal: null,
+      sspReportOptions: null,
       isDefault: true,
       archivedAt: null,
       createdBy: null,
@@ -514,7 +530,7 @@ export async function createProgram(tenantId: string, input: NewProgramInput, cr
     const isDefault = ![...memoryPrograms.values()].some((p) => p.tenantId === tenantId && p.isDefault && p.archivedAt === null);
     program = {
       id: crypto.randomUUID(), tenantId, name, description, frameworkId, baseline, privacyBaseline, systemBoundarySummary,
-      scoping, vmTarget: false, stackProfile: null, sprsGoal: null, isDefault, archivedAt: null, createdBy: by, createdAt: now, updatedAt: now,
+      scoping, vmTarget: false, stackProfile: null, sprsGoal: null, sspReportOptions: null, isDefault, archivedAt: null, createdBy: by, createdAt: now, updatedAt: now,
     };
     memoryPrograms.set(program.id, program);
     pushMemoryEvent(tenantId, program.id, 'scoping_set', who, null, scoping);
@@ -656,10 +672,11 @@ async function requireProgram(tenantId: string, id: string): Promise<Program> {
 }
 
 /**
- * Edits the name, description, boundary summary, scoping and stack profile. The framework and the baseline cannot change; an archived program takes no
+ * Edits the name, description, boundary summary, scoping, stack profile, SPRS goal and SSP report options. The framework and the baseline cannot change; an archived program takes no
  * writes. A scoping that differs from the stored one records a `scoping_changed` event (old and new switches, `who`); one that does not
  * records nothing. A stack profile (validated, or null to clear) that differs records a `stack_profile_changed` event holding digests of the
- * changed fields, never the values.
+ * changed fields, never the values. Report options (the six booleans, or null for the full plan) that differ record an `ssp_report_options_changed`
+ * inventory event holding the option keys that are off, before and after.
  */
 export async function updateProgram(tenantId: string, id: string, patch: ProgramPatch, who: ProgramActor = { actor: 'System', userId: null }): Promise<Program> {
   const current = await requireProgram(tenantId, id);
@@ -692,6 +709,12 @@ export async function updateProgram(tenantId: string, id: string, patch: Program
     if (!check.ok || (check.value !== null && current.frameworkId !== 'CMMC_L2')) throw new ProgramError('invalid_sprs_goal', 'The SPRS goal is a whole number from -203 to 110, on a CMMC Level 2 program');
     wantedGoal = check.value;
   }
+  let wantedOptions: SspReportOptions | null | undefined; // undefined: leave the report options as they are
+  if (patch.sspReportOptions !== undefined) {
+    const check = validateSspReportOptions(patch.sspReportOptions);
+    if (!check.ok) throw new ProgramError('invalid_ssp_report_options', 'The report options are the six known switches, each true or false, or null');
+    wantedOptions = check.value;
+  }
   if (patch.frameworkId !== undefined && programFramework(patch.frameworkId) !== current.frameworkId) {
     throw new ProgramError('framework_immutable', 'The framework of a program cannot be changed after creation');
   }
@@ -713,9 +736,13 @@ export async function updateProgram(tenantId: string, id: string, patch: Program
     const scoping = wantedScoping ?? fresh.scoping;
     const stackProfile = wantedProfile === undefined ? fresh.stackProfile : wantedProfile;
     const sprsGoal = wantedGoal === undefined ? fresh.sprsGoal : wantedGoal;
-    const next: Program = { ...fresh, name, description, systemBoundarySummary: summary, scoping, stackProfile, sprsGoal, updatedAt: new Date().toISOString() };
+    const sspReportOptions = wantedOptions === undefined ? fresh.sspReportOptions : wantedOptions;
+    const next: Program = { ...fresh, name, description, systemBoundarySummary: summary, scoping, stackProfile, sprsGoal, sspReportOptions, updatedAt: new Date().toISOString() };
     memoryPrograms.set(id, next);
     if (sprsGoal !== fresh.sprsGoal) await recordProgramInventoryEvent({ tenantId, programId: id }, 'sprs_goal_changed', null, who, { old: fresh.sprsGoal, new: sprsGoal });
+    if (!sameSspReportOptions(fresh.sspReportOptions, sspReportOptions)) {
+      await recordProgramInventoryEvent({ tenantId, programId: id }, 'ssp_report_options_changed', null, who, { old: sspReportOptionsOffKeys(fresh.sspReportOptions), new: sspReportOptionsOffKeys(sspReportOptions) });
+    }
     if (!sameScoping(fresh.scoping, scoping)) pushMemoryEvent(tenantId, id, 'scoping_changed', who, fresh.scoping, scoping);
     if (!sameStackProfile(fresh.stackProfile, stackProfile)) {
       const digests = stackProfileDigests(fresh.stackProfile, stackProfile);
@@ -733,16 +760,22 @@ export async function updateProgram(tenantId: string, id: string, patch: Program
       const scoping = wantedScoping ?? before.scoping;
       const stackProfile = wantedProfile === undefined ? before.stackProfile : wantedProfile;
       const sprsGoal = wantedGoal === undefined ? before.sprsGoal : wantedGoal;
+      const sspReportOptions = wantedOptions === undefined ? before.sspReportOptions : wantedOptions;
       const res = await q(
-        `UPDATE programs SET name = $3, description = $4, system_boundary_summary = $5, scoping = $6::jsonb, stack_profile = $7::jsonb, sprs_goal = $8::smallint, updated_at = NOW()
+        `UPDATE programs SET name = $3, description = $4, system_boundary_summary = $5, scoping = $6::jsonb, stack_profile = $7::jsonb, sprs_goal = $8::smallint, ssp_report_options = $9::jsonb, updated_at = NOW()
           WHERE tenant_id = $1 AND id = $2
           RETURNING *`,
-        [tenantId, id, name, description, summary, JSON.stringify(scoping), stackProfile === null ? null : JSON.stringify(stackProfile), sprsGoal]
+        [tenantId, id, name, description, summary, JSON.stringify(scoping), stackProfile === null ? null : JSON.stringify(stackProfile), sprsGoal, sspReportOptions === null ? null : JSON.stringify(sspReportOptions)]
       );
-      if (sprsGoal !== before.sprsGoal) {
-        // the goal's history goes to the program's inventory events (never widening program_events_kind_check), in the same transaction
-        await q('SELECT set_config($1, $2, true)', ['app.current_program_id', id]);
+      const goalChanged = sprsGoal !== before.sprsGoal;
+      const optionsChanged = !sameSspReportOptions(before.sspReportOptions, sspReportOptions);
+      // the goal's and the report options' history goes to the program's inventory events (never widening program_events_kind_check), in the same transaction
+      if (goalChanged || optionsChanged) await q('SELECT set_config($1, $2, true)', ['app.current_program_id', id]);
+      if (goalChanged) {
         await recordProgramInventoryEventTx((text, params) => q(text, params as SqlParam[]), { tenantId, programId: id }, 'sprs_goal_changed', null, who, { old: before.sprsGoal, new: sprsGoal });
+      }
+      if (optionsChanged) {
+        await recordProgramInventoryEventTx((text, params) => q(text, params as SqlParam[]), { tenantId, programId: id }, 'ssp_report_options_changed', null, who, { old: sspReportOptionsOffKeys(before.sspReportOptions), new: sspReportOptionsOffKeys(sspReportOptions) });
       }
       if (!sameScoping(before.scoping, scoping)) await insertEventTx(q, tenantId, id, 'scoping_changed', who, before.scoping, scoping);
       if (!sameStackProfile(before.stackProfile, stackProfile)) {

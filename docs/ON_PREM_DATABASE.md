@@ -587,6 +587,11 @@ Two environment variables are added: `VM_WARN_ONLY_SEVERITIES` (empty means the 
   submission; a record's status is read from these rows). The document text is never stored, so a version proves what was generated without keeping it;
   the note is the only free text and may be CUI, so treat a backup like the notes of the register. An approved version is never changed. An older image
   ignores the three tables. **Nothing in this change is one-way.**
+* **SSP report options saved per program (issue #363).** One nullable column, `programs.ssp_report_options`: the report options a server-backed program's
+  SSP export window starts from (six switches, booleans only, never CUI). Empty means the full plan, which is never stored. It is added with
+  `ADD COLUMN IF NOT EXISTS` and an inline CHECK that is never dropped and re-added. Each change is recorded in `program_inventory_events` (action
+  `ssp_report_options_changed`, the option keys that are off before and after, never text). An older image ignores the column and leaves it
+  untouched; restoring a backup taken before the upgrade gives every program the full plan. **Nothing in this change is one-way.**
 * **Network and data flow diagrams in the SSP (issue #244) add no table.** A diagram is an approved document of the register linked to its checklist
   entry. The checklist gains three recommended entries (a data flow diagram for CMMC Level 2, and a network diagram and a data flow diagram for NIST SP
   800-53), so the "expected documents" count of those programs rises after the upgrade. The printed or downloaded SSP now contains the diagram images,

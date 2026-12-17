@@ -3,6 +3,7 @@ import type { ComplianceFramework } from '../types/framework';
 import type { Program, ProgramBaseline, ProgramInput, ProgramMetrics, ProgramScoping } from '../types/program';
 import { normalizeProgramScoping } from './programScope';
 import { validateStackProfile } from './stackProfileSchema';
+import { validateSspReportOptions } from './ssp/sspReportOptionsShape';
 import type { EnclaveStackProfile } from '../types/tenant';
 
 /**
@@ -77,6 +78,9 @@ function parseProgram(raw: unknown): Program | null {
   const goal = 'sprsGoal' in raw ? raw.sprsGoal : raw.sprs_goal;
   if (typeof goal === 'number' && Number.isInteger(goal) && goal >= -203 && goal <= 110) program.sprsGoal = goal;
   else if (goal === null) program.sprsGoal = null;
+  // The saved report options: only the strict stored shape is taken (the full plan reads as null); absent or malformed leaves the field out
+  const reportOptions = validateSspReportOptions('sspReportOptions' in raw ? raw.sspReportOptions : raw.ssp_report_options);
+  if (reportOptions.ok) program.sspReportOptions = reportOptions.value;
   if (typeof createdAt === 'string') program.createdAt = createdAt;
   if (typeof updatedAt === 'string') program.updatedAt = updatedAt;
   return program;

@@ -59,6 +59,9 @@ console.log('--- UV1-UV4 times, availability, row view, statuses ---');
   assert(same(saveVersionAvailability({ ...base, inputsLoading: true }), { show: true, disabled: true, hint: SSP_RECORDS_COPY.saveWaiting }), 'UV2 disabled while inputs load');
   assert(same(saveVersionAvailability(base), { show: true, disabled: false, hint: SSP_RECORDS_COPY.saveHint }), 'UV2 enabled when loaded');
   assert(saveVersionAvailability({ ...base, saving: true }).disabled, 'UV2 disabled while saving');
+  assert(same(saveVersionAvailability({ ...base, tailored: true }), { show: true, disabled: true, hint: SSP_RECORDS_COPY.saveTailored }), 'UV2t a tailored edition cannot be saved as a version');
+  assert(saveVersionAvailability({ ...base, tailored: true, inputsLoading: true }).hint === SSP_RECORDS_COPY.saveWaiting, 'UV2u the loading hint wins over the tailored hint');
+  assert(same(saveVersionAvailability({ ...base, tailored: false }), { show: true, disabled: false, hint: SSP_RECORDS_COPY.saveHint }), 'UV2v tailored false is the same as not tailored');
 
   const r = (o: Partial<SspVersion>) => sspVersionRowView(v(o), [v(o)], 'CMMC L2');
   assert(r({ sprsStatus: null, sprsScore: null }).sprsText === 'n/a', 'UV3 no score recorded');

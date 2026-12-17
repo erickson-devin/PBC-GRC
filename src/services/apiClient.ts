@@ -979,7 +979,7 @@ export const ApiClient = {
     return program;
   },
 
-  /** PUT /api/v1/tenants/:id/programs/:programId: name, description, boundary summary, overlays and enclave stack profile (null clears it). */
+  /** PUT /api/v1/tenants/:id/programs/:programId: name, description, boundary summary, overlays, enclave stack profile (null clears it), SPRS goal and SSP report options (null clears them: the full plan). */
   async updateProgram(tenantId: string, programId: string, updates: ProgramUpdate): Promise<Program> {
     const body: Record<string, unknown> = {};
     if (updates.name !== undefined) body.name = updates.name;
@@ -989,6 +989,7 @@ export const ApiClient = {
     if (updates.expectedScoping !== undefined) body.expectedScoping = updates.expectedScoping;
     if (updates.stackProfile !== undefined) body.stackProfile = updates.stackProfile;
     if (updates.sprsGoal !== undefined) body.sprsGoal = updates.sprsGoal;
+    if (updates.sspReportOptions !== undefined) body.sspReportOptions = updates.sspReportOptions;
     const program = parseProgramResponse(await authedJson('PUT', `/tenants/${encodeURIComponent(tenantId)}/programs/${encodeURIComponent(programId)}`, { tenantId, body }));
     if (!program) throw new ApiError(502, 'The server sent back a program this version of the app does not understand.');
     return program;

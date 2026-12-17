@@ -28,7 +28,7 @@ import {
   getFrameworkControls,
   FRAMEWORK_REGISTRY,
 } from '../src/data/frameworks';
-import { ReportMetadata, ReportSection } from '../src/types/report';
+import { CompiledDocument, ReportMetadata, ReportSection } from '../src/types/report';
 import { NO_CSP_RECORDED as NO_CSP_DEFAULT, NO_ORGANIZATION_RECORDED, NO_SYSTEM_NAME_RECORDED, NO_SYSTEM_OWNER_RECORDED, NO_SECURITY_OFFICIAL_RECORDED, NO_ASSESSOR_RECORDED, NO_CAGE_CODE_RECORDED, NO_SAM_STATUS_RECORDED, NO_BOUNDARY_RECORDED, NO_SERVICE_COMMITMENTS_RECORDED, NOT_RECORDED, NO_MILESTONES_RECORDED, NO_CUECS_RECORDED, NO_STACK_PROFILE_RECORDED, NO_FAMILY_IMPLEMENTATION_RECORDED, UNSIGNED_ATTESTATION_NOTE, SIGNATURE_BLANK } from '../src/data/reports/documentDefaults';
 import { getExportGaps } from '../src/data/reports/exportReadiness';
 import { controlPoamMap } from '../src/data/reports/controlPoamView';
@@ -43,6 +43,12 @@ import { generatePolicyDocument } from '../src/data/reports/policyDocumentGenera
 import { getControlObjectives } from '../src/data/cmmcGuide/objectives';
 import { CMMC_L2_GUIDE, cmmcNumberOf, guideObjectives } from '../src/data/cmmcGuide/guide';
 import { composeImplementationStatement } from '../src/data/cmmcGuide/sspStatement';
+import {
+  OBJECTIVE_DETAIL_LEFT_OUT, SSP_LEFT_OUT_NOTE, SSP_REPORT_ALWAYS_INCLUDED, SSP_REPORT_DEFAULTS, SSP_REPORT_OPTION_LABELS, SSP_REPORT_SECTION_IDS, SSP_TAILORED_SUBTITLE_SUFFIX,
+  normalizeSspReportOptions, sspReportLeftOutLabels, sspReportPreset, sspReportPresetOf,
+  type SspReportOptions, type SspReportSectionKey,
+} from '../src/data/reports/sspReportOptions';
+import { isTailoredSspReport } from '../src/data/ssp/sspReportOptionsShape';
 import { localDateIso } from '../src/utils/localDate';
 import fs from 'fs';
 import path from 'path';
@@ -932,6 +938,152 @@ async function runArtifactGeneratorTests() {
     assert(viteSrc.indexOf("'docx-writer'") > 0 && viteSrc.indexOf("'docx-writer'") < viteSrc.indexOf("return 'report-compilers'"), 'D17 the Word writer has its own chunk, matched before the report compilers');
     const partsWellFormed = await Promise.all(Object.keys(figZip.files).filter(n => /\.(xml|rels)$/.test(n)).map(async n => [n, wellFormed(await partText(figZip, n))] as const));
     assert(partsWellFormed.length === 7 && partsWellFormed.every(([, ok]) => ok), `D18 every XML part is well-formed (${partsWellFormed.filter(([, ok]) => !ok).map(([n]) => n).join(', ') || 'all'})`);
+
+    // -------------------------------------------------------------
+    // SSP report options (#363)
+    // -------------------------------------------------------------
+    console.log('\n--- SSP report options (#363) ---');
+    const roMeta: ReportMetadata = {
+      ...mockMetadata,
+      framework: 'CMMC_L1',
+      sspInventory: { supported: true, tools: [], handlesFci: true, handlesItar: false, handlesEar: null, categories: [], registryAsOf: null },
+      sspDocuments: {
+        supported: true, rows: [], draftCount: 0, overdueCount: 0, expected: null,
+        diagrams: { slots: [{ slot: 'network', expectedId: 'x', present: false, files: [], notPresentCount: 0, removedCount: 0, omittedCount: 0 }] },
+      },
+      userDevices: { asOf: '2026-12-01', tableVersion: 't', tableVerified: false, rows: [], unrecognisedCount: 0, nonUserDeviceCount: 0, observedStatus: 'not_loaded' },
+    };
+    const roCompile = (o?: SspReportOptions) => compileNistSSP(roMeta, cmmcL1Controls, mockControlStates, mockEvidence, undefined, undefined, o);
+    const roFull = roCompile();
+    const roStrip = (d: { generatedAt: string }) => JSON.stringify({ ...d, generatedAt: '' });
+    const roSame = (d: CompiledDocument) => ({ ...d, generatedAt: roFull.generatedAt });
+    const roOff = (patch: Partial<SspReportOptions> & { sections?: Partial<SspReportOptions['sections']> }): SspReportOptions => ({
+      ...SSP_REPORT_DEFAULTS, ...patch, sections: { ...SSP_REPORT_DEFAULTS.sections, ...patch.sections },
+    });
+    const roSub = (doc: { sections: ReportSection[] }, prefix: string) => subTitled(doc, prefix);
+    const roSecKeys = Object.keys(SSP_REPORT_SECTION_IDS) as SspReportSectionKey[];
+    const roHtmlIds = (html: string) => [...html.matchAll(/<div class="section-container[^"]*" id="([^"]*)"/g)].map((m) => m[1]).join();
+    const roMarking = mockMetadata.classificationLevel || 'UNCLASSIFIED // CUI';
+    const roPrinted = ['1.3 ', '1.3.1 ', '1.3.2 ', '2.1.3 ', '2.1.4 '].map((p) => roSub(roFull, p));
+    assert(roPrinted.every((s) => s !== undefined && s.content !== SSP_LEFT_OUT_NOTE), 'RO0 the fixture prints 1.3, 1.3.1, 1.3.2, 2.1.3 and 2.1.4 in the full edition');
+
+    assert(SSP_REPORT_DEFAULTS.sections.environment && SSP_REPORT_DEFAULTS.sections.executiveSummary && SSP_REPORT_DEFAULTS.sections.controlStatements && SSP_REPORT_DEFAULTS.objectiveDetail && SSP_REPORT_DEFAULTS.inventories && SSP_REPORT_DEFAULTS.diagrams, 'RO1 the defaults have all six options on');
+    assert(isTailoredSspReport(SSP_REPORT_DEFAULTS) === false && isTailoredSspReport(undefined) === false && isTailoredSspReport(null) === false, 'RO1b the defaults and no options are not a tailored edition');
+    assert([...roSecKeys.map((k) => roOff({ sections: { [k]: false } })), roOff({ objectiveDetail: false }), roOff({ inventories: false }), roOff({ diagrams: false })].every((o) => isTailoredSspReport(o)), 'RO1c any one option off is a tailored edition');
+
+    const roDefaultsJson = JSON.stringify(SSP_REPORT_DEFAULTS);
+    for (const raw of [undefined, null, 42, 'x', [], { inventories: 'false', objectiveDetail: 0, sections: { environment: 'no' }, extra: true }]) {
+      assert(JSON.stringify(normalizeSspReportOptions(raw)) === roDefaultsJson, `RO2 normalizing ${JSON.stringify(raw)} gives the defaults`);
+    }
+    const roNorm = normalizeSspReportOptions({ inventories: false, sections: { controlStatements: false, bogus: false } }) as SspReportOptions & { sections: Record<string, boolean> };
+    assert(
+      roNorm.inventories === false && roNorm.sections.controlStatements === false && roNorm.objectiveDetail && roNorm.diagrams && roNorm.sections.environment && roNorm.sections.executiveSummary && !('bogus' in roNorm.sections),
+      'RO2b known booleans are taken, the rest is the default and unknown keys are dropped'
+    );
+    roNorm.inventories = true;
+    roNorm.sections.environment = false;
+    assert(JSON.stringify(SSP_REPORT_DEFAULTS) === roDefaultsJson && normalizeSspReportOptions(undefined) !== SSP_REPORT_DEFAULTS, 'RO2c mutating a normalized result leaves the defaults unchanged');
+
+    const roMgmt = sspReportPreset('managementSummary');
+    assert(JSON.stringify(roMgmt) === JSON.stringify({ sections: { environment: false, executiveSummary: true, controlStatements: false }, objectiveDetail: false, inventories: false, diagrams: false }), 'RO3 the management summary preset is the planned object');
+    assert(
+      sspReportPresetOf(roMgmt) === 'managementSummary' && sspReportPresetOf(SSP_REPORT_DEFAULTS) === 'full' && sspReportPresetOf(sspReportPreset('full')) === 'full' && sspReportPresetOf(roOff({ inventories: false })) === 'custom',
+      'RO3b the preset of an options object is full, managementSummary or custom'
+    );
+    assert(
+      sspReportPresetOf(roOff({ sections: { environment: false, executiveSummary: true, controlStatements: false }, inventories: false })) === 'managementSummary' && sspReportPresetOf(roOff({ sections: { environment: false, executiveSummary: true, controlStatements: true } })) === 'custom',
+      'RO3b2 objective detail and diagrams under a left-out section do not change the preset (the document is identical)'
+    );
+    assert(sspReportPreset('full') !== sspReportPreset('full') && JSON.stringify(sspReportPreset('full')) === roDefaultsJson, 'RO3c a preset is a fresh object');
+    assert(sspReportLeftOutLabels(SSP_REPORT_DEFAULTS).length === 0, 'RO3d the defaults leave nothing out');
+    assert(
+      JSON.stringify(sspReportLeftOutLabels(roMgmt)) === JSON.stringify([SSP_REPORT_OPTION_LABELS.environment, SSP_REPORT_OPTION_LABELS.controlStatements, SSP_REPORT_OPTION_LABELS.inventories]),
+      'RO3e the management summary lists sections 2 and 4 and the inventories, not the objective detail or diagrams they already cover'
+    );
+    assert(JSON.stringify(sspReportLeftOutLabels(roOff({ objectiveDetail: false, diagrams: false }))) === JSON.stringify([SSP_REPORT_OPTION_LABELS.objectiveDetail, SSP_REPORT_OPTION_LABELS.diagrams]), 'RO3f objective detail and diagrams off list those two labels');
+    assert(SSP_REPORT_ALWAYS_INCLUDED.length === 3 && SSP_REPORT_ALWAYS_INCLUDED.some((l) => l.startsWith('1. ')) && SSP_REPORT_ALWAYS_INCLUDED.some((l) => l.startsWith('5. ')), 'RO3g three things are always included');
+    assert(SSP_REPORT_ALWAYS_INCLUDED[1].startsWith(roFull.sections[0].title) && SSP_REPORT_ALWAYS_INCLUDED[2] === roFull.sections[4].title, 'RO3h the always-included list names the real section 1 and 5 titles');
+    assert(roSecKeys.every((k) => roFull.sections.find((s) => s.id === SSP_REPORT_SECTION_IDS[k])?.title.startsWith(SSP_REPORT_OPTION_LABELS[k])), 'RO3i each option label is the start of the real section title');
+
+    // Defaults give today's output in the model, the HTML and the Word file
+    const roDefaultsDoc = roCompile(SSP_REPORT_DEFAULTS);
+    const roRouted = compileReportDocument('NIST_SP_800_18_SSP', roMeta, cmmcL1Controls, mockControlStates, mockEvidence, undefined, undefined, undefined, SSP_REPORT_DEFAULTS);
+    assert(roStrip(roFull) === roStrip(roDefaultsDoc) && roStrip(roFull) === roStrip(roRouted), 'RO4 no options and the defaults give the same model, compiled or routed');
+    assert(roStrip(roFull) === roStrip(compileReportDocument('NIST_SP_800_18_SSP', roMeta, cmmcL1Controls, mockControlStates, mockEvidence)), 'RO4b the router without options gives the same model');
+    assert(generatePrintableHtml(roFull) === generatePrintableHtml(roSame(roDefaultsDoc)) && generatePrintableHtml(roFull) === generatePrintableHtml(roSame(roRouted)), 'RO4c the HTML is identical with the defaults');
+    const roFullDocx = Buffer.from(await generateDocx(roFull));
+    assert(Buffer.compare(roFullDocx, Buffer.from(await generateDocx(roSame(roDefaultsDoc)))) === 0, 'RO4d the Word file is byte-identical with the defaults');
+
+    const roFullHtml = generatePrintableHtml(roFull);
+    const roFullDocxXml = await partText(await unzip(roFullDocx), 'word/document.xml');
+    for (const k of roSecKeys) {
+      const doc = roCompile(roOff({ sections: { [k]: false } }));
+      const idx = roFull.sections.findIndex((s) => s.id === SSP_REPORT_SECTION_IDS[k]);
+      const left = doc.sections[idx];
+      assert(
+        doc.sections.length === 5 && left.id === roFull.sections[idx].id && left.title === roFull.sections[idx].title && left.content === SSP_LEFT_OUT_NOTE && !left.table && !left.subsections && !left.summary,
+        `RO5 ${k} off keeps its place, id and title and holds only the note`
+      );
+      assert(doc.sections.every((s, i) => i === idx || JSON.stringify(s) === JSON.stringify(roFull.sections[i])), `RO5b ${k} off leaves every other section as it was`);
+      const html = generatePrintableHtml(roSame(doc));
+      assert(html.includes(`<h2 class="section-heading">${esc(left.title)}</h2>`) && countOf(html, esc(SSP_LEFT_OUT_NOTE)) === 1, `RO5c ${k} off: the HTML shows the heading and the note once`);
+      const xml = await partText(await unzip(await generateDocx(roSame(doc))), 'word/document.xml');
+      assert(xml.includes(esc(left.title)) && xml.includes(esc(SSP_LEFT_OUT_NOTE)) && countOf(xml, '<w:pStyle w:val="Heading1"/>') === 5, `RO5d ${k} off: the Word file shows the heading and the note, five Heading1`);
+      assert(doc.sections.map((s) => s.title).join('|') === roFull.sections.map((s) => s.title).join('|') && roHtmlIds(html) === roHtmlIds(roFullHtml) && countOf(xml, '<w:pageBreakBefore/>') === countOf(roFullDocxXml, '<w:pageBreakBefore/>'), `RO8 ${k} off: numbering, HTML ids and page breaks are stable`);
+    }
+
+    const roInv = roCompile(roOff({ inventories: false }));
+    const roInvSubs = ['1.3 ', '1.3.1 ', '1.3.2 ', '2.1.3 '].map((p) => roSub(roInv, p));
+    assert(
+      roInvSubs.every((s, i) => s !== undefined && s.title === roSub(roFull, ['1.3 ', '1.3.1 ', '1.3.2 ', '2.1.3 '][i])!.title && s.content === SSP_LEFT_OUT_NOTE && !s.items && !s.table && !s.figures),
+      'RO6 inventories off: 1.3, 1.3.1, 1.3.2 and 2.1.3 keep their titles and hold only the note'
+    );
+    assert(JSON.stringify(roSub(roInv, '1.4 ')) === JSON.stringify(roSub(roFull, '1.4 ')) && roSub(roInv, '1.4 ')?.title === '1.4 Information Types (FCI and CUI)', 'RO6b inventories off: 1.4 Information Types is unchanged');
+    assert(roInv.sections.every((s, i) => (s.subsections?.length ?? 0) === (roFull.sections[i].subsections?.length ?? 0)), 'RO6c inventories off: every section keeps its subsection count');
+    assert(JSON.stringify(roSub(roInv, '2.1.4 ')) === JSON.stringify(roSub(roFull, '2.1.4 ')) && JSON.stringify(roSub(roInv, '2.2 ')) === JSON.stringify(roSub(roFull, '2.2 ')), 'RO6d inventories off: diagrams and 2.2 are unchanged');
+    const roNoInventories = compileNistSSP({ ...roMeta, sspInventory: undefined, sspDocuments: undefined, userDevices: undefined }, cmmcL1Controls, mockControlStates, mockEvidence, undefined, undefined, roOff({ inventories: false }));
+    assert(['1.3', '2.1.3', '1.4'].every((p) => roSub(roNoInventories, p) === undefined), 'RO6e inventories off: a subsection that prints nothing today still prints nothing');
+
+    const roDia = roCompile(roOff({ diagrams: false }));
+    assert(roSub(roDia, '2.1.4 ')?.content === SSP_LEFT_OUT_NOTE && roSub(roDia, '2.1.4 ')?.title === '2.1.4 Network Diagram', 'RO7 diagrams off: 2.1.4 holds the note');
+    assert(['2.1.1 ', '2.2 ', '2.1.3 ', '1.3 '].every((p) => JSON.stringify(roSub(roDia, p)) === JSON.stringify(roSub(roFull, p))), 'RO7b diagrams off: 2.1.1, 2.1.3, 2.2 and 1.3 are unchanged');
+
+    const roMgmtDoc = roCompile(roMgmt);
+    const roMgmtHtml = generatePrintableHtml(roSame(roMgmtDoc));
+    const roMgmtXml = await unzip(await generateDocx(roSame(roMgmtDoc)));
+    const roMgmtDocXml = await partText(roMgmtXml, 'word/document.xml');
+    assert(roMgmtDoc.sections.map((s) => s.title).join('|') === roFull.sections.map((s) => s.title).join('|') && roHtmlIds(roMgmtHtml) === roHtmlIds(roFullHtml) && countOf(roMgmtDocXml, '<w:pageBreakBefore/>') === countOf(roFullDocxXml, '<w:pageBreakBefore/>'), 'RO8b management summary: numbering, HTML ids and page breaks are stable');
+    assert(itemOf(roMgmtDoc, 'Classification Level') === roMarking && roMgmtDoc.metadata.classificationLevel === roFull.metadata.classificationLevel, 'RO9 management summary: 1.1 still carries the classification marking');
+    assert(countOf(roMgmtHtml, 'class="classification-banner"') === countOf(roFullHtml, 'class="classification-banner"') && countOf(roFullHtml, 'class="classification-banner"') > 0, 'RO9b management summary: the HTML has the banner as often as the full edition');
+    assert((await partText(roMgmtXml, 'word/header1.xml')).includes(esc(roMarking)) && (await partText(roMgmtXml, 'word/footer1.xml')).includes(esc(roMarking)), 'RO9c management summary: the Word header and footer carry the marking');
+    assert(JSON.stringify(roMgmtDoc.sections[4]) === JSON.stringify(roFull.sections[4]) && roMgmtDoc.sections[4].id === 'sec-4-attestation', 'RO9d management summary: the attestation is unchanged');
+    assert(JSON.stringify(roMgmtDoc.sections[2]) === JSON.stringify(roFull.sections[2]), 'RO9e management summary: the executive summary is unchanged');
+    assert(roMgmtDoc.sections[0].subsections!.some((s) => s.title === '1.4 Information Types (FCI and CUI)') && roMgmtDoc.sections[0].subsections!.some((s) => s.title === '1.1 System Identification & Categorization'), 'RO9f management summary: 1.1 and 1.4 still print');
+
+    const roOptsPlain = { ...mockMetadata, framework: 'CMMC_L1' as const };
+    const roNoDetail = { ...SSP_REPORT_DEFAULTS, objectiveDetail: false };
+    const roCell = (doc: CompiledDocument) => (sectionRows(doc, 'sec-3-control-narratives')[0] as (string | number)[])[4];
+    const roControlLevel = composeImplementationStatement(agCtrl.id, 'Control-level statement.', undefined, 'CMMC_L1').text;
+    const roCell10 = roCell(compileNistSSP(roOptsPlain, [agCtrl], agStates, [], agObjectives as any, undefined, roNoDetail));
+    assert(roCell10 === `${roControlLevel}\n\n${OBJECTIVE_DETAIL_LEFT_OUT}` && !String(roCell10).includes(agNarrative) && roControlLevel === 'Control-level statement.', 'RO10 objective detail off: the control-level text then the left-out note');
+    const roBlankStates: Record<string, ControlState> = { [agCtrl.id]: { ...agStates[agCtrl.id], implementationNotes: '' } };
+    assert(roCell(compileNistSSP(roOptsPlain, [agCtrl], roBlankStates, [], agObjectives as any, undefined, roNoDetail)) === OBJECTIVE_DETAIL_LEFT_OUT, 'RO10b objective detail off with no control-level text: only the left-out note');
+    assert(roCell(compileNistSSP(roOptsPlain, [agCtrl], agStates, [], undefined, undefined, roNoDetail)) === roControlLevel, 'RO10c objective detail off without objectives: the control-level text alone');
+    assert(roCell(compileNistSSP(roOptsPlain, [agCtrl], agStates, [], agObjectives as any, undefined, SSP_REPORT_DEFAULTS)) === agExpected, 'RO10d objective detail on: the full statement as today');
+    assert(sectionRows(compileNistSSP(roOptsPlain, [agCtrl], agStates, [], agObjectives as any, undefined, roOff({ sections: { controlStatements: false } })), 'sec-3-control-narratives').length === 0, 'RO10e section 4 off holds no table rows');
+
+    const roPoamRef = compilePOAM(roMeta, cmmcL1Controls, mockControlStates);
+    for (const [name, o] of [['managementSummary', roMgmt], ['objectiveDetail off', roOff({ objectiveDetail: false })], ['diagrams off', roOff({ diagrams: false })], ['environment off', roOff({ sections: { environment: false } })]] as const) {
+      const doc = roCompile(o);
+      assert(JSON.stringify(doc.poamEntries) === JSON.stringify(roFull.poamEntries) && JSON.stringify(doc.summaryMetrics) === JSON.stringify(roFull.summaryMetrics), `RO11 ${name}: the POA&M entries and summary metrics are unchanged`);
+      assert(doc.subtitle === roFull.subtitle + SSP_TAILORED_SUBTITLE_SUFFIX && doc.title === roFull.title, `RO11b ${name}: the subtitle gains the tailored suffix and the title is unchanged`);
+    }
+    assert(roPoamRef.poamEntries !== undefined && roStrip(compileReportDocument('POAM', roMeta, cmmcL1Controls, mockControlStates, mockEvidence, undefined, undefined, undefined, roMgmt)) === roStrip(compileReportDocument('POAM', roMeta, cmmcL1Controls, mockControlStates, mockEvidence)), 'RO12 the POA&M document ignores the SSP options');
+    assert(roStrip(compileReportDocument('SOC_2_SYSTEM_DESCRIPTION', roMeta, cmmcL1Controls, mockControlStates, mockEvidence, undefined, undefined, undefined, roMgmt)) === roStrip(compileReportDocument('SOC_2_SYSTEM_DESCRIPTION', roMeta, cmmcL1Controls, mockControlStates, mockEvidence)), 'RO12b the SOC 2 document ignores the SSP options');
+    assert(roStrip(compileReportDocument('NIST_SP_800_18_SSP', roMeta, cmmcL1Controls, mockControlStates, mockEvidence, undefined, undefined, undefined, { sections: 'bad', inventories: 'no' } as unknown as SspReportOptions)) === roStrip(roFull), 'RO12c garbage options give the full edition');
+
+    const roSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'data', 'reports', 'sspReportOptions.ts'), 'utf8');
+    assert(!roSrc.includes('console.') && !roSrc.includes('localStorage') && !roSrc.includes('sessionStorage'), 'RO-S the options helper logs and stores nothing');
 
     // -------------------------------------------------------------
     // Summary

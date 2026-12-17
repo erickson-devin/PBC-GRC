@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useId } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useId, useRef } from 'react';
 import {
   X,
   FileText,
@@ -97,6 +97,10 @@ import { SprsSubmissionsPanel } from './SprsSubmissionsPanel';
 import { sspDocumentDigest } from '../../data/ssp/sspVersionsView';
 import { SSP_RECORDS_COPY, saveVersionAvailability, savedVersionNotice, sspRecordErrorText, sprsRecordFailure } from '../../data/ssp/sspVersionsUiView';
 import type { CreateSspVersionResponse } from '../../types/sspVersions';
+import { SspReportOptionsFieldset, SspReportEditionNotice } from './SspReportOptionsFieldset';
+import { savedSspReportOptionsKey, sspReportPreset, sspReportStartingOptions, type SspReportOptions } from '../../data/reports/sspReportOptions';
+import { isTailoredSspReport } from '../../data/ssp/sspReportOptionsShape';
+import { sspReportDefaultErrorMessage, sspReportDefaultLockedReason, sspReportDefaultView, type SspReportProgramDefault } from '../../data/reports/sspReportOptionsView';
 interface ArtifactExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -125,6 +129,8 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     activeProgram,
     programs,
     canEdit,
+    canManagePrograms,
+    updateProgram,
     currentRole,
   } = useTenant();
 
@@ -294,6 +300,15 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const [saveVersionError, setSaveVersionError] = useState<string | null>(null);
   const [savedVersion, setSavedVersion] = useState<{ response: CreateSspVersionResponse; doc: typeof compiledDoc; images: typeof diagramImagesForExport } | null>(null);
   useEffect(() => { setSavedVersion(null); setSaveVersionError(null); }, [currentTenant.id, activeProgram?.id, selectedDocType, isOpen]);
+  // #363: the report options of this export, starting from the program's saved default (null: the full plan). A toggle changes this export only; the
+  // default changes only on its own button. The key, not the program object, is the dependency: the object is replaced after any program change.
+  const savedSspKey = savedSspReportOptionsKey(activeProgram?.sspReportOptions);
+  const [sspOptions, setSspOptions] = useState<SspReportOptions>(() => sspReportStartingOptions(activeProgram?.sspReportOptions));
+  useEffect(() => { setSspOptions(sspReportStartingOptions(activeProgram?.sspReportOptions)); }, [currentTenant.id, activeProgram?.id, isOpen, savedSspKey]);
+  const [sspDefaultSave, setSspDefaultSave] = useState<{ saving: boolean; error: string | null; savedJustNow: boolean }>({ saving: false, error: null, savedJustNow: false });
+  const sspDefaultSeq = useRef(0);
+  const sspDefaultBusy = useRef<number | null>(null);
+  useEffect(() => { sspDefaultSeq.current++; setSspDefaultSave({ saving: false, error: null, savedJustNow: false }); }, [currentTenant.id, activeProgram?.id, isOpen]);
 
   useEffect(() => { if (!isOpen) setJsonExportError(null); }, [isOpen]);
 
@@ -369,9 +384,9 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
       state.evidenceIndex,
       scopeUnavailable ? undefined : { assets: boundaryList, software: softwareInScope, observed: scanner.status === 'loading' ? undefined : scannerObserved },
       state.objectives ?? {},
-      { vmPoam: vmPoamExport, controlPoam: controlPoamRecorded }
+      { vmPoam: vmPoamExport, controlPoam: controlPoamRecorded }, sspOptions
     );
-  }, [selectedDocType, formData, assetScope, cryptoModules, providerNames, boundaryList, softwareInScope, scopeUnavailable, frameworkControls, state.controls, state.evidenceIndex, state.objectives, vmPoamExport, controlPoamRecorded, scanner.status, scannerObserved, userDevicesSummary, osLifecyclePoam]);
+  }, [selectedDocType, formData, assetScope, cryptoModules, providerNames, boundaryList, softwareInScope, scopeUnavailable, frameworkControls, state.controls, state.evidenceIndex, state.objectives, vmPoamExport, controlPoamRecorded, scanner.status, scannerObserved, userDevicesSummary, osLifecyclePoam, sspOptions]);
 
   // #361: Save as version waits for every input of the SSP to finish loading, so the fingerprint is of the document the user then downloads
   const saveVersion = saveVersionAvailability({
@@ -382,6 +397,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     inputsLoading: scopeUnavailable || sspProfile.status === 'loading' || sspInventory.status === 'loading' || sspDocs.status === 'loading' || sspDiagramImages.status === 'loading'
       || (vmPolicyApplies && vmPolicyStatus === 'loading') || controlPoam.load.status === 'loading' || deviceLifecycle.status === 'loading',
     saving: savingVersion,
+    tailored: selectedDocType === 'NIST_SP_800_18_SSP' && isTailoredSspReport(sspOptions),
   });
 
   // Export readiness (#151, B-1): advisory only, exports stay allowed. Labels are fixed text; values are never echoed.
@@ -411,6 +427,41 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const handleDownloadHtml = () => {
     downloadHtmlDocument(compiledDoc, diagramImagesForExport);
   };
+
+  // #363: back to the full plan from the notice; focus goes to the main export button (the notice disappears)
+  const downloadButtonRef = useRef<HTMLButtonElement>(null);
+  // A changed option is not saved: the last save's message and error go
+  const changeSspOptions = (next: SspReportOptions) => {
+    setSspOptions(next);
+    setSspDefaultSave((s) => (s.savedJustNow || s.error ? { ...s, savedJustNow: false, error: null } : s));
+  };
+  const handleResetSspOptions = () => {
+    changeSspOptions(sspReportPreset('full'));
+    requestAnimationFrame(() => downloadButtonRef.current?.focus());
+  };
+  // #363: saves the options on screen as the program's default (an explicit click, never a toggle); the full plan is sent as null. A result that arrives
+  // after the organization, program or window changed is dropped (the save stands, for the program it was made for). Double clicks are ignored.
+  const handleSaveSspDefault = async () => {
+    const program = activeProgram;
+    const seq = sspDefaultSeq.current;
+    if (!currentTenant.serverBacked || !program || sspDefaultBusy.current === seq) return;
+    if (sspReportDefaultLockedReason({ archived: Boolean(program.archived), canManagePrograms }) !== null) return;
+    if (savedSspReportOptionsKey(sspOptions) === savedSspKey) return;
+    sspDefaultBusy.current = seq;
+    setSspDefaultSave({ saving: true, error: null, savedJustNow: false });
+    try {
+      await updateProgram(program.id, { sspReportOptions: isTailoredSspReport(sspOptions) ? sspOptions : null });
+      if (seq === sspDefaultSeq.current) setSspDefaultSave({ saving: false, error: null, savedJustNow: true });
+    } catch (err) {
+      if (seq === sspDefaultSeq.current) setSspDefaultSave({ saving: false, error: sspReportDefaultErrorMessage(err), savedJustNow: false });
+    } finally {
+      if (sspDefaultBusy.current === seq) sspDefaultBusy.current = null;
+    }
+  };
+  const sspProgramDefault: SspReportProgramDefault | null = currentTenant.serverBacked && activeProgram
+    ? { saved: activeProgram.sspReportOptions ?? null, lockedReason: sspReportDefaultLockedReason({ archived, canManagePrograms }), ...sspDefaultSave }
+    : null;
+  const sspFromSavedDefault = sspProgramDefault !== null && sspReportDefaultView(sspOptions, sspProgramDefault).state === 'matchesSaved';
 
   // #361: records the SHA-256 and size of the HTML document exactly as Download Official Document produces it; the document's text is never sent
   const handleSaveVersion = async () => {
@@ -661,6 +712,11 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
           {/* TAB 1: LIVE DOCUMENT PREVIEW */}
           {activeTab === 'preview' && (
             <div className="max-w-4xl mx-auto space-y-6">
+              {/* #363: report options, the SSP only; a toggle changes this export, the program's default changes only on its own button */}
+              {selectedDocType === 'NIST_SP_800_18_SSP' && (
+                <SspReportOptionsFieldset options={sspOptions} onChange={changeSspOptions} browserOnly={!currentTenant.serverBacked} programDefault={sspProgramDefault}
+                  onSaveDefault={() => { void handleSaveSspDefault(); }} onUseSavedDefault={() => changeSspOptions(sspReportStartingOptions(activeProgram?.sspReportOptions))} />
+              )}
               
               {/* Preview Document Cover Card */}
               <div className="p-6 sm:p-8 rounded-3xl bg-slate-900 border border-slate-800 shadow-xl space-y-6">
@@ -1444,6 +1500,11 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
           );
         })()}
 
+        {/* #363: a tailored SSP says so next to the export buttons on every tab, and offers the way back */}
+        {selectedDocType === 'NIST_SP_800_18_SSP' && (
+          <SspReportEditionNotice options={sspOptions} saveBlocked={saveVersion.show} fromSavedDefault={sspFromSavedDefault} onReset={handleResetSspOptions} className="mx-5 mb-3 shrink-0" />
+        )}
+
         {/* Export readiness (#151): advisory, never blocks an export, never echoes values */}
         <div role="status" data-testid="export-readiness"
           className={`mx-5 mb-3 shrink-0 flex items-start gap-2 rounded-xl border p-3 text-xs ${requiredGapCount > 0 ? 'border-amber-500/30 bg-amber-500/10 text-amber-200' : 'border-slate-800 bg-slate-900 text-slate-300'}`}>
@@ -1587,6 +1648,8 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
 
             {/* Download Official Document (HTML) */}
             <button
+              type="button"
+              ref={downloadButtonRef}
               onClick={handleDownloadHtml}
               className="btn-primary px-4 py-2 rounded-xl text-xs flex items-center gap-2"
               title="Download official self-contained HTML audit document"
