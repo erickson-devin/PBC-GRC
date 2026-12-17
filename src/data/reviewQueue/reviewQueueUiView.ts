@@ -43,12 +43,12 @@ export const REVIEW_QUEUE_HINTS: Readonly<Record<ReviewQueueSourceId, string>> =
 
 export type ReviewQueueTone = 'waiting' | 'clear' | 'role' | 'not_applicable' | 'error';
 
-const countText = (n: number): string =>
+export const reviewQueueCountText = (n: number): string =>
   n === 0 ? 'Nothing waiting' : n === 1 ? '1 item waiting' : `${n.toLocaleString('en-US')} items waiting`;
 
 /** The Waiting cell: always text (the colour and icon only repeat it). */
 export function reviewQueueStatus(row: ReviewQueueRow, frameworkName: string): { text: string; tone: ReviewQueueTone } {
-  if (row.available && row.count !== null) return row.count > 0 ? { text: countText(row.count), tone: 'waiting' } : { text: 'Clear', tone: 'clear' };
+  if (row.available && row.count !== null) return row.count > 0 ? { text: reviewQueueCountText(row.count), tone: 'waiting' } : { text: 'Clear', tone: 'clear' };
   if (row.reason === 'role') return { text: 'Not shown for your role', tone: 'role' };
   if (row.reason === 'not_applicable') return { text: `Does not apply to ${frameworkName || 'this program'}`, tone: 'not_applicable' };
   return { text: 'Could not be counted', tone: 'error' };
