@@ -1896,6 +1896,8 @@ export const TABLES_SQL = `
         AND target_id ~ '^[A-Za-z0-9.()_-]{1,64}(\\[[a-z0-9]{1,16}\\])?$' AND assignee_id ~ '^[A-Za-z0-9._:@-]{1,128}$')
   );
   CREATE INDEX IF NOT EXISTS idx_program_assignments_assignee ON program_assignments (tenant_id, program_id, assignee_kind, assignee_id);
+  -- #364: an optional due date (a label like the rest; nullable, an older image ignores it). The kinds register and tool fit the pattern CHECK.
+  ALTER TABLE program_assignments ADD COLUMN IF NOT EXISTS due_on DATE;
 
   -- NIST SP 800-171 Rev. 3 "copy from Rev. 2" (#255). program_id is the TARGET (Rev. 3) program. One row per copied item: the idempotency marker (a
   -- re-run appends nothing for a pair already copied). Ids and digests only, never narrative text or file names. No foreign key to the source program, so the

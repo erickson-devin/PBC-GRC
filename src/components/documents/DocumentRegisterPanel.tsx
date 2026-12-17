@@ -63,6 +63,7 @@ import { DocumentAttachmentsDialog } from './DocumentAttachmentsDialog';
 import { DocumentLocation } from './DocumentLocation';
 import { GeneratedDraftPreview } from './GeneratedDraftPreview';
 import { takeDocumentFocus } from './documentFocus';
+import { RegisterReviewerChip } from '../assignments/RegisterReviewerChip';
 
 type SortState = { key: DocSortKey; dir: 'asc' | 'desc' };
 type ProgramParts = 'unsupported' | 'no_program' | 'loading' | 'error' | 'ready';
@@ -652,6 +653,11 @@ export const DocumentRegisterPanel: React.FC = () => {
               )}
             </div>
             <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">{DOCUMENT_UI_TEXT.intro}</p>
+            {reg.supported && activeProgram && (
+              <div className="mt-3 max-w-md">
+                <RegisterReviewerChip registerId="documents" />
+              </div>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">

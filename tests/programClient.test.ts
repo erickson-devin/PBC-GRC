@@ -905,6 +905,9 @@ async function headers() {
     let badIdx: { index?: number } | null = null;
     try { await ApiClient.putAssignments('t1', batch, 'p1'); } catch (e) { badIdx = e as { index?: number }; }
     assert(badIdx !== null && badIdx.index === undefined, 'X4b a negative index is not kept');
+    stub(200, { assignments: [], changed: 1 });
+    await ApiClient.putAssignments('t1', [{ ...batch[0], expectedAssignee: { kind: 'user' as const, id: 'u1' }, dueOn: null }], 'p1');
+    assert((JSON.parse(String(calls[0].init.body)) as { items: { dueOn?: unknown }[] }).items[0].dueOn === null, 'X4c a due date of null (clear it) is sent as null in the body');
     stub(200, { items: [{ targetKind: 'ssp_section', targetId: 'roles', duty: 'reviewer' }] });
     const mine = await ApiClient.listMyAssignments('t1', 'p1');
     assert(calls[0].url === '/api/v1/assignments/mine' && calls[0].init.method === 'GET' && headerOf(calls[0], 'x-program-id') === 'p1' && mine.length === 1, 'X5 listMyAssignments is GET /assignments/mine');

@@ -12,14 +12,14 @@ import {
 } from '../../src/types/assignments';
 
 /**
- * Who is responsible for what in a program (#253): one assignee (a person or a team) per target (a control, an objective or an SSP section) and duty
- * (owner, or reviewer for a signable section). An assignment is a LABEL: nothing in the server reads these rows to allow or refuse an action, so an
+ * Who is responsible for what in a program (#253): one assignee (a person or a team) per target (a control, an objective, an SSP section, a register or a
+ * tool) and duty (owner, or reviewer for a signable section or a register), with an optional due date (#364). An assignment is a LABEL: nothing in the server reads these rows to allow or refuse an action, so an
  * assessor or a viewer named as an owner stays read-only. No foreign key to tenant_users: a member who left keeps their assignments (the readers show
  * "no longer a member"). Teams are tenant-wide (teamsStore.ts); a team assignee is checked when it is set, and removed with the team (with force).
  *
  * PostgreSQL: program_assignments has the tenant and the program row policies, so every statement runs in a transaction that sets both settings. A
  * batch is one transaction under the program lock, all or nothing. The in-memory store keeps a Map per program; its batch decides and writes with no
- * await in between. Only ids, kinds and duties go to the history (program_inventory_events, action assignment_changed): never a name.
+ * await in between. Only ids, kinds, duties and due dates go to the history (program_inventory_events, action assignment_changed): never a name.
  */
 
 export type AssignmentErrorCode =
@@ -30,6 +30,7 @@ export type AssignmentErrorCode =
   | 'stale_write'
   | 'target_not_in_program'
   | 'reviewer_only_for_sections'
+  | 'duty_not_for_target'
   | 'assignee_not_member'
   | 'team_not_found'
   | 'team_in_use'
@@ -56,6 +57,7 @@ export const ASSIGNMENT_STATUS: Record<AssignmentErrorCode, number> = {
   stale_write: 409,
   target_not_in_program: 400,
   reviewer_only_for_sections: 400,
+  duty_not_for_target: 400,
   assignee_not_member: 400,
   team_not_found: 404,
   team_in_use: 409,
@@ -71,6 +73,8 @@ export interface StoredAssignment {
   assignee: AssigneeRef;
   assignedAt: string;
   assignedBy: string | null;
+  /** YYYY-MM-DD, or null. */
+  dueOn: string | null;
 }
 
 const keyOf = (scope: ProgramScope): string => `${scope.tenantId}__${scope.programId}`;
@@ -118,13 +122,14 @@ function fromRow(r: pg.QueryResultRow): StoredAssignment {
     assignee: { kind: r.assignee_kind as AssigneeKind, id: String(r.assignee_id) },
     assignedAt: iso(r.assigned_at),
     assignedBy: r.assigned_by ?? null,
+    dueOn: r.due_on ?? null,
   };
 }
 
 /** Serializes the program's assignment writers (a lock that does not block the foreign keys of other tables). */
 const lockProgram = (q: Q, scope: ProgramScope): Promise<pg.QueryResult> => q('SELECT 1 FROM programs WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE', [scope.tenantId, scope.programId]);
 
-const COLUMNS = 'target_kind, target_id, duty, assignee_kind, assignee_id, assigned_at, assigned_by';
+const COLUMNS = "target_kind, target_id, duty, assignee_kind, assignee_id, assigned_at, assigned_by, to_char(due_on, 'YYYY-MM-DD') AS due_on";
 
 // ------------------------------------------------------------------------------------------------ reads
 
@@ -161,14 +166,22 @@ interface Plan {
   index: number;
   item: AssignmentChange;
   current: AssigneeRef | null;
+  currentDue: string | null;
+  /** The due date after the batch: none when unassigned, the stored one when the item sends no dueOn. */
+  nextDue: string | null;
 }
 
-const eventDetail = (item: AssignmentChange, from: AssigneeRef | null, to: AssigneeRef | null): Record<string, unknown> => ({
+const nextDueOf = (item: AssignmentChange, currentDue: string | null): string | null => (item.assignee === null ? null : item.dueOn === undefined ? currentDue : item.dueOn);
+/** An assignment that is kept still changes when its due date does. */
+const isChanging = (p: Plan): boolean => !sameRef(p.current, p.item.assignee) || (p.item.assignee !== null && p.nextDue !== p.currentDue);
+
+const eventDetail = (item: AssignmentChange, from: AssigneeRef | null, to: AssigneeRef | null, dueFrom: string | null = null, dueTo: string | null = null): Record<string, unknown> => ({
   targetKind: item.targetKind,
   targetId: item.targetId,
   duty: item.duty,
   from: from ? { kind: from.kind, id: from.id } : null,
   to: to ? { kind: to.kind, id: to.id } : null,
+  ...(dueFrom !== dueTo ? { due: { from: dueFrom, to: dueTo } } : {}),
 });
 
 function checkExpected(plans: Plan[]): void {
@@ -181,7 +194,7 @@ function checkExpected(plans: Plan[]): void {
 
 /**
  * Applies a validated batch, all or nothing. Each item's `expectedAssignee` must equal what is stored (stale_write with the item's `index` and the stored
- * `current`, nothing written); an item that sets what is already there changes nothing. At most MAX_ASSIGNMENTS_PER_PROGRAM rows per program (limit).
+ * `current`, nothing written); an item that sets what is already there (assignee and due date) changes nothing. `dueOn` undefined keeps the stored date. At most MAX_ASSIGNMENTS_PER_PROGRAM rows per program (limit).
  * One `assignment_changed` event per change. The route has already checked the targets, the assignees and the teams.
  */
 export async function applyAssignmentBatch(scope: ProgramScope, items: AssignmentChange[], who: InventoryActor, nowIso: string = new Date().toISOString()): Promise<AssignmentBatchResult> {
@@ -190,9 +203,13 @@ export async function applyAssignmentBatch(scope: ProgramScope, items: Assignmen
 
   if (isMemory()) {
     let rows = memoryRows.get(keyOf(scope));
-    const plans: Plan[] = items.map((item, index) => ({ index, item, current: rows?.get(rowKey(item.targetKind, item.targetId, item.duty))?.assignee ?? null }));
+    const plans: Plan[] = items.map((item, index) => {
+      const stored = rows?.get(rowKey(item.targetKind, item.targetId, item.duty));
+      const currentDue = stored?.dueOn ?? null;
+      return { index, item, current: stored?.assignee ?? null, currentDue, nextDue: nextDueOf(item, currentDue) };
+    });
     checkExpected(plans);
-    const changing = plans.filter((p) => !sameRef(p.current, p.item.assignee));
+    const changing = plans.filter(isChanging);
     const adding = changing.filter((p) => p.current === null && p.item.assignee !== null).length;
     if (adding > 0 && (rows?.size ?? 0) + adding > limit()) throw limitError();
     if (!rows) {
@@ -204,30 +221,45 @@ export async function applyAssignmentBatch(scope: ProgramScope, items: Assignmen
       const k = rowKey(p.item.targetKind, p.item.targetId, p.item.duty);
       if (p.item.assignee === null) rows.delete(k);
       else {
-        const row: StoredAssignment = { targetKind: p.item.targetKind, targetId: p.item.targetId, duty: p.item.duty, assignee: { ...p.item.assignee }, assignedAt: nowIso, assignedBy: actor };
+        const kept = sameRef(p.current, p.item.assignee) ? rows.get(k) : undefined;
+        const row: StoredAssignment = {
+          targetKind: p.item.targetKind,
+          targetId: p.item.targetId,
+          duty: p.item.duty,
+          assignee: { ...p.item.assignee },
+          assignedAt: kept?.assignedAt ?? nowIso,
+          assignedBy: kept ? kept.assignedBy : actor,
+          dueOn: p.nextDue,
+        };
         rows.set(k, row);
         changedRows.push(copy(row));
       }
     }
     if (rows.size === 0) memoryRows.delete(keyOf(scope));
-    for (const p of changing) await recordProgramInventoryEvent(scope, 'assignment_changed', null, who, eventDetail(p.item, p.current, p.item.assignee));
+    for (const p of changing) await recordProgramInventoryEvent(scope, 'assignment_changed', null, who, eventDetail(p.item, p.current, p.item.assignee, p.currentDue, p.nextDue));
     return { changedRows: changedRows.sort(byKey), changed: changing.length };
   }
 
   return inProgramTx(scope, async (q) => {
     await lockProgram(q, scope);
     const found = await q(
-      `SELECT a.target_kind, a.target_id, a.duty, a.assignee_kind, a.assignee_id
+      `SELECT a.target_kind, a.target_id, a.duty, a.assignee_kind, a.assignee_id, to_char(a.due_on, 'YYYY-MM-DD') AS due_on
          FROM program_assignments a
          JOIN unnest($3::text[], $4::text[], $5::text[]) AS k(target_kind, target_id, duty) ON a.target_kind = k.target_kind AND a.target_id = k.target_id AND a.duty = k.duty
         WHERE a.tenant_id = $1 AND a.program_id = $2
         FOR UPDATE OF a`,
       [scope.tenantId, scope.programId, items.map((i) => i.targetKind), items.map((i) => i.targetId), items.map((i) => i.duty)]
     );
-    const stored = new Map(found.rows.map((r) => [rowKey(String(r.target_kind), String(r.target_id), String(r.duty)), { kind: r.assignee_kind as AssigneeKind, id: String(r.assignee_id) }] as const));
-    const plans: Plan[] = items.map((item, index) => ({ index, item, current: stored.get(rowKey(item.targetKind, item.targetId, item.duty)) ?? null }));
+    const stored = new Map(
+      found.rows.map((r) => [rowKey(String(r.target_kind), String(r.target_id), String(r.duty)), { ref: { kind: r.assignee_kind as AssigneeKind, id: String(r.assignee_id) }, due: (r.due_on as string | null) ?? null }] as const)
+    );
+    const plans: Plan[] = items.map((item, index) => {
+      const row = stored.get(rowKey(item.targetKind, item.targetId, item.duty));
+      const currentDue = row?.due ?? null;
+      return { index, item, current: row?.ref ?? null, currentDue, nextDue: nextDueOf(item, currentDue) };
+    });
     checkExpected(plans);
-    const changing = plans.filter((p) => !sameRef(p.current, p.item.assignee));
+    const changing = plans.filter(isChanging);
     const adding = changing.filter((p) => p.current === null && p.item.assignee !== null).length;
     if (adding > 0) {
       const count = await q('SELECT COUNT(*)::int AS n FROM program_assignments WHERE tenant_id = $1 AND program_id = $2', [scope.tenantId, scope.programId]);
@@ -238,10 +270,13 @@ export async function applyAssignmentBatch(scope: ProgramScope, items: Assignmen
     let changedRows: StoredAssignment[] = [];
     if (setting.length > 0) {
       const res = await q(
-        `INSERT INTO program_assignments (tenant_id, program_id, target_kind, target_id, duty, assignee_kind, assignee_id, assigned_by, assigned_by_user_id)
-         SELECT $1, $2, u.k, u.t, u.d, u.ak, u.ai, $8, $9 FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) AS u(k, t, d, ak, ai)
+        `INSERT INTO program_assignments (tenant_id, program_id, target_kind, target_id, duty, assignee_kind, assignee_id, assigned_by, assigned_by_user_id, due_on)
+         SELECT $1, $2, u.k, u.t, u.d, u.ak, u.ai, $8, $9, u.due::date FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $10::text[]) AS u(k, t, d, ak, ai, due)
          ON CONFLICT (tenant_id, program_id, target_kind, target_id, duty)
-         DO UPDATE SET assignee_kind = EXCLUDED.assignee_kind, assignee_id = EXCLUDED.assignee_id, assigned_by = EXCLUDED.assigned_by, assigned_by_user_id = EXCLUDED.assigned_by_user_id, assigned_at = NOW()
+         DO UPDATE SET assignee_kind = EXCLUDED.assignee_kind, assignee_id = EXCLUDED.assignee_id, due_on = EXCLUDED.due_on,
+           assigned_by = CASE WHEN program_assignments.assignee_kind = EXCLUDED.assignee_kind AND program_assignments.assignee_id = EXCLUDED.assignee_id THEN program_assignments.assigned_by ELSE EXCLUDED.assigned_by END,
+           assigned_by_user_id = CASE WHEN program_assignments.assignee_kind = EXCLUDED.assignee_kind AND program_assignments.assignee_id = EXCLUDED.assignee_id THEN program_assignments.assigned_by_user_id ELSE EXCLUDED.assigned_by_user_id END,
+           assigned_at = CASE WHEN program_assignments.assignee_kind = EXCLUDED.assignee_kind AND program_assignments.assignee_id = EXCLUDED.assignee_id THEN program_assignments.assigned_at ELSE NOW() END
          RETURNING ${COLUMNS}`,
         [
           scope.tenantId,
@@ -253,6 +288,7 @@ export async function applyAssignmentBatch(scope: ProgramScope, items: Assignmen
           setting.map((p) => (p.item.assignee as AssigneeRef).id),
           actor,
           who.userId ? who.userId.slice(0, 128) : null,
+          setting.map((p) => p.nextDue),
         ]
       );
       changedRows = res.rows.map(fromRow).sort(byKey);
@@ -264,22 +300,20 @@ export async function applyAssignmentBatch(scope: ProgramScope, items: Assignmen
         [scope.tenantId, scope.programId, removing.map((p) => p.item.targetKind), removing.map((p) => p.item.targetId), removing.map((p) => p.item.duty)]
       );
     }
-    for (const p of changing) await recordProgramInventoryEventTx(q, scope, 'assignment_changed', null, who, eventDetail(p.item, p.current, p.item.assignee));
+    for (const p of changing) await recordProgramInventoryEventTx(q, scope, 'assignment_changed', null, who, eventDetail(p.item, p.current, p.item.assignee, p.currentDue, p.nextDue));
     return { changedRows, changed: changing.length };
   });
 }
 
-/**
- * Deletes every assignment of the program that names the team (the forced delete of a team, in the program's own transaction), with one
- * `assignment_changed` event each. Returns how many went. The team itself is deleted by teamsStore afterwards.
- */
-export async function deleteTeamAssignments(scope: ProgramScope, teamId: string, who: InventoryActor): Promise<number> {
+/** Deletes the rows that match (memoryMatch, and the same rule as sqlWhere with sqlParams from $3) in the program's own transaction, one `assignment_changed` event each. */
+async function deleteMatching(scope: ProgramScope, memoryMatch: (r: StoredAssignment) => boolean, sqlWhere: string, sqlParams: unknown[], who: InventoryActor): Promise<number> {
   if (!hasScope(scope)) return 0;
-  const detailOf = (r: StoredAssignment): Record<string, unknown> => eventDetail({ targetKind: r.targetKind, targetId: r.targetId, duty: r.duty, assignee: null, expectedAssignee: r.assignee }, r.assignee, null);
+  const detailOf = (r: StoredAssignment): Record<string, unknown> =>
+    eventDetail({ targetKind: r.targetKind, targetId: r.targetId, duty: r.duty, assignee: null, expectedAssignee: r.assignee }, r.assignee, null, r.dueOn, null);
   if (isMemory()) {
     const rows = memoryRows.get(keyOf(scope));
     if (!rows) return 0;
-    const gone = [...rows.values()].filter((r) => r.assignee.kind === 'team' && r.assignee.id === teamId).sort(byKey);
+    const gone = [...rows.values()].filter(memoryMatch).sort(byKey);
     for (const r of gone) rows.delete(rowKey(r.targetKind, r.targetId, r.duty));
     if (rows.size === 0) memoryRows.delete(keyOf(scope));
     for (const r of gone) await recordProgramInventoryEvent(scope, 'assignment_changed', null, who, detailOf(r));
@@ -287,9 +321,22 @@ export async function deleteTeamAssignments(scope: ProgramScope, teamId: string,
   }
   return inProgramTx(scope, async (q) => {
     await lockProgram(q, scope);
-    const res = await q(`DELETE FROM program_assignments WHERE tenant_id = $1 AND program_id = $2 AND assignee_kind = 'team' AND assignee_id = $3 RETURNING ${COLUMNS}`, [scope.tenantId, scope.programId, teamId]);
+    const res = await q(`DELETE FROM program_assignments WHERE tenant_id = $1 AND program_id = $2 AND ${sqlWhere} RETURNING ${COLUMNS}`, [scope.tenantId, scope.programId, ...sqlParams]);
     const gone = res.rows.map(fromRow).sort(byKey);
     for (const r of gone) await recordProgramInventoryEventTx(q, scope, 'assignment_changed', null, who, detailOf(r));
     return gone.length;
   });
+}
+
+/**
+ * Deletes every assignment of the program that names the team (the forced delete of a team, in the program's own transaction), with one
+ * `assignment_changed` event each. Returns how many went. The team itself is deleted by teamsStore afterwards.
+ */
+export function deleteTeamAssignments(scope: ProgramScope, teamId: string, who: InventoryActor): Promise<number> {
+  return deleteMatching(scope, (r) => r.assignee.kind === 'team' && r.assignee.id === teamId, "assignee_kind = 'team' AND assignee_id = $3", [teamId], who);
+}
+
+/** Deletes every assignment of the program on one target (a deleted tool's owner), one `assignment_changed` event each. Returns how many went. */
+export function deleteTargetAssignments(scope: ProgramScope, targetKind: AssignmentTargetKind, targetId: string, who: InventoryActor): Promise<number> {
+  return deleteMatching(scope, (r) => r.targetKind === targetKind && r.targetId === targetId, 'target_kind = $3 AND target_id = $4', [targetKind, targetId], who);
 }

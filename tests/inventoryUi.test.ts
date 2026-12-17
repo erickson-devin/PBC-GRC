@@ -175,6 +175,7 @@ const rt0 = removeToolConfirmText(null, false);
 const rt1 = removeToolConfirmText({ programs: 0, controlLinks: 0, cuiLinks: 0 }, false);
 const rt2 = removeToolConfirmText({ programs: 2, controlLinks: 5, cuiLinks: 1 }, true);
 assert(rt0.includes('could not be checked') && rt1.includes('no control links or CUI category assignments') && rt2.includes('In 2 programs') && rt2.includes('5 control links and 1 CUI category assignment') && rt2.includes('recovery order'), 'IU10 removal texts', [rt0, rt1, rt2]);
+assert([rt0, rt1, rt2].every((t) => t.includes('Any accountable owner it has in a program is removed too.')) && rt2.endsWith('It also leaves the recovery order.') && rt2.indexOf('accountable owner') < rt2.indexOf('recovery order'), 'IU10 the removal text says the accountable owner goes too, before the recovery sentence');
 assert(!removeToolConfirmText({ programs: 1, controlLinks: 1, cuiLinks: 1 }, false).includes('recovery order') && removeToolConfirmText({ programs: 1, controlLinks: 1, cuiLinks: 1 }, false).includes('In 1 program it has 1 control link and 1 CUI category assignment'), 'IU10 singular forms');
 
 // IU11 boundary texts
@@ -217,10 +218,12 @@ assert(batchResultText(1, []) === 'Added 1 tool.' && batchResultText(0, [{ reaso
 assert(surveyNotice(1) === '1 tool suggested from your technology survey.' && surveyNotice(3) === '3 tools suggested from your technology survey.', 'IU15 survey notice');
 
 // IU16 columns and captions
-const bare = registerColumns({ showCost: false, programParts: false, canEdit: false });
-assert(!bare.some((c) => ['cost', 'controls', 'boundary', 'actions'].includes(c)), 'IU16 a read role without a program sees no cost, controls, boundary or actions', bare);
-const all = registerColumns({ showCost: true, programParts: true, canEdit: true });
-assert(all.length === 12 && all.join() === 'tool,deployment,category,fedramp,crm,users,recovery,controls,boundary,cost,renewal,actions', 'IU16 all columns in order', all);
+const bare = registerColumns({ showCost: false, programParts: false, canEdit: false, owners: false });
+assert(!bare.some((c) => ['cost', 'controls', 'boundary', 'accountable', 'actions'].includes(c)), 'IU16 a read role without a program sees no cost, controls, boundary, accountable or actions', bare);
+const all = registerColumns({ showCost: true, programParts: true, canEdit: true, owners: true });
+assert(all.length === 13 && all.join() === 'tool,deployment,category,fedramp,crm,users,recovery,controls,boundary,accountable,cost,renewal,actions', 'IU16 all columns in order', all);
+const ownersOnly = registerColumns({ showCost: false, programParts: false, canEdit: false, owners: true });
+assert(ownersOnly.join() === 'tool,deployment,category,fedramp,crm,users,recovery,accountable,renewal', 'IU16 the accountable column needs only the open program', ownersOnly);
 assert(registerCountCaption(1, 1) === '1 tool' && registerCountCaption(12, 12) === '12 tools' && registerCountCaption(3, 12) === '3 of 12 tools', 'IU16 caption');
 assert(registerEmptyMessage({ total: 0, canEdit: true }) === INVENTORY_UI_TEXT.emptyEditor && registerEmptyMessage({ total: 0, canEdit: false }) === INVENTORY_UI_TEXT.emptyReader && registerEmptyMessage({ total: 4, canEdit: true }) === INVENTORY_UI_TEXT.emptyFiltered, 'IU16 empty messages');
 assert(programPartsMessage('ready') === null && programPartsMessage('unsupported') === null && programPartsMessage('no_program') === INVENTORY_UI_TEXT.noProgram && programPartsMessage('error') === INVENTORY_UI_TEXT.programFailed && programPartsMessage('loading') === INVENTORY_UI_TEXT.programLoading, 'IU16 program parts messages');
@@ -286,6 +289,11 @@ assert((panel.match(/createBatch/g) ?? []).length === 2 && !panel.replace(/onBat
 assert(panel.includes("openSspSection('data_inventory')") && panel.includes('reg.supported && activeProgram && (') && INVENTORY_UI_TEXT.dataInventoryButton === 'Data inventory', 'IU21b the Tools page opens SSP section 1.4 for a server-backed organization with an open program');
 assert(panel.includes('toolRegisterCsv(') && panel.includes('includeCost: reg.showCost'), 'IU21 CSV export follows the cost access');
 assert(panel.includes('useToolRegister(') && panel.includes('useProgramInventory(') && panel.includes('enabled: view === \'costs\' && costsOn'), 'IU21 memberships load only on the Costs view');
+assert(
+  panel.includes('<ToolOwner toolId={t.id} label={t.name} />') && panel.includes('accountable: `Accountable in ${programName}`') &&
+    panel.indexOf('await reg.remove(t.id);') >= 0 && panel.indexOf('invalidateAssignments(tenantId);') > panel.indexOf('await reg.remove(t.id);'),
+  'IU21 the accountable column mounts a ToolOwner and a removed tool refreshes the assignments'
+);
 assert(panel.includes('costsOn') && panel.includes('{view === \'costs\' && costsOn && ('), 'IU21 the Costs view needs cost access');
 
 // IU22 privacy and dialog cap, every file of the feature

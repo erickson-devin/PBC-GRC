@@ -328,7 +328,8 @@ for (const t of ['vm_remediation_policy_events', 'vm_finding_decisions', 'vm_fin
   assert(!new RegExp(`BEFORE (UPDATE OR )?DELETE ON ${t}`).test(TABLES_SQL), `${t}: DELETE stays allowed (a finding deleted with its asset cascades to its decisions)`);
 }
 assert(!/trg_vm_remediation_policy_guard/.test(TABLES_SQL), 'the policy row itself is updatable (only its history is append-only)');
-const addedAfter = TABLES_SQL.slice(TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS vm_remediation_policy ('));
+// the #268 block ends where the next feature's first table starts (later features add their own nullable columns, #364)
+const addedAfter = TABLES_SQL.slice(TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS vm_remediation_policy ('), TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS governance_documents ('));
 assert(!/ALTER TABLE (?!vm_remediation_policy|vm_finding_decision)\w+ (ADD|DROP)/.test(addedAfter) && !/DROP CONSTRAINT/.test(addedAfter), 'the #268 block changes no existing table and no existing CHECK (no one-way upgrade)');
 
 console.log('\n--- AGENT_REPORT asset origin ---');
