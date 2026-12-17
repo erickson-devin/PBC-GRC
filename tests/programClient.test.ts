@@ -870,6 +870,20 @@ async function headers() {
     let sumBad: { status?: number } | null = null;
     try { await ApiClient.getProgramSummary('t1', 'p1'); } catch (e) { sumBad = e as { status?: number }; }
     assert(sumBad?.status === 502, 'X1b a summary without its parts is refused with 502', sumBad);
+    const queueBody = { programId: 'p1', generatedAt: '2026-12-16T00:00:00.000Z', sources: [{ id: 'eol_draft', scope: 'program', available: true, count: 2, oldestAt: null, focusId: null }] };
+    stub(200, queueBody);
+    const rq = await ApiClient.getReviewQueue('t1', 'p1');
+    assert(
+      calls[0].url === '/api/v1/review-queue' && calls[0].init.method === 'GET' && headerOf(calls[0], 'x-program-id') === 'p1' && headerOf(calls[0], 'x-tenant-id') === 't1' && rq.programId === 'p1' && rq.sources.length === 1,
+      'RQ-H1 getReviewQueue is GET /review-queue with both headers and returns the parsed queue', { url: calls[0].url }
+    );
+    stub(200, queueBody);
+    await ApiClient.getReviewQueue('t1', null);
+    assert(headerOf(calls[0], 'x-program-id') === undefined, 'RQ-H1b getReviewQueue without a program sends no x-program-id');
+    stub(200, { nope: true });
+    let rqBad: { status?: number } | null = null;
+    try { await ApiClient.getReviewQueue('t1', 'p1'); } catch (e) { rqBad = e as { status?: number }; }
+    assert(rqBad?.status === 502, 'RQ-H1c a body that is not a review queue is refused with 502', rqBad);
 
     stub(200, { program: { id: 'p1', framework: 'CMMC_L2', baseline: null, name: 'N', sprsGoal: 88 } });
     const goalSet = await ApiClient.updateProgram('t1', 'p1', { sprsGoal: 88 });
@@ -1087,7 +1101,7 @@ async function main() {
   console.log('\n--- Static checks ---');
   const root = process.cwd();
   const api = fs.readFileSync(path.join(root, 'src/services/apiClient.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getDeviceLifecycleEvents', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions', 'listResponsibilityImports', 'createResponsibilityImport', 'getResponsibilityImport', 'acceptResponsibilitySuggestion', 'rejectResponsibilitySuggestion', 'deleteResponsibilityImport', 'listSspVersions', 'createSspVersion', 'approveSspVersion', 'deleteSspVersion', 'listSprsSubmissions', 'createSprsSubmission', 'voidSprsSubmission'];
+  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getDeviceLifecycleEvents', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives', 'getObjectiveHistory', 'getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument', 'getProgramInventoryEvents', 'getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'getReviewQueue', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions', 'listResponsibilityImports', 'createResponsibilityImport', 'getResponsibilityImport', 'acceptResponsibilitySuggestion', 'rejectResponsibilitySuggestion', 'deleteResponsibilityImport', 'listSspVersions', 'createSspVersion', 'approveSspVersion', 'deleteSspVersion', 'listSprsSubmissions', 'createSprsSubmission', 'voidSprsSubmission'];
   const methods: { name: string; params: string; body: string }[] = [];
   const re = /^ {2}(?:async )?(\w+)\(([\s\S]*?)\)\s*:\s*[A-Za-z]/gm;
   let m: RegExpExecArray | null;

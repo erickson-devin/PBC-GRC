@@ -26,6 +26,7 @@
  *   16. User devices by operating system (#245): 8ah program_unmanaged_device_counts (program isolation, the primary key, the CHECK, the composite program key, the cascade from a program); 8ai program_os_lifecycle_drafts (program isolation, one draft per program and lifecycle row, the status and resolution CHECK, the composite program key, the cascade from a program); 8aj program_device_lifecycle_events (program isolation, no foreign key, the CHECK, the append-only guard). Rows are prefixed rls_verify.
  *   17. Provider responsibility matrix imports (#334): 8ak program_responsibility_imports (program isolation, the CHECK, the composite program and vendor keys, deleting the vendor clears the provider only, the cascade from a program); 8al program_responsibility_suggestions (program isolation, one suggestion per import and objective, the label / state / decision CHECK, the composite import key, the cascades from an import and from a program). Rows are prefixed rls_verify.
  *   18. SSP versions and SPRS submissions (#361, #362): 8am program_ssp_versions, program_sprs_submissions and program_ssp_record_events (program isolation and the WITH CHECK, the cascade from a program); 8an program_ssp_versions (the digest, length and score / status CHECKs, the unique number, the composite program key); 8ao program_sprs_submissions and program_ssp_record_events (the CHECKs, the composite version and submission keys, one event per action, the append-only guard refusing every UPDATE); 8ap the store functions (createSspVersion, approveSspVersion, deleteSspVersion, listSspVersions, createSprsSubmission, voidSprsSubmission, listSprsSubmissions) against the live database: the numbering under the program-row lock (two saves started together), the status read from the events, the SspRecordError codes, a date and an array through pg. Rows are prefixed rls_verify.
+ *   19. Review queue (#365): 8aq the store function countPendingStaged against the live database (the PENDING count per job under the program row policy, another program sees none, no query for an empty list). Rows are prefixed rls_verify.
  * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
@@ -2698,6 +2699,23 @@ async function verifyProgramIsolation() {
       const spOtherSubs = await listSprsSubmissions(scopeB);
       check(spOtherVersions.length === 0 && spOtherSubs.length === 0, "8ap. listSspVersions / listSprsSubmissions: another program sees none of this program's versions or submissions", 'saw ' + spOtherVersions.length + ' / ' + spOtherSubs.length);
       await queryWithTenant(TENANT_X, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_X, spProgram.id]); // the versions, submissions and events cascade
+
+      // 8aq. the pending count of the review queue (#365) against the live database: only PENDING rows of the READY_FOR_REVIEW job, per program, no query for an empty list
+      const { createJob, updateJob, replaceStaged, listStaged, updateStaged, deleteJob, countPendingStaged, newId: newSspId } = await import('../server/ssp/store');
+      const rqJobId = newSspId('sspj');
+      await createJob({ id: rqJobId, tenantId: TENANT_X, programId: programA, createdBy: 'rls_verify_actor', createdByUserId: null, fileName: 'rls_verify_queue.pdf', mimeType: 'application/pdf', fileSize: 1, fileSha256: 'f'.repeat(64), framework: 'CMMC_L2', storedProvider: 'local', storedPath: 'rls_verify_queue', analyzer: 'rules' });
+      await updateJob(scopeA, rqJobId, { status: 'READY_FOR_REVIEW' });
+      const rqDraft = (controlId: string): Parameters<typeof replaceStaged>[2][number] => ({ controlId, framework: 'CMMC_L2', matchKind: 'CMMC_ID_SECTION', origin: 'RULES', sectionHeading: 'rls_verify', suggestedNotes: 'rls_verify_notes', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic', summary: '', gaps: [] }, baseHash: null });
+      await replaceStaged(scopeA, rqJobId, [rqDraft('AC.L2-3.1.1'), rqDraft('AC.L2-3.1.2'), rqDraft('AC.L2-3.1.3')]);
+      const rqStaged = await listStaged(scopeA, rqJobId);
+      await updateStaged(scopeA, rqJobId, rqStaged[0].id, { reviewState: 'REJECTED' });
+      const rqPendingA = await countPendingStaged(scopeA, [rqJobId]);
+      check(rqPendingA.get(rqJobId) === 2, '8aq. countPendingStaged: three staged suggestions of which one is REJECTED count as 2 pending for the job', 'saw ' + rqPendingA.get(rqJobId));
+      const rqPendingB = await countPendingStaged(scopeB, [rqJobId]);
+      check(rqPendingB.size === 0, "8aq. countPendingStaged: another program sees none of this program's pending suggestions", 'saw ' + rqPendingB.size);
+      const rqPendingNone = await countPendingStaged(scopeA, []);
+      check(rqPendingNone.size === 0, '8aq. countPendingStaged: an empty list of jobs gives an empty map', 'saw ' + rqPendingNone.size);
+      await deleteJob(scopeA, rqJobId); // the staged suggestions cascade
     }
 
     await verifyUpgrade();

@@ -20,6 +20,7 @@ import {
   ListChecks,
   LibraryBig,
   UserCheck,
+  Inbox,
 } from 'lucide-react';
 import { useAssessment, NavigationTab } from '../../context/AssessmentContext';
 import { useProgramSummary } from '../../hooks/useProgramSummary';
@@ -141,6 +142,8 @@ export const Sidebar: React.FC = () => {
           icon: LayoutDashboard,
         },
         ...(currentTenant.serverBacked ? [{ id: 'responsibilities' as const, label: 'My Responsibilities', icon: UserCheck }] : []),
+        // What waits for a person across the staged sources (#365): read-only counts, fetched only when the screen opens
+        ...(currentTenant.serverBacked ? [{ id: 'reviewqueue' as const, label: 'Review Queue', icon: Inbox }] : []),
         {
           id: 'matrix',
           label: chrome === 'program' ? `Control Matrix (${totalControls})` : 'Control Matrix',

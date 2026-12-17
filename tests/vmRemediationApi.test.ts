@@ -5,7 +5,7 @@ import { server } from '../server/index';
 import { vmIngestRateLimiter, vmTokenRateLimiter } from '../server/routes/vmIngest';
 import { __drainVmWorkerForTests } from '../server/vm/worker';
 import { __setVmVulnKevForTests } from '../server/vm/findingsStore';
-import { getDefaultRemediationPolicy, listDecisionStates, requestDecision } from '../server/vm/remediationStore';
+import { getDefaultRemediationPolicy, listDecisionStates, loadTenantEffectiveDecisions, requestDecision } from '../server/vm/remediationStore';
 import { firstProgram } from './programFixture';
 import { VM_KEV_RULE_TEXT, computeRemediationTier } from '../src/data/vmRemediation';
 import type { VmRemediationPolicy } from '../src/data/vmRemediation';
@@ -359,6 +359,9 @@ async function run() {
   assert(d05a.status === 403 && d05a.body?.reason === 'owner_required' && d05b.status === 403 && d05b.body?.reason === 'owner_required' && d05c.status === 403, 'D05 a TENANT_ADMIN cannot approve or reject (owner_required); a VIEWER cannot act at all -> 403', [d05a.body, d05b.body, d05c.status]);
   assert((await act('nope', 'approve', owner2)).status === 404 && (await act('a b', 'approve', owner2)).status === 404, 'D05 an unknown or malformed decision id -> 404');
   assert((await decisionsOf(critId, ownerD)).body?.decisions?.[0]?.state === 'PENDING', 'D05 the refused calls changed nothing');
+  const rqPending = (await loadTenantEffectiveDecisions(D, new Date().toISOString())).pending;
+  const rqVm = ((await call('GET', '/review-queue', ownerD, D)).body?.sources as Json[] | undefined)?.find((s) => s.id === 'vm_decision');
+  assert(rqPending > 0 && rqVm?.available === true && rqVm.count === rqPending && rqVm.scope === 'tenant', 'RQ-V1 the review queue counts the pending decisions of the tenant, tenant-wide', [rqPending, rqVm]);
 
   say('\n--- D06: a second owner approves: accepted, no draft, evidence by digest ---');
   const d06 = await act(dec02.id, 'approve', owner2);

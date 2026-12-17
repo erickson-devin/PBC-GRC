@@ -199,6 +199,8 @@ async function run() {
   assert(sug?.supported === true && sug.frameworkId === 'CMMC_L2' && sugControl?.suggestion === 'NOT_MET' && sugControl.assets.failing === 1, 'A4 the suggestion for AC.L1-3.1.1 is NOT_MET', sug);
   assert(sug?.boundary?.declared === false && sug.boundary.inScope === 1 && sug.boundary.evaluated === 1 && sugControl?.assets?.unconfirmed === 1 && sug.unmappedRuleCount === 1, 'A4 the whole inventory is the boundary; the new host is unconfirmed; one rule is unmapped', [sug?.boundary, sugControl?.assets, sug?.unmappedRuleCount]);
   assert(Array.isArray(sugControl?.failingAssetIds) && sugControl.failingAssetIds.length === 1 && !JSON.stringify(sug).includes(CFG_HOST) && !JSON.stringify(sug).includes(CFG_IP), 'A4 suggestions name assets by id only');
+  const rqConfig = ((await call('GET', '/review-queue', admin, T1)).body?.sources as Json[] | undefined)?.find((s) => s.id === 'config_review');
+  assert(rqConfig?.available === true && rqConfig.count === ((sug?.controls ?? []) as Json[]).filter((c) => c.suggestion === 'REVIEW').length, 'RQ-C1 the review queue counts the controls the suggestions mark REVIEW', [rqConfig, ((sug?.controls ?? []) as Json[]).map((c) => c.suggestion)]);
 
   const controlsRes = await call('GET', '/controls?framework=CMMC_L2', admin, T1);
   const control = ((controlsRes.body?.controls ?? []) as Json[]).find((c) => c.id === 'AC.L1-3.1.1');

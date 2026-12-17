@@ -311,6 +311,28 @@ export async function listStaged(scope: ProgramScope, jobId: string): Promise<St
   }, scope.programId);
 }
 
+/** PENDING suggestions per job, for the given jobs of the program (jobs with none are absent). Counts only: no row text is read. */
+export async function countPendingStaged(scope: ProgramScope, jobIds: string[]): Promise<Map<string, number>> {
+  const { tenantId } = scope;
+  const counts = new Map<string, number>();
+  if (jobIds.length === 0) return counts;
+  if (isMemory()) {
+    const ids = new Set(jobIds);
+    for (const s of memoryStaged.values()) {
+      if (s.tenantId === tenantId && ids.has(s.jobId) && s.reviewState === 'PENDING' && inProgram(s.programId, scope)) counts.set(s.jobId, (counts.get(s.jobId) ?? 0) + 1);
+    }
+    return counts;
+  }
+  return inTenantTx(tenantId, async (c) => {
+    const res = await c.query(
+      "SELECT job_id, COUNT(*)::int AS n FROM staged_controls WHERE tenant_id = $1 AND (program_id = $2 OR program_id IS NULL) AND job_id = ANY($3::text[]) AND review_state = 'PENDING' GROUP BY job_id",
+      [tenantId, scope.programId, jobIds]
+    );
+    for (const r of res.rows) counts.set(String(r.job_id), Number(r.n));
+    return counts;
+  }, scope.programId);
+}
+
 export async function getStaged(scope: ProgramScope, jobId: string, id: string): Promise<StagedControl | null> {
   const { tenantId } = scope;
   if (isMemory()) {

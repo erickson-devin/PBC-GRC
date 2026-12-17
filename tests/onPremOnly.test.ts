@@ -718,6 +718,7 @@ assert(logDetail(enoent) === 'code ENOENT' && !logDetail(enoent).includes('Secre
 assert(logDetail(Object.assign(new Error('duplicate key value'), { code: '23505' })) === 'code 23505', 'logDetail keeps only the code of a pg error (#290)');
 assert(logDetail(new Error('Control AC.L1-3.1.1 could not be written')) === 'Control AC.L1-3.1.1 could not be written', 'logDetail keeps the message of an error without a code (#290)');
 assert(logDetail('plain') === 'plain' && logDetail(null) === 'unknown' && logDetail({ code: 42 }) === 'unknown', 'logDetail handles a string, null and a non-string code (#290)');
+assert(logDetail(new Error('MARK secret'), { codeOnly: true }) === 'Error' && logDetail(Object.assign(new Error('MARK secret'), { code: '23505' }), { codeOnly: true }) === 'code 23505' && logDetail('plain', { codeOnly: true }) === 'unknown', 'logDetail with codeOnly names an error without a code by its class, never its message (#365)');
 
 console.log('\n================================================================');
 console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);
