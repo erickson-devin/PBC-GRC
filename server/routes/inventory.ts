@@ -16,6 +16,7 @@ import {
 } from '../inventory/registerStore';
 import { listInventoryEvents, redactEventsForRole, type InventoryActor } from '../inventory/events';
 import { listToolMemberships, toolUsage } from '../inventory/toolUsage';
+import { deleteToolAssignmentsEverywhere } from '../assignments/assignmentsService';
 import { parseExpectedUpdatedAt, StaleWriteError } from '../controlAssessments';
 import { requireWriteRole } from '../middleware/roleGuard';
 import { ensureActiveTenant } from './tenantGuards';
@@ -33,7 +34,7 @@ import { MAX_BATCH, MAX_TOOLS_PER_TENANT, MAX_VENDORS_PER_TENANT, type Inventory
  *   PUT    /tools/recovery-order   rank the tools 1..n
  *   PUT    /tools/:toolId          change fields (expectedUpdatedAt required)
  *   GET    /tools/:toolId/usage    in how many programs and with how many links the tool is used
- *   DELETE /tools/:toolId          remove a tool
+ *   DELETE /tools/:toolId          remove a tool (and its owner assignments in every program, #364)
  *   GET    /tool-memberships       the declared boundary of every program
  *   GET/POST/PUT/DELETE /vendors[/:vendorId]   vendors and external service providers (same pattern; DELETE leaves the tools' vendorId null)
  *   GET    /events                 the register's history (digests only; cost digests only for the write roles)
@@ -168,8 +169,11 @@ router.delete('/tools/:toolId', async (req: Request, res: Response): Promise<voi
   if (!INVENTORY_ID_PATTERN.test(idOf(req, 'toolId'))) return notFound(res, 'Tool');
   try {
     const id = idOf(req, 'toolId');
+    if (!(await getTool(req.tenantId!, id))) return notFound(res, 'Tool');
+    // the tool's owner assignments go first, so a failure leaves the tool (#364)
+    const assignments = await deleteToolAssignmentsEverywhere(req.tenantId!, id, actorOf(req));
     if (!(await deleteTool(req.tenantId!, id, actorOf(req)))) return notFound(res, 'Tool');
-    console.log(`[Inventory API] ${req.user?.uid} removed ${id} from ${req.tenantId}`);
+    console.log(`[Inventory API] ${req.user?.uid} removed ${id} from ${req.tenantId} (${assignments} assignment(s) removed)`);
     res.json({ removed: id });
   } catch (err) {
     sendError(res, err, 'Failed to delete the entry');

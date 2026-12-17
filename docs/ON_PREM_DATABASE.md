@@ -525,6 +525,11 @@ One environment variable is added: `ACCOUNT_DORMANT_DAYS` (empty means the defau
   it does not recognise, and it never deletes a row of these tables. A member who leaves, or a team that is removed, keeps its assignments (they show as "no
   longer a member" or "team removed"); deleting a program removes its assignments, and deleting a team that still has assignments is refused unless the
   owner forces it. **Nothing in this change is one-way.** An assignment is a label: it grants no access, and the sign-off of an SSP section is unchanged.
+* **Due dates, register reviewers and tool owners (#364).** One nullable column, `program_assignments.due_on` (a date), added with `ADD COLUMN IF NOT EXISTS` after the
+  table is created, so an older image ignores it. The new target kinds `register` (the reviewer of the tools, document or data inventory register) and `tool` (the
+  owner of a tool) fit the existing pattern CHECK: no constraint changes. The history of an assignment adds `detail.due { from, to }` (dates only) when the date
+  changes. Deleting a tool removes its owner assignments in every program of the organization. Downgrade note: an older image's My Responsibilities screen breaks
+  while `register` or `tool` assignments exist, so remove them before going back.
 * **Program summary and global search add no table.** The program summary (the journey bar and the dashboard) reads existing data and returns counts and
   dates only. The global search takes its text in the request body (never in a URL), runs a case-insensitive substring match (`ILIKE`, no database extension
   is needed), is limited to 60 searches a minute per user, is never cached and never logs the text searched for or a snippet of what was found.

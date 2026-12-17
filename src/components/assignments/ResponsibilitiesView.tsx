@@ -1,11 +1,15 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { AlertTriangle, Ban, CheckCircle2, Circle, Clock } from 'lucide-react';
+import { AlertTriangle, Ban, CalendarClock, CheckCircle2, Circle, Clock } from 'lucide-react';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useTenant } from '../../context/TenantContext';
 import { useResponsibilities } from '../../hooks/useResponsibilities';
 import { useTeams } from '../../hooks/useTeams';
+import { useToolRegister } from '../../hooks/useToolRegister';
 import { ErrorNotice } from '../common/ErrorNotice';
-import { ASSIGNMENT_TEXT } from '../../data/assignments/assignmentsUiView';
+import { DueTag } from './AssignControl';
+import { ASSIGNMENT_TEXT, dueTagText, registerOrToolRowText } from '../../data/assignments/assignmentsUiView';
+import { dueThisWeek, responsibilityDueDates, sortResponsibilitiesByDue } from '../../data/assignments/assignmentDueView';
+import type { DueEntry } from '../../data/assignments/assignmentDueView';
 import { groupResponsibilities, responsibilityIsOpen } from '../../data/assignments/assignmentsView';
 import { getFrameworkControls } from '../../data/frameworks';
 import { cmmcDisplayId, cmmcGuideObjectiveId } from '../../data/cmmcGuide/displayId';
@@ -13,6 +17,7 @@ import { SSP_SECTIONS } from '../../data/ssp/sspSections';
 import type { SspSectionId } from '../../data/ssp/sspSections';
 import { statusDisplayLabel } from '../../data/statusLabels';
 import { frameworkLabel } from '../../data/tenantFrameworkPolicy';
+import { utcToday } from '../../utils/memberProfile';
 import { controlIdOfObjective } from '../../types/controlObjectives';
 import { MAX_RESPONSIBILITY_ITEMS } from '../../types/assignments';
 import type { ObjectiveStatus } from '../../types/assessment';
@@ -26,9 +31,11 @@ const STATUS_CLASS: Record<string, string> = {
   NOT_APPLICABLE: 'bg-slate-800 text-slate-300 border-slate-700',
 };
 const STATUS_ICON: Record<string, React.ElementType> = { MET: CheckCircle2, NOT_MET: AlertTriangle, IN_PROGRESS: Clock, NOT_STARTED: Circle, NOT_APPLICABLE: Ban };
-const KIND_HEADING: Record<AssignmentTargetKind, string> = { control: 'Controls', objective: 'Objectives', ssp_section: 'SSP sections' };
-const KIND_ORDER: AssignmentTargetKind[] = ['control', 'objective', 'ssp_section'];
+const KIND_HEADING: Record<AssignmentTargetKind, string> = { control: 'Controls', objective: 'Objectives', ssp_section: 'SSP sections', register: 'Registers', tool: 'Tools' };
+const KIND_ORDER: AssignmentTargetKind[] = ['control', 'objective', 'ssp_section', 'register', 'tool'];
 const TAG_CLASS = 'text-[10px] px-1.5 py-0.5 rounded border';
+/** How many entries of each "Due this week" list show before "Show all". */
+const DUE_LIST_LIMIT = 10;
 
 type PendingOpen = { programId: string; item: ResponsibilityItem };
 
@@ -39,12 +46,14 @@ type PendingOpen = { programId: string; item: ResponsibilityItem };
  */
 export const ResponsibilitiesView: React.FC = () => {
   const { canEdit, activeProgram, switchProgram } = useTenant();
-  const { setSelectedControlId, setActiveTab, openControlAtObjective, openSspSection } = useAssessment();
+  const { setSelectedControlId, setActiveTab, openControlAtObjective, openSspSection, requestFocus } = useAssessment();
   const { teams } = useTeams();
   const [view, setView] = useState<'me' | 'team'>('me');
   const [teamId, setTeamId] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [openOnly, setOpenOnly] = useState(true);
+  const [order, setOrder] = useState<'default' | 'due'>('default');
+  const [showAllDue, setShowAllDue] = useState(false);
   const [pending, setPending] = useState<PendingOpen | null>(null);
   const [switchFailed, setSwitchFailed] = useState(false);
   const archivedNoteId = useId();
@@ -54,6 +63,13 @@ export const ResponsibilitiesView: React.FC = () => {
   const effectiveTeamId = view === 'team' ? (teams.some((t) => t.id === teamId) ? teamId : teams[0]?.id ?? '') : '';
   const effectiveView = view === 'team' && teams.length > 0 ? 'team' : 'me';
   const { supported, status, data, reload } = useResponsibilities({ view: effectiveView, teamId: effectiveTeamId || undefined, includeArchived });
+  // The day is read here and handed to the pure helpers; UTC like every due date
+  const today = utcToday(Date.now());
+  // The register is loaded only when a row names a tool (its name is the row's title)
+  const hasToolRows = useMemo(() => Boolean(data?.programs.some((p) => p.items.some((i) => i.targetKind === 'tool'))), [data]);
+  const toolReg = useToolRegister({ enabled: hasToolRows });
+  const toolNames = useMemo(() => new Map(toolReg.tools.map((t) => [t.id, t.name] as const)), [toolReg.tools]);
+  const toolsLoaded = toolReg.status === 'ready';
 
   // Titles of the controls per framework, built once per framework the response mentions
   const titles = useMemo(() => {
@@ -74,8 +90,15 @@ export const ResponsibilitiesView: React.FC = () => {
       if (!controlId) return;
       openControlAtObjective(controlId, item.targetId);
       setActiveTab('matrix');
-    } else {
+    } else if (item.targetKind === 'ssp_section') {
       openSspSection(item.targetId as SspSectionId);
+    } else if (item.targetKind === 'register') {
+      if (item.targetId === 'data_inventory') openSspSection('data_inventory');
+      else setActiveTab(item.targetId === 'documents' ? 'documents' : 'tools');
+    } else if (item.targetKind === 'tool') {
+      // A removed tool has no row to focus: open the register without a "not in the list" note
+      if (toolNames.has(item.targetId)) requestFocus('tool', item.targetId, 'tools');
+      else setActiveTab('tools');
     }
   };
 
@@ -110,12 +133,22 @@ export const ResponsibilitiesView: React.FC = () => {
       .filter((p) => grouped.has(p.programId))
       .map((p) => {
         const g = grouped.get(p.programId)!;
-        const byKind = Object.fromEntries(KIND_ORDER.map((k) => [k, g.byKind[k].filter((i) => !openOnly || responsibilityIsOpen(i))])) as Record<AssignmentTargetKind, ResponsibilityItem[]>;
+        const byKind = Object.fromEntries(
+          KIND_ORDER.map((k) => {
+            const list = g.byKind[k].filter((i) => !openOnly || responsibilityIsOpen(i));
+            return [k, order === 'due' ? sortResponsibilitiesByDue(list) : list];
+          })
+        ) as Record<AssignmentTargetKind, ResponsibilityItem[]>;
         return { program: p, byKind, shown: KIND_ORDER.reduce((n, k) => n + byKind[k].length, 0), total: p.items.length };
       });
-  }, [data, openOnly]);
+  }, [data, openOnly, order]);
   const shownTotal = groups.reduce((n, g) => n + g.shown, 0);
-  const anyArchivedShown = groups.some((g) => g.program.archived && g.shown > 0);
+  const due = useMemo(() => (data ? dueThisWeek(data, today) : { overdue: [] as DueEntry[], thisWeek: [] as DueEntry[] }), [data, today]);
+  const frameworkOf = useMemo(() => new Map((data?.programs ?? []).map((p) => [p.programId, p.frameworkId] as const)), [data]);
+  const anyAssigned = Boolean(data?.programs.some((p) => p.items.length > 0));
+  const dueCount = due.overdue.length + due.thisWeek.length;
+  const dueClipped = due.overdue.length > DUE_LIST_LIMIT || due.thisWeek.length > DUE_LIST_LIMIT;
+  const anyArchivedShown = groups.some((g) => g.program.archived && g.shown > 0) || [...due.overdue, ...due.thisWeek].some((e) => e.archived);
   const isTeamView = effectiveView === 'team';
   const heading = isTeamView ? 'Team responsibilities' : 'My responsibilities';
 
@@ -124,10 +157,41 @@ export const ResponsibilitiesView: React.FC = () => {
       const section = SSP_SECTIONS.find((s) => s.id === item.targetId);
       return { id: section?.number ?? '', title: section?.title ?? 'SSP section' };
     }
+    const other = registerOrToolRowText(item, toolNames, toolsLoaded);
+    if (other) return { id: other.id, title: other.title };
     if (item.targetKind === 'control') return { id: cmmcDisplayId(item.targetId, frameworkId), title: titles.get(frameworkId)?.get(item.targetId) ?? '' };
     const controlId = controlIdOfObjective(item.targetId);
     return { id: cmmcGuideObjectiveId(item.targetId, frameworkId), title: (controlId && titles.get(frameworkId)?.get(controlId)) || '' };
   };
+
+  const renderDueList = (label: string, entries: DueEntry[]): React.ReactNode => (
+    <div className="space-y-1">
+      <h4 className="text-xs font-semibold text-slate-400">{label} ({entries.length})</h4>
+      <ul className="divide-y divide-slate-800">
+        {(showAllDue ? entries : entries.slice(0, DUE_LIST_LIMIT)).map((e) => {
+          const text = rowText(frameworkOf.get(e.programId) ?? '', e.item);
+          return (
+            <li key={`${e.programId}|${e.item.targetKind}|${e.item.targetId}|${e.item.duty}|${e.source}|${e.date}`}>
+              <button
+                type="button"
+                onClick={() => activate(e.programId, e.archived, e.item)}
+                aria-disabled={e.archived || undefined}
+                aria-describedby={e.archived ? archivedNoteId : undefined}
+                className="w-full flex flex-wrap items-center gap-2 px-3 py-2 text-left rounded-lg hover:bg-slate-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+              >
+                <DueTag due={dueTagText(e, today)} className={TAG_CLASS} />
+                {text.id && <span className="font-mono text-xs font-bold text-cyan-400">{text.id}</span>}
+                <span className="text-xs text-slate-200 truncate">{text.title}</span>
+                <span className={`${TAG_CLASS} border-slate-700 text-slate-300`}>{e.item.duty === 'owner' ? 'Owner' : 'Reviewer'}</span>
+                <span className="text-[11px] text-slate-400">{e.programName}</span>
+                {e.archived && <span className={`${TAG_CLASS} border-slate-600 text-slate-300`}>Archived</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 
   if (!supported) {
     return (
@@ -190,6 +254,22 @@ export const ResponsibilitiesView: React.FC = () => {
           <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} />
           Open items only
         </label>
+        <div role="group" aria-label={ASSIGNMENT_TEXT.sortGroup} className="flex items-center p-1 bg-slate-900/80 border border-slate-800 rounded-xl">
+          {(['default', 'due'] as const).map((o) => (
+            <button
+              key={o}
+              type="button"
+              aria-pressed={order === o}
+              onClick={() => setOrder(o)}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+                order === o ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30' : 'border-transparent text-slate-400 hover:text-white'
+              }`}
+            >
+              {o === 'default' ? ASSIGNMENT_TEXT.sortDefault : ASSIGNMENT_TEXT.sortDue}
+            </button>
+          ))}
+        </div>
+        <span role="status" aria-live="polite" className="sr-only">{order === 'due' ? ASSIGNMENT_TEXT.sortedByDue : ''}</span>
       </div>
 
       {status === 'loading' && <p role="status" className="text-xs text-slate-400">Loading your responsibilities…</p>}
@@ -206,6 +286,33 @@ export const ResponsibilitiesView: React.FC = () => {
       {status === 'ready' && data && (
         <>
           {data.truncated && <p className="text-xs text-amber-200">Showing the first {MAX_RESPONSIBILITY_ITEMS.toLocaleString('en-US')} items.</p>}
+          {anyAssigned && (
+            <section aria-labelledby={`${headingId}-due`} className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-cyan-400" aria-hidden="true" />
+                <h3 id={`${headingId}-due`} className="text-sm font-bold text-white">{ASSIGNMENT_TEXT.dueWeekHeading}</h3>
+                <span className="text-[11px] text-slate-400">{ASSIGNMENT_TEXT.dueWeekHint}</span>
+              </div>
+              {dueCount === 0 ? (
+                <p className="text-xs text-slate-400">{ASSIGNMENT_TEXT.dueWeekEmpty}</p>
+              ) : (
+                <>
+                  {due.overdue.length > 0 && renderDueList(ASSIGNMENT_TEXT.overdueHeading, due.overdue)}
+                  {due.thisWeek.length > 0 && renderDueList(ASSIGNMENT_TEXT.thisWeekHeading, due.thisWeek)}
+                  {(dueClipped || showAllDue) && (
+                    <button
+                      type="button"
+                      aria-expanded={showAllDue}
+                      onClick={() => setShowAllDue((v) => !v)}
+                      className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 hover:underline underline-offset-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+                    >
+                      {showAllDue ? ASSIGNMENT_TEXT.showFewer : `Show all (${dueCount})`}
+                    </button>
+                  )}
+                </>
+              )}
+            </section>
+          )}
           {shownTotal === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 text-sm text-slate-300 space-y-1">
               {groups.length > 0 ? (
@@ -213,7 +320,7 @@ export const ResponsibilitiesView: React.FC = () => {
               ) : (
                 <>
                   <p>{isTeamView ? 'Nothing is assigned to this team yet.' : 'Nothing is assigned to you yet.'}</p>
-                  {canEdit && <p className="text-xs text-slate-400">Assign owners from a control, an objective or an SSP section.</p>}
+                  {canEdit && <p className="text-xs text-slate-400">Assign owners from a control, an objective, an SSP section or a tool, and reviewers from an SSP section or a register.</p>}
                 </>
               )}
             </div>
@@ -237,6 +344,7 @@ export const ResponsibilitiesView: React.FC = () => {
                         {byKind[k].map((item) => {
                           const text = rowText(program.frameworkId, item);
                           const StatusIcon = item.status ? STATUS_ICON[item.status] ?? Circle : null;
+                          const nextDue = responsibilityDueDates(item)[0];
                           return (
                             <li key={`${item.targetKind}|${item.targetId}|${item.duty}`}>
                               <button
@@ -246,8 +354,9 @@ export const ResponsibilitiesView: React.FC = () => {
                                 aria-describedby={program.archived ? archivedNoteId : undefined}
                                 className="w-full flex flex-wrap items-center gap-2 px-3 py-2 text-left rounded-lg hover:bg-slate-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
                               >
-                                <span className="font-mono text-xs font-bold text-cyan-400">{text.id}</span>
+                                {text.id && <span className="font-mono text-xs font-bold text-cyan-400">{text.id}</span>}
                                 <span className="text-xs text-slate-200 truncate">{text.title}</span>
+                                {nextDue && <DueTag due={dueTagText(nextDue, today)} className={TAG_CLASS} />}
                                 {item.status && StatusIcon && (
                                   <span className={`inline-flex items-center gap-1 ${TAG_CLASS} ${STATUS_CLASS[item.status] ?? STATUS_CLASS.NOT_STARTED}`}>
                                     <StatusIcon className="w-3 h-3" aria-hidden="true" />

@@ -13,19 +13,24 @@ import { roleShortLabel } from '../../data/roleView';
 import type { SspSectionReview } from '../../types/sspProfile';
 import type { TenantRole } from '../../types/tenant';
 
-/** The assigned reviewer's line, presentational: the picker and the advisory check. It never disables the sign-off button. */
-export const SspReviewerChipView: React.FC<{ control: AssignControlProps; check: { text: string; tone: 'none' | 'ok' | 'warn' } }> = ({ control, check }) => (
+/**
+ * The assigned reviewer's line, presentational. With `check`: the picker, the SSP sign-off check and the advisory; it never disables the sign-off button.
+ * Without it (a register, #364): the picker and `note` only.
+ */
+export const SspReviewerChipView: React.FC<{ control: AssignControlProps; check?: { text: string; tone: 'none' | 'ok' | 'warn' }; note?: string }> = ({ control, check, note }) => (
   <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-1.5">
     <AssignControl {...control} />
-    <p className={`text-xs flex items-start gap-1.5 ${check.tone === 'warn' ? 'text-amber-200' : check.tone === 'ok' ? 'text-emerald-200' : 'text-slate-400'}`}>
-      {check.tone === 'warn'
-        ? <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
-        : check.tone === 'ok'
-          ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-400" aria-hidden="true" />
-          : <Circle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-500" aria-hidden="true" />}
-      <span>{check.text}</span>
-    </p>
-    <p className="text-[11px] text-slate-500">{ASSIGNMENT_TEXT.advisory}</p>
+    {check && (
+      <p className={`text-xs flex items-start gap-1.5 ${check.tone === 'warn' ? 'text-amber-200' : check.tone === 'ok' ? 'text-emerald-200' : 'text-slate-400'}`}>
+        {check.tone === 'warn'
+          ? <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" aria-hidden="true" />
+          : check.tone === 'ok'
+            ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-400" aria-hidden="true" />
+            : <Circle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-500" aria-hidden="true" />}
+        <span>{check.text}</span>
+      </p>
+    )}
+    {check ? <p className="text-[11px] text-slate-500">{ASSIGNMENT_TEXT.advisory}</p> : note ? <p className="text-[11px] text-slate-400">{note}</p> : null}
   </div>
 );
 

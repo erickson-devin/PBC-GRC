@@ -1,12 +1,15 @@
 // What the assignment screens say and offer (#253): the assignee picker's options, the chip, the error texts, the bulk plan and the advisory reviewer
 // lines. An assignment is a label: nothing here grants or refuses a permission. Pure: no react, services or context, the time is injected, and no
-// message ever echoes a name, an id or a server value.
+// message ever echoes a name, an id or a server value. Register reviewers, tool owners and due dates (#364).
 
 import type { TeamMember } from '../../types/tenant';
-import { ASSIGNEE_KINDS, MAX_ASSIGNMENT_BATCH } from '../../types/assignments';
-import type { AssigneeKind, AssigneeRef, Assignment, AssignmentChange, Team } from '../../types/assignments';
+import { ASSIGNEE_KINDS, MAX_ASSIGNMENT_BATCH, REGISTER_IDS } from '../../types/assignments';
+import type { AssigneeKind, AssigneeRef, Assignment, AssignmentChange, RegisterId, ResponsibilityItem, Team } from '../../types/assignments';
 import type { ReviewerCheck } from './assignmentsView';
 import { assigneeStateText } from './assignmentsView';
+import { dueLabel } from './assignmentDueView';
+import type { DueSource } from './assignmentDueView';
+import { formatPoamDate } from '../dashboard/poamTarget';
 import { membershipExpired } from '../../utils/memberProfile';
 
 export const ASSIGNMENT_TEXT = {
@@ -20,6 +23,20 @@ export const ASSIGNMENT_TEXT = {
   owner: 'Owner',
   reviewer: 'Assigned reviewer',
   advisory: 'Advisory only: any Tenant Owner or Admin can sign off.',
+  notLoaded: 'Not loaded',
+  dueLabel: 'Due date (optional)',
+  dueNeedsAssignee: 'Choose someone to set a due date.',
+  registerReviewerNote: 'For the open program only: each program names its own reviewer. A label for follow-up; nothing is signed off here.',
+  dueWeekHeading: 'Due this week',
+  dueWeekHint: 'Overdue items, and items due today or in the next 6 days (UTC dates).',
+  dueWeekEmpty: 'Nothing is overdue or due in the next 7 days.',
+  overdueHeading: 'Overdue',
+  thisWeekHeading: 'Due in the next 7 days',
+  sortGroup: 'Sort items',
+  sortDefault: 'By kind',
+  sortDue: 'By due date',
+  sortedByDue: 'Sorted by due date, earliest first. Items without a date are last.',
+  showFewer: 'Show fewer',
 } as const;
 
 export interface AssigneeOption {
@@ -96,10 +113,46 @@ export function assigneeChip(a: Assignment | null, members: TeamMember[], teams:
   return { text: name, tag, tone: tag ? 'warn' : 'ok' };
 }
 
+/** The title of a register or tool row of My Responsibilities; null for the other kinds. A tool missing from a loaded register is "Removed tool". */
+export function registerOrToolRowText(
+  item: Pick<ResponsibilityItem, 'targetKind' | 'targetId'>,
+  toolNames: ReadonlyMap<string, string>,
+  toolsLoaded: boolean
+): { id: string; title: string; missing: boolean } | null {
+  if (item.targetKind === 'register') {
+    const known = (REGISTER_IDS as readonly string[]).includes(item.targetId);
+    return { id: '', title: known ? REGISTER_LABELS[item.targetId as RegisterId] : 'Register', missing: !known };
+  }
+  if (item.targetKind === 'tool') {
+    const name = toolNames.get(item.targetId);
+    if (name) return { id: '', title: name, missing: false };
+    return toolsLoaded ? { id: '', title: 'Removed tool', missing: true } : { id: '', title: 'Tool', missing: false };
+  }
+  return null;
+}
+
+const DUE_SOURCE_PREFIX: Record<DueSource, string> = { assignment: '', poam_completion: 'POA&M completion', poam_milestone: 'POA&M milestone' };
+
+/** The due tag of a row: dueLabel, prefixed with where a POA&M date came from. */
+export function dueTagText(d: { date: string; source: DueSource }, today: string): { text: string; tone: 'none' | 'soon' | 'late' } {
+  const l = dueLabel(d.date, today);
+  if (!l.text || d.source === 'assignment') return l;
+  return { text: `${DUE_SOURCE_PREFIX[d.source]}: ${l.text}`, tone: l.tone };
+}
+
+/** The polite announcement of a due-date change after a save; '' when it did not change. */
+export function dueChangeText(before: string | null, after: string | null): string {
+  if ((before ?? null) === (after ?? null)) return '';
+  return after ? `Due date set to ${formatPoamDate(after)}.` : 'Due date cleared.';
+}
+
 interface ErrorLike {
   status?: unknown;
   reason?: unknown;
 }
+
+/** The registers that can name a reviewer, as a person reads them. */
+export const REGISTER_LABELS: Record<RegisterId, string> = { tools: 'Tools and services register', documents: 'Document register', data_inventory: 'Data inventory' };
 
 /** What to tell the person when a save or a team action failed. Chosen by the server's reason, never from its text: nothing a person typed is shown back. */
 export function assignmentErrorMessage(err: unknown): string {
@@ -108,7 +161,8 @@ export function assignmentErrorMessage(err: unknown): string {
     case 'stale_write': return 'Someone else changed this assignment. The current assignee is shown; choose again if needed.';
     case 'assignee_not_member': return 'That person is not a current member of this organization.';
     case 'target_not_in_program': return 'That item is not part of this program.';
-    case 'reviewer_only_for_sections': return 'A reviewer can only be assigned to an SSP section that is signed off.';
+    case 'reviewer_only_for_sections': return 'A reviewer can only be named for a signed-off SSP section or a register.';
+    case 'duty_not_for_target': return 'That duty does not apply to this item.';
     case 'team_not_found': return 'That team was removed.';
     case 'teams_not_available': return 'Teams are not available yet.';
     case 'limit': return 'This program has reached its assignment limit.';

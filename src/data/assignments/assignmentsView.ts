@@ -54,6 +54,8 @@ export function reviewerCheck(assignment: Assignment | null, latest: SspSectionR
 /** Still to do: a control or objective not decided (Met, Not met or not applicable), a section not reviewed (an owned section has no status and stays open). */
 export function responsibilityIsOpen(i: ResponsibilityItem): boolean {
   if (i.targetKind === 'ssp_section') return i.reviewed !== true;
+  // A register's reviewer duty and a tool's owner duty are standing: they stay on the list.
+  if (i.targetKind === 'register' || i.targetKind === 'tool') return true;
   return i.status !== 'MET' && i.status !== 'NOT_MET' && i.status !== 'NOT_APPLICABLE';
 }
 
@@ -62,8 +64,8 @@ export function groupResponsibilities(r: ResponsibilitiesResponse): { programId:
   return r.programs
     .filter((p) => p.items.length > 0)
     .map((p) => {
-      const byKind: Record<AssignmentTargetKind, ResponsibilityItem[]> = { control: [], objective: [], ssp_section: [] };
-      for (const item of p.items) byKind[item.targetKind].push(item);
+      const byKind: Record<AssignmentTargetKind, ResponsibilityItem[]> = { control: [], objective: [], ssp_section: [], register: [], tool: [] };
+      for (const item of p.items) byKind[item.targetKind]?.push(item);
       return { programId: p.programId, name: p.name, byKind, openCount: p.items.filter(responsibilityIsOpen).length };
     });
 }

@@ -1043,6 +1043,11 @@ console.log('\n--- SPRS goal, teams and assignments (programs.sprs_goal, tenant_
     JSON.stringify(RLS_TENANT_TABLES.slice(-13, -10).map((r) => r.table)) === JSON.stringify(TEAM_TENANT_TABLES) && RLS_PROGRAM_TABLES[RLS_PROGRAM_TABLES.length - 11] === 'program_assignments',
     'TEAM-D7: the three tables sit in creation order in RLS_TENANT_TABLES and program_assignments in RLS_PROGRAM_TABLES, followed only by the two framework copy tables of #255, the three device lifecycle tables of #245 and the three SSP record tables'
   );
+  const dueAdd = TABLES_SQL.indexOf('ALTER TABLE program_assignments ADD COLUMN IF NOT EXISTS due_on DATE;');
+  assert(
+    dueAdd > assignAt && assignAt >= 0 && !assignBlock.includes('due_on'),
+    'TEAM-D8: the optional due date is added to program_assignments after the CREATE TABLE (so the table block is unchanged and an older image ignores it)'
+  );
 }
 
 console.log('\n--- Copy from Rev. 2 (program_framework_copy_items, program_framework_copy_runs; #255) ---');

@@ -850,7 +850,7 @@ export const ApiClient = {
     return data.assignments as Assignment[];
   },
 
-  /** PUT /api/v1/assignments (write roles): one to 500 changes, all or nothing. 409 stale_write names the item (`index`) that changed under the caller. */
+  /** PUT /api/v1/assignments (write roles): one to 500 changes, all or nothing; an item may carry `dueOn` (a date sets it, null clears it, left out keeps it). 409 stale_write names the item (`index`) that changed under the caller. */
   async putAssignments(tenantId: string, items: AssignmentChange[], programId?: string | null): Promise<{ assignments: Assignment[]; changed: number }> {
     const data = await authedJson<{ assignments?: unknown; changed?: unknown }>('PUT', '/assignments', { tenantId, programId, body: { items } });
     if (!Array.isArray(data?.assignments) || typeof data.changed !== 'number') throw new ApiError(502, 'The server returned an unexpected response.');

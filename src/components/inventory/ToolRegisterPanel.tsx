@@ -23,6 +23,7 @@ import { usePendingFocus, findByDataId, scrollAndFocus, PENDING_FOCUS_MISSED } f
 import { useToolRegister } from '../../hooks/useToolRegister';
 import { useVendorRegister } from '../../hooks/useVendorRegister';
 import { useProgramInventory } from '../../hooks/useProgramInventory';
+import { invalidateAssignments, useAssignments } from '../../hooks/useAssignments';
 import { useToolMemberships } from '../../hooks/useToolMemberships';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { effectiveStackProfile } from '../../data/effectiveStackProfile';
@@ -78,6 +79,9 @@ import { toolRegisterCsv } from '../../data/reports/inventoryRegisterCsv';
 import type { InventoryTool, ToolInput, ToolUsage } from '../../types/inventory';
 import type { CmmcAssetCategory } from '../../types/telemetry';
 import { ErrorNotice } from '../common/ErrorNotice';
+import { ToolOwner } from '../assignments/AssignControl';
+import { RegisterReviewerChip } from '../assignments/RegisterReviewerChip';
+import { ASSIGNMENT_TEXT } from '../../data/assignments/assignmentsUiView';
 import { downloadCsv } from './downloadCsv';
 import { ToolDialog } from './ToolDialog';
 import { ToolControlsEditor } from './ToolControlsEditor';
@@ -131,6 +135,9 @@ export const ToolRegisterPanel: React.FC = () => {
   const [view, setView] = useState<View>('register');
   const reg = useToolRegister();
   const inv = useProgramInventory();
+  const assignments = useAssignments();
+  // Tools are shared by the organization; the accountable owner belongs to the open program
+  const ownersShown = reg.supported && assignments.supported && Boolean(activeProgram) && assignments.status !== 'no_program';
   const vendors = useVendorRegister();
   const costsOn = reg.showCost && costVisible(reg.tools);
   const members = useToolMemberships({ enabled: view === 'costs' && costsOn });
@@ -299,6 +306,8 @@ export const ToolRegisterPanel: React.FC = () => {
     setActionError(null);
     try {
       await reg.remove(t.id);
+      // The server removed the tool's owner in every program: every loaded program's assignments are out of date
+      invalidateAssignments(tenantId);
       setPendingDelete(null);
       showNotification('Tool removed.');
       searchRef.current?.focus();
@@ -446,7 +455,7 @@ export const ToolRegisterPanel: React.FC = () => {
 
   // ---- Render helpers ----
 
-  const columns = registerColumns({ showCost: reg.showCost, programParts: programReady, canEdit });
+  const columns = registerColumns({ showCost: reg.showCost, programParts: programReady, canEdit, owners: ownersShown });
   const headerLabel: Record<string, string> = {
     tool: 'Tool or service',
     deployment: 'Deployment',
@@ -457,6 +466,7 @@ export const ToolRegisterPanel: React.FC = () => {
     recovery: 'Recovery',
     controls: `Controls in ${programName}`,
     boundary: `In ${programName}`,
+    accountable: `Accountable in ${programName}`,
     cost: 'Annual cost',
     renewal: 'Renewal',
     actions: 'Actions',
@@ -547,6 +557,12 @@ export const ToolRegisterPanel: React.FC = () => {
           </td>
         );
       }
+      case 'accountable':
+        return (
+          <td key={col} className="py-3 px-3 min-w-[12rem]">
+            <ToolOwner toolId={t.id} label={t.name} />
+          </td>
+        );
       case 'boundary':
         return (
           <td key={col} className="py-3 px-3">
@@ -665,6 +681,11 @@ export const ToolRegisterPanel: React.FC = () => {
               )}
             </div>
             <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">{INVENTORY_UI_TEXT.panelIntro}</p>
+            {ownersShown && (
+              <div className="mt-3 max-w-md">
+                <RegisterReviewerChip registerId="tools" />
+              </div>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -732,6 +753,12 @@ export const ToolRegisterPanel: React.FC = () => {
             <div className="flex items-center justify-between gap-3">
               <ErrorNotice message={INVENTORY_UI_TEXT.loadFailed} className="flex-1" />
               <button type="button" onClick={() => void reg.reload()} className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">Retry</button>
+            </div>
+          )}
+          {ownersShown && assignments.status === 'error' && (
+            <div className="flex items-center justify-between gap-3">
+              <ErrorNotice message={ASSIGNMENT_TEXT.loadFailed} className="flex-1" />
+              <button type="button" onClick={() => void assignments.reload()} className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700">Retry</button>
             </div>
           )}
           {partsMessage && (

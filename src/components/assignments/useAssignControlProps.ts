@@ -2,7 +2,9 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTenant } from '../../context/TenantContext';
 import { assignmentKey, useAssignments } from '../../hooks/useAssignments';
 import { useTeams } from '../../hooks/useTeams';
-import { ASSIGNMENT_TEXT, assigneeChip, assigneeOptions, assignmentErrorMessage } from '../../data/assignments/assignmentsUiView';
+import { ASSIGNMENT_TEXT, assigneeChip, assigneeOptions, assignmentErrorMessage, encodeAssignee } from '../../data/assignments/assignmentsUiView';
+import { dueDateChange, dueLabel } from '../../data/assignments/assignmentDueView';
+import { utcToday } from '../../utils/memberProfile';
 import type { AssigneeRef, AssignmentDuty, AssignmentTargetKind } from '../../types/assignments';
 import type { TeamMember } from '../../types/tenant';
 import type { AssignControlProps } from './AssignControl';
@@ -36,20 +38,34 @@ export function useAssignControlProps(targetKind: AssignmentTargetKind, targetId
           : null;
 
   const current = assignment?.assignee ?? null;
+  // The day is read here and handed to the pure label; UTC like every due date
+  const today = utcToday(Date.now());
+  const dueOn = assignment?.dueOn ?? null;
+  const due = useMemo(() => (dueOn ? dueLabel(dueOn, today) : null), [dueOn, today]);
   // The time is read when the member list or assignment changes: only used to mark an access date that has passed
   const options = useMemo(() => assigneeOptions(members, teams, Date.now(), current), [members, teams, current]);
   const chip = useMemo(
-    () => (assignments.status === 'loading' ? { text: ASSIGNMENT_TEXT.loading, tag: null, tone: 'none' as const } : assigneeChip(assignment, members, teams)),
+    () =>
+      assignments.status === 'loading'
+        ? { text: ASSIGNMENT_TEXT.loading, tag: null, tone: 'none' as const }
+        : assignments.status === 'error' && !assignment
+          ? { text: ASSIGNMENT_TEXT.notLoaded, tag: null, tone: 'warn' as const }
+          : assigneeChip(assignment, members, teams),
     [assignments.status, assignment, members, teams]
   );
 
   const { save } = assignments;
   const onSave = useCallback(
-    async (next: AssigneeRef | null): Promise<boolean> => {
+    async (next: AssigneeRef | null, nextDue: string | null): Promise<boolean> => {
       setBusy(true);
       setError(null);
       try {
-        await save([{ targetKind, targetId, duty, assignee: next, expectedAssignee: current }]);
+        const sameAssignee = assignment !== null && next !== null && encodeAssignee(next) === encodeAssignee(assignment.assignee);
+        await save([
+          sameAssignee && assignment
+            ? dueDateChange(assignment, nextDue)
+            : { targetKind, targetId, duty, assignee: next, expectedAssignee: current, ...(next ? { dueOn: nextDue } : {}) },
+        ]);
         return true;
       } catch (err: unknown) {
         setError(assignmentErrorMessage(err));
@@ -58,8 +74,8 @@ export function useAssignControlProps(targetKind: AssignmentTargetKind, targetId
         setBusy(false);
       }
     },
-    [save, targetKind, targetId, duty, current]
+    [save, targetKind, targetId, duty, current, assignment]
   );
 
-  return { duty, targetLabel, assignment, options, chip, canAssign, lockedReason, busy, error, onSave };
+  return { duty, targetLabel, assignment, options, chip, due, canAssign, lockedReason, busy, error, onSave };
 }

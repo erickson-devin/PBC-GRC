@@ -10,7 +10,10 @@ import {
   bulkAssignPlan,
   bulkConfirmText,
   decodeAssignee,
+  dueChangeText,
+  dueTagText,
   encodeAssignee,
+  registerOrToolRowText,
   reviewerCheckText,
   teamErrorMessage,
 } from '../src/data/assignments/assignmentsUiView';
@@ -42,7 +45,7 @@ const NOW = Date.parse('2026-11-20T12:00:00Z');
 const member = (over: Partial<TeamMember>): TeamMember => ({ id: 'm', tenantId: 't', email: 'x@example.com', name: '', role: 'TENANT_ADMIN', status: 'ACTIVE', userId: 'u', ...over });
 const team = (id: string, name: string, memberIds: string[] = []): Team => ({ id, name, description: '', memberIds, createdAt: '', updatedAt: '', updatedBy: null });
 const owned = (controlId: string, kind: 'user' | 'team', id: string): Assignment => ({
-  targetKind: 'control', targetId: controlId, duty: 'owner', assignee: { kind, id }, assigneeState: 'active', assignedAt: '', assignedBy: null,
+  targetKind: 'control', targetId: controlId, duty: 'owner', assignee: { kind, id }, assigneeState: 'active', assignedAt: '', assignedBy: null, dueOn: null,
 });
 
 console.log('\n--- AU1: assigneeOptions ---');
@@ -90,7 +93,8 @@ console.log('\n--- AU3: assignmentErrorMessage / teamErrorMessage ---');
     ['stale_write', 'Someone else changed this assignment. The current assignee is shown; choose again if needed.'],
     ['assignee_not_member', 'That person is not a current member of this organization.'],
     ['target_not_in_program', 'That item is not part of this program.'],
-    ['reviewer_only_for_sections', 'A reviewer can only be assigned to an SSP section that is signed off.'],
+    ['reviewer_only_for_sections', 'A reviewer can only be named for a signed-off SSP section or a register.'],
+    ['duty_not_for_target', 'That duty does not apply to this item.'],
     ['team_not_found', 'That team was removed.'],
     ['teams_not_available', 'Teams are not available yet.'],
     ['limit', 'This program has reached its assignment limit.'],
@@ -165,6 +169,20 @@ console.log('\n--- AU6: AssignControl markup ---');
   assert(gone.text === 'Former member' && gone.tag === 'No longer a member' && gone.tone === 'warn', 'AU6 chip of a former member', gone);
   const exp = assigneeChip({ ...owned('x', 'user', 'u1'), assigneeState: 'membership_expired' }, [member({ userId: 'u1', name: 'Amy' })], []);
   assert(exp.text === 'Amy' && exp.tag === 'Access expired' && exp.tone === 'warn', 'AU6 chip of an expired member', exp);
+  const due = renderToStaticMarkup(React.createElement(AssignControl, { ...base, due: { text: 'Overdue by 2 days', tone: 'late' } }));
+  assert(due.includes('Overdue by 2 days'), 'AU6 a due label is shown as text', due);
+  const noDue = renderToStaticMarkup(React.createElement(AssignControl, { ...base, due: { text: '', tone: 'none' } }));
+  assert(!/Due|Overdue/.test(noDue), 'AU6 an empty due label renders nothing', noDue);
+  const hidden = renderToStaticMarkup(React.createElement(AssignControl, { ...base, hideLabel: true }));
+  assert(/<span[^>]*class="sr-only"[^>]*>Owner<\/span>/.test(hidden), 'AU6 hideLabel keeps the duty name for screen readers', hidden);
+  const hookSrc = read('src', 'components', 'assignments', 'useAssignControlProps.ts');
+  assert(hookSrc.includes('utcToday(Date.now())') && hookSrc.includes('ASSIGNMENT_TEXT.notLoaded') && hookSrc.includes('dueDateChange(assignment, nextDue)'), 'AU6 the hook reads the day, says "Not loaded" on a failed load and changes only the date for the same assignee');
+  const ctrlSrc = read('src', 'components', 'assignments', 'AssignControl.tsx');
+  assert(
+    ctrlSrc.includes('type="date"') && ctrlSrc.includes('htmlFor={dueId}') && ctrlSrc.includes("disabled={draft === ''}") && ctrlSrc.includes('ASSIGNMENT_TEXT.dueLabel') &&
+      (ctrlSrc.match(/onKeyDown=\{onEscape\}/g) ?? []).length === 2 && ctrlSrc.includes('export const ToolOwner') && ctrlSrc.includes('compact hideLabel'),
+    'AU6 the date input is labelled, needs an assignee, shares Escape with the picker, and ToolOwner is a compact cell'
+  );
   const tm = assigneeChip(owned('x', 'team', 't1'), [], [team('t1', 'Ops')]);
   assert(tm.text === 'Ops (team)' && tm.tone === 'ok', 'AU6 chip of a team', tm);
   const rm = assigneeChip({ ...owned('x', 'team', 't9'), assigneeState: 'team_removed' }, [], []);
@@ -190,6 +208,8 @@ console.log('\n--- AU7: the reviewer chip ---');
     assert(html.includes(want.replace(/'/g, '&#x27;')) || html.includes(want), `AU7 the chip view renders: ${want}`);
     assert(html.includes('Advisory only'), 'AU7 the chip view says it is advisory');
   }
+  const noted = renderToStaticMarkup(React.createElement(SspReviewerChipView, { control, note: ASSIGNMENT_TEXT.registerReviewerNote }));
+  assert(noted.includes('nothing is signed off here') && !noted.includes('Advisory only') && !noted.includes('signed off by'), 'AU7 without a check the view shows the note, no sign-off lines', noted);
   const cannot = texts[4][0];
   assert(cannot.tone === 'warn' && texts[2][0].tone === 'warn' && texts[1][0].tone === 'ok' && texts[0][0].tone === 'none' && texts[3][0].tone === 'none', 'AU7 tones');
   assert(!/disabled/.test(renderToStaticMarkup(React.createElement(SspReviewerChipView, { control, check: cannot }))), 'AU7 nothing in the chip view is disabled');
@@ -217,6 +237,11 @@ console.log('\n--- AU8: where the controls are mounted ---');
   assert(ctx.includes("| 'responsibilities'"), 'AU8 the tab id exists');
   assert(!scoped.includes("'responsibilities'"), 'AU8 the responsibilities tab is not program-scoped (it spans programs)');
   assert(matrix.includes('<BulkAssignDialog') && matrix.includes('Assign owner ({filteredControls.length})') && matrix.includes('canEdit && !activeProgram?.archived'), 'AU8 the matrix offers bulk assignment to write roles on a live program');
+  const docs = read('src', 'components', 'documents', 'DocumentRegisterPanel.tsx');
+  const tools = read('src', 'components', 'inventory', 'ToolRegisterPanel.tsx');
+  const dataInv = read('src', 'components', 'ssp', 'SspDataInventorySection.tsx');
+  assert(docs.includes('<RegisterReviewerChip registerId="documents" />') && tools.includes('<RegisterReviewerChip registerId="tools" />') && builder.includes('<RegisterReviewerChip registerId="data_inventory" />'), 'AU8 each register shows its reviewer');
+  assert(builder.includes("activeSection === 'data_inventory' && (") && !dataInv.includes('RegisterReviewerChip'), 'AU8 the data inventory reviewer sits in the SSP builder, not in the props-only section');
   assert(settings.includes('<TeamsSection />') && settings.includes("'teams'") && settings.includes('teamsSupported'), 'AU8 team settings has a Teams tab, for server-backed organizations only');
 }
 
@@ -228,6 +253,7 @@ console.log('\n--- AU9: source rules of the new files ---');
     ['src', 'components', 'assignments', 'useAssignControlProps.ts'],
     ['src', 'components', 'assignments', 'BulkAssignDialog.tsx'],
     ['src', 'components', 'assignments', 'ResponsibilitiesView.tsx'],
+    ['src', 'components', 'assignments', 'RegisterReviewerChip.tsx'],
     ['src', 'components', 'ssp', 'SspReviewerChip.tsx'],
     ['src', 'components', 'settings', 'TeamsSection.tsx'],
   ];
@@ -245,9 +271,47 @@ console.log('\n--- AU9: source rules of the new files ---');
   const resp = sources.find((s) => s.name === 'ResponsibilitiesView.tsx')!.src;
   assert(resp.includes('aria-disabled={program.archived || undefined}') && resp.includes('Archived: restore the program to open it.'), 'AU9 an archived program row cannot be opened and says why');
   assert(resp.includes('aria-label="Whose responsibilities"') && resp.includes('teams.length > 0'), 'AU9 the team toggle appears once a team exists');
+  assert(
+    resp.includes('dueThisWeek(data, today)') && resp.includes('sortResponsibilitiesByDue(list)') && resp.includes('utcToday(Date.now())') && resp.includes('aria-pressed={order === o}') &&
+      resp.includes('aria-label={ASSIGNMENT_TEXT.sortGroup}') && resp.includes("requestFocus('tool', item.targetId, 'tools')") && resp.includes("openSspSection('data_inventory')") &&
+      resp.includes('useToolRegister({ enabled: hasToolRows })') && resp.includes('registerOrToolRowText(item, toolNames, toolsLoaded)') && resp.includes('aria-expanded={showAllDue}') &&
+      resp.includes('aria-disabled={e.archived || undefined}'),
+    'AU9 the due list, the sort toggle and the register and tool rows are wired as specified'
+  );
+  const chipSrc = sources.find((s) => s.name === 'RegisterReviewerChip.tsx')!.src;
+  assert(chipSrc.includes("if (!supported || status === 'no_program') return null;") && !chipSrc.includes('reviewerCheck'), 'AU9 the register chip shows nothing without a server or a program, and has no sign-off check');
   const teams = sources.find((s) => s.name === 'TeamsSection.tsx')!.src;
   assert(teams.includes('role="alertdialog"') && teams.includes('Delete team and assignments') && teams.includes('remove(t.id, assignments > 0)'), 'AU9 deleting a team that has assignments asks first and forces only then');
   assert(!/<option[^>]*>[^<]*u\.id|userId\}\s*<\/option>/.test(read('src', 'components', 'assignments', 'AssignControl.tsx')), 'AU9 the picker never prints a user id as text');
+}
+
+console.log('\n--- AU10: register and tool rows ---');
+{
+  const names = new Map([['t1', 'Splunk']]);
+  const row = (kind: 'register' | 'tool' | 'control', id: string, loaded = true) => registerOrToolRowText({ targetKind: kind, targetId: id }, names, loaded);
+  assert(JSON.stringify(row('register', 'tools')) === JSON.stringify({ id: '', title: 'Tools and services register', missing: false }), 'AU10 the tools register');
+  assert(row('register', 'documents')?.title === 'Document register' && row('register', 'data_inventory')?.title === 'Data inventory', 'AU10 the other registers');
+  assert(row('register', 'vendors')?.title === 'Register' && row('register', 'vendors')?.missing === true && row('register', '__proto__')?.title === 'Register', 'AU10 an unknown register is generic');
+  assert(row('tool', 't1')?.title === 'Splunk' && row('tool', 't1')?.missing === false, 'AU10 a known tool shows its name');
+  assert(row('tool', 't2')?.title === 'Removed tool' && row('tool', 't2')?.missing === true, 'AU10 a tool missing from a loaded register is removed');
+  assert(row('tool', 't2', false)?.title === 'Tool' && row('tool', 't2', false)?.missing === false, 'AU10 a tool is not called removed before the register loads');
+  assert(row('control', 'x') === null, 'AU10 other kinds are not handled here');
+}
+
+console.log('\n--- AU11: due tags ---');
+{
+  const today = '2027-01-04';
+  assert(JSON.stringify(dueTagText({ date: '2027-01-05', source: 'poam_milestone' }, today)) === JSON.stringify({ text: 'POA&M milestone: Due tomorrow', tone: 'soon' }), 'AU11 a milestone says where the date came from');
+  assert(JSON.stringify(dueTagText({ date: '2027-01-03', source: 'assignment' }, today)) === JSON.stringify({ text: 'Overdue by 1 day', tone: 'late' }), 'AU11 an assignment date has no prefix');
+  assert(JSON.stringify(dueTagText({ date: '2027-02-01', source: 'poam_completion' }, today)) === JSON.stringify({ text: 'POA&M completion: Due 1 Feb 2027', tone: 'none' }), 'AU11 a far completion date');
+  assert(JSON.stringify(dueTagText({ date: 'x', source: 'poam_milestone' }, today)) === JSON.stringify({ text: '', tone: 'none' }), 'AU11 a malformed date gives nothing');
+}
+
+console.log('\n--- AU12: due change announcement ---');
+{
+  assert(dueChangeText(null, null) === '' && dueChangeText('2027-01-04', '2027-01-04') === '', 'AU12 no change, no announcement');
+  assert(dueChangeText(null, '2027-02-01') === 'Due date set to 1 Feb 2027.', 'AU12 set');
+  assert(dueChangeText('2027-01-04', null) === 'Due date cleared.', 'AU12 cleared');
 }
 
 console.log('\n================================================================');

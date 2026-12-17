@@ -1,12 +1,17 @@
 /**
- * Teams and responsibilities (#253). An assignment is a LABEL: it names who is responsible for a control, an objective or an SSP section and never
- * grants a permission (nothing reads it to allow an action). Names of teams may be sensitive: they are never logged and history events hold digests.
+ * Teams and responsibilities (#253). An assignment is a LABEL: it names who is responsible for a control, an objective, an SSP section, a register
+ * (its reviewer) or a tool (its owner), with an optional due date (#364), and never grants a permission (nothing reads it to allow an action).
+ * Names of teams may be sensitive: they are never logged and history events hold digests.
  */
 
-export const ASSIGNMENT_TARGET_KINDS = ['control', 'objective', 'ssp_section'] as const;
+export const ASSIGNMENT_TARGET_KINDS = ['control', 'objective', 'ssp_section', 'register', 'tool'] as const;
 export type AssignmentTargetKind = (typeof ASSIGNMENT_TARGET_KINDS)[number];
 
-/** `reviewer` applies to a signable SSP section only (and is advisory: the sign-off records whoever signs). */
+/** The registers that can name a reviewer (target ids of kind `register`). */
+export const REGISTER_IDS = ['tools', 'documents', 'data_inventory'] as const;
+export type RegisterId = (typeof REGISTER_IDS)[number];
+
+/** `reviewer` applies to a signable SSP section or a register only (`owner` applies to a tool); on a section it is advisory: the sign-off records whoever signs. */
 export const ASSIGNMENT_DUTIES = ['owner', 'reviewer'] as const;
 export type AssignmentDuty = (typeof ASSIGNMENT_DUTIES)[number];
 
@@ -37,6 +42,8 @@ export interface Assignment {
   assigneeState: AssigneeState;
   assignedAt: string;
   assignedBy: string | null;
+  /** The optional due date, YYYY-MM-DD. */
+  dueOn: string | null;
 }
 
 /** One requested change. `assignee: null` unassigns; `expectedAssignee` is what the caller saw (null: nobody), so a stale write is refused. */
@@ -46,6 +53,8 @@ export interface AssignmentChange {
   duty: AssignmentDuty;
   assignee: AssigneeRef | null;
   expectedAssignee: AssigneeRef | null;
+  /** undefined keeps the stored date, null clears it, a date sets it (only with an assignee). */
+  dueOn?: string | null;
 }
 
 export interface Team {
@@ -68,6 +77,10 @@ export interface ResponsibilityItem {
   status: string | null;
   /** The reviewer duty on an SSP section: the newest sign-off is current. null otherwise. */
   reviewed: boolean | null;
+  /** The assignment's due date (YYYY-MM-DD), or null. */
+  dueOn: string | null;
+  /** Dates of the control's POA&M (an owner item whose status is not MET): the scheduled completion and the target dates of the milestones not completed. Never a description. */
+  poamDates: { scheduledCompletion: string | null; milestoneDates: string[] } | null;
 }
 
 export interface ResponsibilitiesResponse {

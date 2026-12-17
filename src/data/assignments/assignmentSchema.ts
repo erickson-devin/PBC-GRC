@@ -6,12 +6,14 @@ import {
   ASSIGNMENT_DUTIES,
   ASSIGNMENT_TARGET_KINDS,
   MAX_ASSIGNMENT_BATCH,
+  REGISTER_IDS,
   TEAM_DESCRIPTION_MAX,
   TEAM_NAME_MAX,
   type AssigneeRef,
   type AssignmentChange,
 } from '../../types/assignments';
 import { controlIdOfObjective } from '../../types/controlObjectives';
+import { isIsoDate } from '../inventory/inventorySchema';
 
 /** The control, section and objective id shapes the table accepts (an objective id carries its `[letter]`). */
 const TARGET_ID_PATTERN = /^[A-Za-z0-9.()_-]{1,64}(\[[a-z0-9]{1,16}\])?$/;
@@ -33,11 +35,11 @@ function parseRef(v: unknown): AssigneeRef | 'kind' | 'id' | 'shape' {
 
 export type AssignmentBatchValidation = { ok: true; items: AssignmentChange[] } | { ok: false; index: number | null; field: string };
 
-const KEYS = new Set(['targetKind', 'targetId', 'duty', 'assignee', 'expectedAssignee']);
+const KEYS = new Set(['targetKind', 'targetId', 'duty', 'assignee', 'expectedAssignee', 'dueOn']);
 
 /**
  * A body `{items: AssignmentChange[]}` of 1 to MAX_ASSIGNMENT_BATCH changes. `assignee: null` unassigns; `expectedAssignee` is required (null: nobody was
- * assigned). The same target and duty twice in one batch is refused (field 'targetId'). Failure: the item index (null for the body) and the field.
+ * assigned). `dueOn` is optional (a calendar date, or null to clear it) and only goes with an assignee. The same target and duty twice in one batch is refused (field 'targetId'). Failure: the item index (null for the body) and the field.
  */
 export function validateAssignmentBatch(body: unknown): AssignmentBatchValidation {
   if (!isRecord(body) || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > MAX_ASSIGNMENT_BATCH) return { ok: false, index: null, field: 'items' };
@@ -67,24 +69,29 @@ export function validateAssignmentBatch(body: unknown): AssignmentBatchValidatio
       if (typeof r === 'string') return bad('expectedAssignee');
       expected = r;
     }
+    if (it.dueOn !== undefined && it.dueOn !== null && !isIsoDate(it.dueOn)) return bad('dueOn');
+    if (it.dueOn !== undefined && it.dueOn !== null && assignee === null) return bad('dueOn');
     const key = `${it.targetKind}|${it.targetId}|${it.duty}`;
     if (seen.has(key)) return bad('targetId');
     seen.add(key);
-    items.push({ targetKind: it.targetKind as AssignmentChange['targetKind'], targetId: it.targetId, duty: it.duty as AssignmentChange['duty'], assignee, expectedAssignee: expected });
+    items.push({ targetKind: it.targetKind as AssignmentChange['targetKind'], targetId: it.targetId, duty: it.duty as AssignmentChange['duty'], assignee, expectedAssignee: expected, ...(it.dueOn !== undefined ? { dueOn: it.dueOn } : {}) });
   }
   return { ok: true, items };
 }
 
-export type AssignmentTargetProblem = null | 'target_not_in_program' | 'reviewer_only_for_sections';
+export type AssignmentTargetProblem = null | 'target_not_in_program' | 'reviewer_only_for_sections' | 'duty_not_for_target';
 
 /**
- * Whether the target exists in the program and the duty fits it. The reviewer duty is for the signable SSP sections only. `catalogIds` are the
- * program's control ids, `sectionIds` every SSP section id, `signableIds` the ones a person can sign off.
+ * Whether the target exists in the program and the duty fits it. The reviewer duty is for the signable SSP sections and the registers only; a tool takes
+ * the owner duty only. `catalogIds` are the program's control ids, `sectionIds` every SSP section id, `signableIds` the ones a person can sign off,
+ * `toolIds` the tenant's tools.
  */
 export function targetProblem(
   c: Pick<AssignmentChange, 'targetKind' | 'targetId' | 'duty'>,
-  ctx: { catalogIds: ReadonlySet<string>; sectionIds: readonly string[]; signableIds: readonly string[] }
+  ctx: { catalogIds: ReadonlySet<string>; sectionIds: readonly string[]; signableIds: readonly string[]; toolIds: ReadonlySet<string> }
 ): AssignmentTargetProblem {
+  if (c.targetKind === 'register') return !(REGISTER_IDS as readonly string[]).includes(c.targetId) ? 'target_not_in_program' : c.duty === 'reviewer' ? null : 'duty_not_for_target';
+  if (c.targetKind === 'tool') return c.duty !== 'owner' ? 'duty_not_for_target' : ctx.toolIds.has(c.targetId) ? null : 'target_not_in_program';
   if (c.duty === 'reviewer' && !(c.targetKind === 'ssp_section' && ctx.signableIds.includes(c.targetId))) return 'reviewer_only_for_sections';
   if (c.targetKind === 'control') return ctx.catalogIds.has(c.targetId) ? null : 'target_not_in_program';
   if (c.targetKind === 'objective') {

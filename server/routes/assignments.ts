@@ -11,26 +11,34 @@ import {
 import { isCurrentMember, loadAssigneeContext, programResponsibilities, teamsOfUser, toAssignments } from '../assignments/assignmentsService';
 import type { InventoryActor } from '../inventory/events';
 import { requireWriteRole } from '../middleware/roleGuard';
+import { listTools } from '../inventory/registerStore';
 import { programCatalogIds } from '../programs';
 import { SSP_SECTIONS, SSP_SIGNABLE_SECTION_IDS } from '../../src/data/ssp/sspSections';
 import { targetProblem, validateAssignmentBatch } from '../../src/data/assignments/assignmentSchema';
 import { errorMessage } from '../../src/utils/errors';
 
 /**
- * Assignments of a program (#253): who is responsible for a control, an objective or an SSP section. Mounted at /api/v1/assignments after authMiddleware and
+ * Assignments of a program (#253, #364): who is responsible for a control, an objective or an SSP section, who reviews a register, who owns a tool, each with
+ * an optional due date. Mounted at /api/v1/assignments after authMiddleware and
  * programContext (the program comes from x-program-id; an archived program answers 409 program_archived to writes).
  *
  *   GET  /        { assignments, limit }                                  any member
- *   PUT  /        { items: [{ targetKind, targetId, duty, assignee, expectedAssignee }] } (1 to 500, all or nothing) -> { assignments, changed }
+ *   PUT  /        { items: [{ targetKind, targetId, duty, assignee, expectedAssignee, dueOn? }] } (1 to 500, all or nothing) -> { assignments, changed }
  *   GET  /mine    { items }: the caller's responsibilities in this program (directly and through teams)
  *
  * An assignment is a LABEL and grants nothing: VIEWER and ASSESSOR stay strictly read-only (requireWriteRole), an assignee never gets a permission, and the
  * reviewer duty is advisory (the sign-off route is unchanged). Errors name an item index and a field, never a value; the logs carry ids and counts only.
- *   400 invalid { index, field } | target_not_in_program { index } | reviewer_only_for_sections { index } | assignee_not_member { index };
+ *   400 invalid { index, field } | target_not_in_program { index } | reviewer_only_for_sections { index } | duty_not_for_target { index } | assignee_not_member { index };
  *   404 team_not_found { index }; 409 stale_write { index, current }; 429 limit.
  */
 const router = Router();
 router.use(requireWriteRole);
+
+const TARGET_PROBLEM_TEXT = {
+  target_not_in_program: 'The target is not part of this program',
+  reviewer_only_for_sections: 'The reviewer duty is for the signable SSP sections and the registers only',
+  duty_not_for_target: 'This duty does not apply to that kind of item',
+} as const;
 
 const scopeOf = (req: Request): ProgramScope => ({ tenantId: req.tenantId!, programId: req.programId! });
 const actorOf = (req: Request): InventoryActor => ({
@@ -75,7 +83,8 @@ router.put('/', async (req: Request, res: Response): Promise<void> => {
     return;
   }
   try {
-    const catalog = { catalogIds: programCatalogIds(req.program!), sectionIds: SSP_SECTIONS.map((s) => s.id) as readonly string[], signableIds: SSP_SIGNABLE_SECTION_IDS as readonly string[] };
+    const toolIds = parsed.items.some((i) => i.targetKind === 'tool') ? new Set((await listTools(req.tenantId!)).map((t) => t.id)) : new Set<string>();
+    const catalog = { catalogIds: programCatalogIds(req.program!), sectionIds: SSP_SECTIONS.map((s) => s.id) as readonly string[], signableIds: SSP_SIGNABLE_SECTION_IDS as readonly string[], toolIds };
     const ctx = await loadAssigneeContext(req.tenantId!);
     const nowMs = membershipNowMs();
     // every item is checked before anything is written (all or nothing)
@@ -83,7 +92,7 @@ router.put('/', async (req: Request, res: Response): Promise<void> => {
       const item = parsed.items[index];
       const problem = targetProblem(item, catalog);
       if (problem) {
-        res.status(400).json({ error: problem === 'target_not_in_program' ? 'The target is not part of this program' : 'The reviewer duty is for the signable SSP sections only', code: problem, index });
+        res.status(400).json({ error: TARGET_PROBLEM_TEXT[problem], code: problem, index });
         return;
       }
       if (item.assignee === null) continue;

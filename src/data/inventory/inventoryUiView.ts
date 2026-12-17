@@ -19,7 +19,7 @@ export const INVENTORY_UI_TEXT = {
   panelTitle: 'Tools and Services',
   dataInventoryButton: 'Data inventory',
   dataInventoryHint: '(opens SSP section 1.4, the information this program handles)',
-  panelIntro: 'The tools and services your system uses: what each does, where it runs, its CMMC asset category, user counts and the controls it supports. Shared by every program in this organization; boundary membership and control links belong to each program.',
+  panelIntro: 'The tools and services your system uses: what each does, where it runs, its CMMC asset category, user counts and the controls it supports. Shared by every program in this organization; boundary membership, control links and the accountable owner belong to each program.',
   unsupported: 'The Tools and Services register is kept on the server, so it needs a server-backed organization. This organization is stored only in this browser',
   unsupportedMoveHint: ': move it to the server from the notice above the asset inventory',
   readOnly: 'Read-only: only a Tenant Owner or Admin can change the Tools and Services register. Annual costs are shown to Tenant Owners and Admins only.',
@@ -207,11 +207,15 @@ export function triLabel(b: boolean | null): 'Yes' | 'No' | 'Not answered' {
   return b === null ? 'Not answered' : b ? 'Yes' : 'No';
 }
 
-/** The table's columns in order: the Controls and Boundary columns need the program, the cost column needs a write role, Actions needs one too. */
-export function registerColumns(a: { showCost: boolean; programParts: boolean; canEdit: boolean }): string[] {
+/**
+ * The table's columns in order: the Controls and Boundary columns need the program, the cost column needs a write role, Actions needs one too. The
+ * Accountable column needs a server-backed organization with an open program (assignments are per program).
+ */
+export function registerColumns(a: { showCost: boolean; programParts: boolean; canEdit: boolean; owners: boolean }): string[] {
   return [
     'tool', 'deployment', 'category', 'fedramp', 'crm', 'users', 'recovery',
     ...(a.programParts ? ['controls', 'boundary'] : []),
+    ...(a.owners ? ['accountable'] : []),
     ...(a.showCost ? ['cost'] : []),
     'renewal',
     ...(a.canEdit ? ['actions'] : []),
@@ -262,6 +266,7 @@ export function removeToolConfirmText(u: { programs: number; controlLinks: numbe
   } else {
     text = `Remove this tool from the register? In ${u.programs} ${plural(u.programs, 'program', 'programs')} it has ${u.controlLinks} control ${plural(u.controlLinks, 'link', 'links')} and ${u.cuiLinks} CUI category ${plural(u.cuiLinks, 'assignment', 'assignments')}; they are removed too.`;
   }
+  text += ' Any accountable owner it has in a program is removed too.';
   return ranked ? `${text} It also leaves the recovery order.` : text;
 }
 

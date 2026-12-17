@@ -67,6 +67,7 @@ import { SspSectionNav } from './SspSectionNav';
 import { SspSectionReview } from './SspSectionReview';
 import { SspReviewerChip } from './SspReviewerChip';
 import { SectionOwner } from '../assignments/AssignControl';
+import { RegisterReviewerChip } from '../assignments/RegisterReviewerChip';
 import { SspSystemDetailsSection } from './SspSystemDetailsSection';
 import { SspDataInventorySection } from './SspDataInventorySection';
 import { SspDocumentsSection } from './SspDocumentsSection';
@@ -498,6 +499,11 @@ export const SSPBuilder: React.FC = () => {
                 {def.title}
               </h3>
               {serverBacked && <SectionOwner sectionId={activeSection} label={def.title} />}
+              {serverBacked && activeSection === 'data_inventory' && (
+                <div className="max-w-md">
+                  <RegisterReviewerChip registerId="data_inventory" />
+                </div>
+              )}
 
               {activeSection === 'identification' && (
                 <SspIdentificationSection
