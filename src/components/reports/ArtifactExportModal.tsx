@@ -271,6 +271,8 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
   const [isExportingJson, setIsExportingJson] = useState<boolean>(false);
   const [jsonExportError, setJsonExportError] = useState<string | null>(null);
+  const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
+  const [docxExportError, setDocxExportError] = useState<string | null>(null);
   const sprsApplies = sprsAppliesTo(activeFramework);
   const emassHeadingId = useId();
 
@@ -382,6 +384,20 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
 
   const handlePrint = () => {
     triggerBrowserPrint(compiledDoc, diagramImagesForExport);
+  };
+
+  const handleDownloadDocx = async () => {
+    setDocxExportError(null);
+    setIsExportingDocx(true);
+    try {
+      const { downloadDocxDocument } = await import('../../data/reports/docxWriter');
+      await downloadDocxDocument(compiledDoc, diagramImagesForExport);
+    } catch {
+      // Fixed text only: the error is never shown or logged
+      setDocxExportError('The Word document could not be created, so nothing was downloaded. Try again; if it keeps failing, use Download Official Document or Print / Save PDF instead.');
+    } finally {
+      setIsExportingDocx(false);
+    }
   };
 
   const handleExportJson = async () => {
@@ -1306,6 +1322,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
         </div>
 
         <ErrorNotice message={jsonExportError} className="mx-5 mb-3 shrink-0" />
+        <ErrorNotice message={docxExportError} className="mx-5 mb-3 shrink-0" />
 
         {/* Export readiness (#151): advisory, never blocks an export, never echoes values */}
         <div role="status" data-testid="export-readiness"
@@ -1417,6 +1434,19 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
             >
               <Printer className="w-4 h-4 text-amber-400" />
               <span>Print / Save PDF</span>
+            </button>
+
+            {/* Download as an editable Word document */}
+            <button
+              type="button"
+              onClick={handleDownloadDocx}
+              disabled={isExportingDocx}
+              aria-busy={isExportingDocx || undefined}
+              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              title="Download an editable Word document (.docx)"
+            >
+              <FileText className="w-4 h-4 text-sky-400" aria-hidden="true" />
+              <span>{isExportingDocx ? 'Preparing Word…' : 'Download Word (.docx)'}</span>
             </button>
 
             {/* Download Official Document (HTML) */}

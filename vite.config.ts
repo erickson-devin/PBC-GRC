@@ -53,6 +53,9 @@ export default defineConfig({
             return 'vendor-ui';
           }
 
+          // The Word writer and its zip library load only when someone downloads a .docx
+          if (id.includes('/src/data/reports/docxWriter') || id.includes('node_modules/jszip/')) return 'docx-writer';
+
           // ── PDF / HTML report compilers & exporters ─────────────────────
           if (
             id.includes('/src/data/reports/') ||
