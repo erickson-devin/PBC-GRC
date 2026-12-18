@@ -24,6 +24,7 @@ import { FrameworkSwitcher } from './FrameworkSwitcher';
 import { UserProfileDropdown } from '../auth/UserProfileDropdown';
 import { WhatsNewPanel } from './WhatsNewPanel';
 import { GlobalSearch } from '../search/GlobalSearch';
+import { PageHelpButton } from './PageHelpButton';
 import { AnnouncementBanner } from './AnnouncementBanner';
 import { useWhatsNew } from '../../hooks/useWhatsNew';
 import { badgeText, whatsNewBadgeCount, whatsNewButtonLabel } from '../../data/whatsNewView';
@@ -256,6 +257,9 @@ export const Header: React.FC<HeaderProps> = () => {
                 <RotateCcw className="w-4 h-4" />
               </button>
             )}
+
+            {/* About this page (#368): offline help for the screen on show, loaded on first open */}
+            <PageHelpButton />
 
             {/* What's new: release notes and announcements, with the unread count */}
             <button type="button" ref={whatsNewButtonRef} onClick={openWhatsNew} aria-haspopup="dialog" aria-label={whatsNewButtonLabel(unread)} title="What's new"
