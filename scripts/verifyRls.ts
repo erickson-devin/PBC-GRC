@@ -2747,7 +2747,7 @@ async function verifyProgramIsolation() {
       check(JSON.stringify(roSaved.sspReportOptions) === JSON.stringify(roMgmt), '8ar. updateProgram stores the report options and returns them', JSON.stringify(roSaved.sspReportOptions));
       const roEvents = await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "SELECT detail FROM program_inventory_events WHERE tenant_id = $1 AND program_id = $2 AND action = 'ssp_report_options_changed'", [TENANT_X, roProgram.id]);
       check(
-        roEvents.rows.length === 1 && JSON.stringify(roEvents.rows[0].detail) === JSON.stringify({ old: [], new: ['environment', 'controlStatements', 'objectiveDetail', 'inventories', 'diagrams'] }),
+        roEvents.rows.length === 1 && JSON.stringify(roEvents.rows[0].detail?.old) === '[]' && JSON.stringify(roEvents.rows[0].detail?.new) === JSON.stringify(['environment', 'controlStatements', 'objectiveDetail', 'inventories', 'diagrams']), // jsonb does not keep key order: compare each key
         '8ar. program_inventory_events: one ssp_report_options_changed event holding the option keys that are off, before and after (no text)', JSON.stringify(roEvents.rows.map((r) => r.detail))
       );
       await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
