@@ -1005,7 +1005,7 @@ console.log('\n--- SPRS goal, teams and assignments (programs.sprs_goal, tenant_
   assert(!/sprs|assign/i.test(goalKindLine) && goalKindLine.includes('stack_profile_changed'), 'G4 / TEAM-D4: the program_events kind CHECK is unchanged (the goal and the assignments write to the inventory history tables)');
 
   // #363: programs.ssp_report_options (the report options a program's export window starts from)
-  const optionsLine = `ALTER TABLE programs ADD COLUMN IF NOT EXISTS ssp_report_options JSONB CONSTRAINT programs_ssp_report_options_check CHECK (ssp_report_options IS NULL OR CASE WHEN jsonb_typeof(ssp_report_options) = 'object' AND jsonb_typeof(ssp_report_options -> 'sections') = 'object' THEN (ssp_report_options - ARRAY['sections', 'objectiveDetail', 'inventories', 'diagrams']) = '{}'::jsonb AND ((ssp_report_options -> 'sections') - ARRAY['environment', 'executiveSummary', 'controlStatements']) = '{}'::jsonb AND COALESCE(jsonb_typeof(ssp_report_options -> 'objectiveDetail') = 'boolean' AND jsonb_typeof(ssp_report_options -> 'inventories') = 'boolean' AND jsonb_typeof(ssp_report_options -> 'diagrams') = 'boolean' AND jsonb_typeof(ssp_report_options #> '{sections,environment}') = 'boolean' AND jsonb_typeof(ssp_report_options #> '{sections,executiveSummary}') = 'boolean' AND jsonb_typeof(ssp_report_options #> '{sections,controlStatements}') = 'boolean', false) AND NOT ssp_report_options @> '{"sections": {"environment": true, "executiveSummary": true, "controlStatements": true}, "objectiveDetail": true, "inventories": true, "diagrams": true}'::jsonb ELSE false END));`;
+  const optionsLine = `ALTER TABLE programs ADD COLUMN IF NOT EXISTS ssp_report_options JSONB CONSTRAINT programs_ssp_report_options_check CHECK (ssp_report_options IS NULL OR CASE WHEN jsonb_typeof(ssp_report_options) = 'object' AND jsonb_typeof(ssp_report_options -> 'sections') = 'object' THEN (ssp_report_options - ARRAY['sections', 'objectiveDetail', 'inventories', 'diagrams']) = '{}'::jsonb AND ((ssp_report_options -> 'sections') - ARRAY['environment', 'executiveSummary', 'controlStatements']) = '{}'::jsonb AND COALESCE(jsonb_typeof(ssp_report_options -> 'objectiveDetail') = 'boolean' AND jsonb_typeof(ssp_report_options -> 'inventories') = 'boolean' AND jsonb_typeof(ssp_report_options -> 'diagrams') = 'boolean' AND jsonb_typeof(ssp_report_options #> '{sections,environment}') = 'boolean' AND jsonb_typeof(ssp_report_options #> '{sections,executiveSummary}') = 'boolean' AND jsonb_typeof(ssp_report_options #> '{sections,controlStatements}') = 'boolean', false) AND NOT ssp_report_options @> '{"sections": {"environment": true, "executiveSummary": true, "controlStatements": true}, "objectiveDetail": true, "inventories": true, "diagrams": true}'::jsonb ELSE false END);`;
   assert(TABLES_SQL.includes(optionsLine), 'RO-D1: programs.ssp_report_options is added by one ADD COLUMN IF NOT EXISTS with its inline CHECK');
   assert(!/DROP CONSTRAINT IF EXISTS programs_ssp_report_options_check/.test(TABLES_SQL) && !/ADD CONSTRAINT programs_ssp_report_options_check/.test(TABLES_SQL), 'RO-D2: the options CHECK is never dropped and re-added at start (nullable column, an older image ignores it: not a one-way upgrade)');
   assert(programDdl.includes('ssp_report_options JSONB') && !programsBlock.includes('ssp_report_options'), 'RO-D3: the column is added in the programs DDL area, not inside the CREATE TABLE block (and not after the newest tables)');
@@ -1018,6 +1018,20 @@ console.log('\n--- SPRS goal, teams and assignments (programs.sprs_goal, tenant_
   );
   assert(optionsLine.includes('CASE WHEN') && optionsLine.includes('ELSE false END') && optionsLine.includes('COALESCE('), 'RO-D5: the CHECK tests the type before it subtracts keys (CASE) and fails closed on a missing key (COALESCE ... false)');
   assert(!/ssp_report/.test(goalKindLine), 'RO-D6: the program_events kind CHECK does not mention the report options (their history goes to the inventory events)');
+  // The schema cannot run locally, so a stray parenthesis is only caught here: every statement line of the schema closes what it opens (strings skipped)
+  const unbalanced = TABLES_SQL.split('\n').filter((l) => {
+    const t = l.trim();
+    if (!/^(ALTER TABLE|CREATE (UNIQUE )?INDEX)\b/.test(t) || !t.endsWith(';')) return false;
+    let depth = 0;
+    let inString = false;
+    for (const ch of t) {
+      if (ch === "'") inString = !inString;
+      else if (!inString && ch === '(') depth++;
+      else if (!inString && ch === ')' && --depth < 0) return true;
+    }
+    return depth !== 0 || inString;
+  });
+  assert(unbalanced.length === 0, 'RO-D7: every one-line ALTER TABLE / CREATE INDEX statement has balanced parentheses and quotes' + (unbalanced.length ? ': ' + unbalanced[0].trim().slice(0, 80) : ''));
 
   const TEAM_TENANT_TABLES = ['tenant_teams', 'tenant_team_members', 'program_assignments'];
   const teamsAt = TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS tenant_teams (');
