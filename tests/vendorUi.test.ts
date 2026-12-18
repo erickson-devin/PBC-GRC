@@ -5,6 +5,7 @@ import {
   DOC_KIND_LABELS,
   VENDOR_KIND_LABELS,
   VENDOR_UI_TEXT,
+  crmDocuments,
   docRows,
   evidenceChoices,
   filterVendors,
@@ -117,6 +118,27 @@ const links: VendorDocumentLink[] = [
 const rows = docRows(links, 'v1', ev);
 assert(rows.length === 2 && rows[0].evidenceId === 'e2' && !rows[0].missing && rows[0].name === 'beta.pdf', 'VU5 a present file keeps its name', rows);
 assert(rows[1].evidenceId === 'gone' && rows[1].missing && rows[1].name === null && rows[1].controlId === null, 'VU5 an unknown evidence id is missing, with no name', rows);
+
+// VU5b CRM documents of a vendor
+const crmLinks: VendorDocumentLink[] = [
+  { vendorId: 'v1', evidenceId: 'e2', docKind: 'CRM', linkedAt: '2026-01-01T00:00:00.000Z', linkedBy: null },
+  { vendorId: 'v1', evidenceId: 'e3', docKind: 'CRM', linkedAt: '2026-03-01T00:00:00.000Z', linkedBy: null },
+  { vendorId: 'v1', evidenceId: 'gone', docKind: 'CRM', linkedAt: '2026-05-01T00:00:00.000Z', linkedBy: null },
+  { vendorId: 'v1', evidenceId: 'e1', docKind: 'SRM', linkedAt: '2026-06-01T00:00:00.000Z', linkedBy: null },
+  { vendorId: 'v2', evidenceId: 'e4', docKind: 'CRM', linkedAt: '2026-07-01T00:00:00.000Z', linkedBy: null },
+];
+const crmEv = [
+  { id: 'e1', name: 'srm.pdf', controlId: 'AC.L2-3.1.1' },
+  { id: 'e2', name: 'beta.pdf', controlId: 'AC.L2-3.1.1' },
+  { id: 'e3', name: 'Alpha.pdf', controlId: 'CA.L2-3.12.4' },
+  { id: 'e4', name: 'other.pdf', controlId: 'AC.L2-3.1.1' },
+];
+assert(crmDocuments(crmLinks, 'v1', crmEv).map((d) => d.evidenceId).join() === 'e3,e2', 'VU5b only this vendor\'s present CRM files, newest link first (an SRM, a missing file and another vendor\'s CRM are left out)', crmDocuments(crmLinks, 'v1', crmEv));
+assert(crmDocuments(crmLinks, 'v1', crmEv)[0].name === 'Alpha.pdf', 'VU5b a CRM carries its file name');
+assert(crmDocuments(crmLinks, null, crmEv).length === 0 && crmDocuments(crmLinks, 'v3', crmEv).length === 0 && crmDocuments(crmLinks, 'v1', []).length === 0, 'VU5c no vendor, a vendor with no CRM and no files in the program give no documents');
+const sameDay = crmLinks.map((l) => ({ ...l, linkedAt: '2026-01-01T00:00:00.000Z' }));
+assert(crmDocuments(sameDay, 'v1', crmEv).map((d) => d.evidenceId).join() === 'e2,e3', 'VU5c equal link times sort by evidence id');
+assert(docRows(crmLinks, 'v1', crmEv).every((r) => r.linkedAt === crmLinks.find((l) => l.vendorId === 'v1' && l.evidenceId === r.evidenceId)!.linkedAt), 'VU5d each document row carries the time of its link');
 
 // VU6 error text
 const echo = { name: 'ApiError', status: 404, reason: 'evidence_not_found', message: 'MARK-SECRET' };

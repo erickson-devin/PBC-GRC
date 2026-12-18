@@ -2,19 +2,34 @@
 // evidence status of each tool-to-control link. Pure: types only; nothing here touches storage, the network or the console (names may be CUI).
 
 import type { InventoryTool, ProgramInventory, ToolControlLink } from '../../types/inventory';
+import type { CostCategory } from './costRollup';
+import { CMMC_ASSET_CATEGORIES } from '../telemetry/assetScope';
 
 export type ToolFilter = 'ALL' | 'ON_PREM' | 'CLOUD' | 'ESP';
+export type ToolCategoryFilter = 'ALL' | CostCategory;
 
 const lower = (s: string): string => s.toLowerCase();
 
-/** The register filtered by where the tool runs (All keeps every tool, including those with no deployment recorded) and by a case-insensitive search of name, vendor and mission. */
-export function filterTools(tools: InventoryTool[], filter: ToolFilter, query?: string): InventoryTool[] {
+/**
+ * The register filtered by where the tool runs (All keeps every tool, including those with no deployment recorded), by CMMC asset category (a tool
+ * with no category is UNCLASSIFIED) and by a case-insensitive search of name, vendor and mission.
+ */
+export function filterTools(tools: InventoryTool[], filter: ToolFilter, query?: string, category: ToolCategoryFilter = 'ALL'): InventoryTool[] {
   const q = lower((query ?? '').trim());
   return tools.filter((t) => {
+    if (category !== 'ALL' && (t.assetCategory ?? 'UNCLASSIFIED') !== category) return false;
     if (filter !== 'ALL' && t.deployment !== filter) return false;
     if (q === '') return true;
     return lower(t.name).includes(q) || lower(t.vendorName).includes(q) || lower(t.mission).includes(q);
   });
+}
+
+/** How many tools each asset category holds (All is every tool; a tool with no category counts under UNCLASSIFIED). */
+export function categoryCounts(tools: Pick<InventoryTool, 'assetCategory'>[]): Record<ToolCategoryFilter, number> {
+  const out = { ALL: tools.length, UNCLASSIFIED: 0 } as Record<ToolCategoryFilter, number>;
+  for (const c of CMMC_ASSET_CATEGORIES) out[c] = 0;
+  for (const t of tools) out[t.assetCategory ?? 'UNCLASSIFIED'] += 1;
+  return out;
 }
 
 /** Recovery order first (rank ascending), then the unranked tools by name. A new array: the input is not changed. */
@@ -52,6 +67,27 @@ export function controlCountsByTool(links: ToolControlLink[]): Record<string, nu
   const counts: Record<string, number> = {};
   for (const l of links) counts[l.toolId] = (counts[l.toolId] ?? 0) + 1;
   return counts;
+}
+
+/**
+ * The controls each tool is linked to that are still open in the program, in catalog order, by tool id (tools with none are left out). Open is the
+ * rule of the POA&M: one entry per catalog control that is not MET (a control with no status is open), as `generatePOAMEntries` and the server's
+ * `countOpenControlEntries` count it; vulnerability (VM) POA&M items are not included. A link to a control that is not in the catalog counts for nothing.
+ */
+export function openPoamControlsByTool(
+  links: ToolControlLink[],
+  catalog: { id: string }[],
+  statusOf: (controlId: string) => string | undefined
+): Record<string, string[]> {
+  const order = new Map(catalog.map((c, i) => [c.id, i]));
+  const open: Record<string, Set<string>> = {};
+  for (const l of links) {
+    if (!order.has(l.controlId) || statusOf(l.controlId) === 'MET') continue;
+    (open[l.toolId] ??= new Set()).add(l.controlId);
+  }
+  const out: Record<string, string[]> = {};
+  for (const toolId of Object.keys(open)) out[toolId] = [...open[toolId]].sort((a, b) => order.get(a)! - order.get(b)!);
+  return out;
 }
 
 /** A tool with no user counts yet (SSP 1.3.1 prints "Not recorded"): either count is missing. A tool that is out of scope is not printed there, so it is never flagged. */

@@ -65,6 +65,51 @@ export function rollupByProgram(
   return out;
 }
 
+export interface CostGroup {
+  key: string;
+  totalCents: number;
+  /** Tools of the group with a recorded annual cost. */
+  withCost: number;
+  /** Tools of the group whose cost is not recorded. */
+  missingCost: number;
+  toolIds: string[];
+}
+
+/** The grouping key of a tool's type ('UNSET' when none is recorded). */
+export const toolTypeCostKey = (t: Pick<InventoryTool, 'toolType'>): string => t.toolType ?? 'UNSET';
+
+/** The grouping key of a tool's vendor: the vendor record when linked, else the typed name ignoring case and outer spaces, else 'none'. */
+export function vendorCostKey(t: Pick<InventoryTool, 'vendorId' | 'vendorName'>): string {
+  if (t.vendorId) return `vendor:${t.vendorId}`;
+  const name = t.vendorName.trim().toLowerCase();
+  return name === '' ? 'none' : `name:${name}`;
+}
+
+/**
+ * Annual cost in cents per group (tools grouped by `keyOf`), the biggest total first, then by key. A group with no recorded cost is kept (its missing
+ * count says why). Nothing when the cost is not available to this role or the register is empty.
+ */
+export function rollupCostsBy<T extends Pick<InventoryTool, 'id' | 'annualCostCents'>>(tools: T[], keyOf: (t: T) => string): CostGroup[] {
+  if (tools.length === 0 || !costVisible(tools)) return [];
+  const groups = new Map<string, CostGroup>();
+  for (const t of tools) {
+    const key = keyOf(t);
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, totalCents: 0, withCost: 0, missingCost: 0, toolIds: [] };
+      groups.set(key, g);
+    }
+    g.toolIds.push(t.id);
+    if (isCents(t.annualCostCents)) {
+      g.totalCents += t.annualCostCents;
+      g.withCost += 1;
+    } else {
+      g.missingCost += 1;
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.totalCents - a.totalCents || a.key.localeCompare(b.key));
+}
+
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** The day number (days since 1970-01-01, UTC) of a real YYYY-MM-DD date; null for anything else. */
