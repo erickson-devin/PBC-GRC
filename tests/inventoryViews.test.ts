@@ -6,9 +6,9 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { filterTools, sortForRegister, moveInOrder, boundaryTools, controlCountsByTool, hasMissingUserCounts, toolsMissingUserCounts, toolEvidenceStatus } from '../src/data/inventory/toolRegisterView';
+import { filterTools, categoryCounts, sortForRegister, moveInOrder, boundaryTools, controlCountsByTool, openPoamControlsByTool, hasMissingUserCounts, toolsMissingUserCounts, toolEvidenceStatus } from '../src/data/inventory/toolRegisterView';
 import { seedCandidatesFromStackProfile, SURVEY_SEED_SKIP } from '../src/data/inventory/stackSeed';
-import { rollupCosts, rollupByProgram, upcomingRenewals, costVisible } from '../src/data/inventory/costRollup';
+import { rollupCosts, rollupByProgram, rollupCostsBy, toolTypeCostKey, vendorCostKey, upcomingRenewals, costVisible } from '../src/data/inventory/costRollup';
 import { toolRegisterCsv, vendorRegisterCsv, centsToDollars } from '../src/data/reports/inventoryRegisterCsv';
 import {
   DATA_INVENTORY_HEADERS,
@@ -26,14 +26,15 @@ import {
 import { computeSspCompleteness, sspCompletenessFromReport } from '../src/data/ssp/sspCompleteness';
 import { SSP_SECTIONS } from '../src/data/ssp/sspSections';
 import { getExportGaps } from '../src/data/reports/exportReadiness';
-import { compileNistSSP } from '../src/data/reports/documentCompilers';
+import { compileNistSSP, generatePOAMEntries } from '../src/data/reports/documentCompilers';
+import { getFrameworkControls } from '../src/data/frameworks';
 import { buildSspMarkdown } from '../src/services/storageService';
 import { stackValueLabel } from '../src/data/stackDraftView';
 import { NOT_RECORDED } from '../src/data/reports/documentDefaults';
 import type { InventoryTool, InventoryVendor, ToolControlLink, DataInventoryRecord } from '../src/types/inventory';
 import type { CuiRegistry } from '../src/data/cui/cuiRegistry';
 import type { ReportMetadata } from '../src/types/report';
-import type { AssessmentState } from '../src/types/cmmc';
+import type { AssessmentState, ControlState } from '../src/types/cmmc';
 import type { EnclaveStackProfile } from '../src/types/tenant';
 
 let passed = 0;
@@ -85,6 +86,17 @@ const all4 = [a, b, c, d];
 assert(filterTools(all4, 'ALL').length === 4 && ids(filterTools(all4, 'ON_PREM')) === 'a' && ids(filterTools(all4, 'CLOUD')) === 'b' && ids(filterTools(all4, 'ESP')) === 'c', 'V1 the filters All, On-prem, Cloud and Service providers; a tool with no deployment shows under All only');
 assert(ids(filterTools(all4, 'ALL', 'FAL')) === 'a' && ids(filterTools([tool({ id: 'x', name: 'X', vendorName: 'Falcon Corp' })], 'ALL', 'fal')) === 'x' && ids(filterTools(all4, 'ALL', 'sign-on')) === 'b' && ids(filterTools(all4, 'CLOUD', 'fal')) === '', 'V1b the search is case-insensitive on name, vendor and mission, and combines with the filter');
 assert(ids(filterTools(all4, 'ALL', '   ')) === 'a,b,c,d', 'V1c a blank search keeps every tool');
+const cat4 = [
+  tool({ id: 'a', name: 'Alpha', deployment: 'ON_PREM', assetCategory: 'CUI_ASSET' }),
+  tool({ id: 'b', name: 'Okta', deployment: 'CLOUD', assetCategory: 'SECURITY_PROTECTION' }),
+  tool({ id: 'c', name: 'Managed SOC', deployment: 'ESP' }),
+  tool({ id: 'd', name: 'Whiteboard', assetCategory: 'OUT_OF_SCOPE' }),
+];
+assert(ids(filterTools(cat4, 'ALL', '', 'ALL')) === 'a,b,c,d' && ids(filterTools(cat4, 'ALL', '', 'CUI_ASSET')) === 'a' && ids(filterTools(cat4, 'ALL', '', 'UNCLASSIFIED')) === 'c' && ids(filterTools(cat4, 'ALL', '', 'OUT_OF_SCOPE')) === 'd', 'V1e the asset category filter; a tool with no category is UNCLASSIFIED');
+assert(ids(filterTools(cat4, 'CLOUD', '', 'CUI_ASSET')) === '' && ids(filterTools(cat4, 'ALL', 'ok', 'SECURITY_PROTECTION')) === 'b' && ids(filterTools(cat4, 'ALL', 'ok', 'CUI_ASSET')) === '', 'V1f the category combines with the deployment filter and the search');
+const catCount = categoryCounts(cat4);
+assert(catCount.ALL === 4 && catCount.CUI_ASSET === 1 && catCount.SECURITY_PROTECTION === 1 && catCount.CONTRACTOR_RISK === 0 && catCount.SPECIALIZED_ASSET === 0 && catCount.OUT_OF_SCOPE === 1 && catCount.UNCLASSIFIED === 1,'V1g tools per category, All and UNCLASSIFIED included', catCount);
+assert(Object.values(categoryCounts([])).every((n) => n === 0) && Object.keys(categoryCounts([])).length === 7, 'V1g an empty register has every count at 0');
 const ranked = [tool({ id: 'z', name: 'Zed' }), tool({ id: 'r2', name: 'Two', recoveryRank: 2 }), tool({ id: 'm', name: 'alpha' }), tool({ id: 'r1', name: 'One', recoveryRank: 1 })];
 const sortedIds = ids(sortForRegister(ranked));
 assert(sortedIds === 'r1,r2,m,z' && ids(ranked) === 'z,r2,m,r1', 'V1d the register lists the recovery order first, then the others by name, without changing its input', sortedIds);
@@ -94,6 +106,22 @@ assert(JSON.stringify(moveInOrder(same, 'a', 'up')) === '["a","b","c"]' && JSON.
 assert(ids(boundaryTools(all4, { declared: false, toolIds: [] })) === 'a,b,c,d' && ids(boundaryTools(all4, { declared: true, toolIds: ['b', 'zz'] })) === 'b' && boundaryTools(all4, { declared: true, toolIds: [] }).length === 0, 'V2c an undeclared program uses the whole register; a declared one only its tools (a gone id counts for nothing)');
 const links: ToolControlLink[] = [{ toolId: 'a', controlId: 'c1', evidenceSource: true }, { toolId: 'a', controlId: 'c2', evidenceSource: false }, { toolId: 'b', controlId: 'c1', evidenceSource: false }];
 assert(JSON.stringify(controlCountsByTool(links)) === '{"a":2,"b":1}' && JSON.stringify(controlCountsByTool([])) === '{}', 'V2d controls linked per tool');
+const mkLink = (toolId: string, controlId: string): ToolControlLink => ({ toolId, controlId, evidenceSource: false });
+const poamCatalog = [{ id: 'c1' }, { id: 'c2' }, { id: 'c3' }];
+const poamStatus: Record<string, string> = { c1: 'MET', c2: 'NOT_MET' };
+const poamLinks = [mkLink('tA', 'c3'), mkLink('tA', 'c1'), mkLink('tA', 'c2'), mkLink('tA', 'gone'), mkLink('tB', 'c2'), mkLink('tD', 'c1'), mkLink('tA', 'c2')];
+const poamOpen = openPoamControlsByTool(poamLinks, poamCatalog, (id) => poamStatus[id]);
+assert(JSON.stringify(poamOpen) === '{"tA":["c2","c3"],"tB":["c2"]}', 'V2g open POA&M controls per tool: MET and unknown controls left out, a missing status is open, de-duplicated, catalog order, tools with none omitted', poamOpen);
+assert(JSON.stringify(openPoamControlsByTool([], poamCatalog, () => undefined)) === '{}', 'V2h no links, no open controls');
+const openStates = ['IN_PROGRESS', 'NOT_STARTED', 'NOT_MET'].map((s) => JSON.stringify(openPoamControlsByTool([mkLink('tX', 'c1')], poamCatalog, () => s)));
+assert(openStates.every((s) => s === '{"tX":["c1"]}'), 'V2h every status except MET is open', openStates);
+const poamCat = getFrameworkControls('CMMC_L2');
+const poamStates: Record<string, ControlState> = {};
+poamCat.forEach((c, i) => {
+  if (i < 8) poamStates[c.id] = { id: c.id, status: i < 5 ? 'MET' : 'NOT_MET', implementationNotes: '', responsibleRole: '', lastUpdated: '', tags: [] };
+});
+const parity = openPoamControlsByTool(poamCat.map((c) => mkLink('T', c.id)), poamCat, (id) => poamStates[id]?.status).T;
+assert(Array.isArray(parity) && parity.length === poamCat.length - 5 && JSON.stringify(parity) === JSON.stringify(generatePOAMEntries(poamCat, poamStates).map((e) => e.controlId)), 'V2i the open controls of a tool are the POA&M entries of the program (same rule, computed from the catalog)');
 assert(hasMissingUserCounts(tool({ id: 'u1', name: 'U', assetCategory: 'CUI_ASSET', endUsers: 4, privilegedUsers: null })) && !hasMissingUserCounts(tool({ id: 'u2', name: 'U', assetCategory: 'CUI_ASSET', endUsers: 4, privilegedUsers: 0 })) && !hasMissingUserCounts(tool({ id: 'u3', name: 'U', assetCategory: 'OUT_OF_SCOPE' })), 'V2e a row is flagged when either user count is missing; zero is a count; out of scope is never flagged');
 assert(ids(toolsMissingUserCounts([a, tool({ id: 'ok', name: 'Ok', endUsers: 1, privilegedUsers: 1 })])) === 'a', 'V2f the rows missing counts');
 
@@ -160,6 +188,25 @@ assert(rollupCosts([tool({ id: 'n', name: 'n', annualCostCents: -5 }), tool({ id
 const ren = upcomingRenewals([{ id: 'x', renewalDate: '2026-12-01' }, { id: 'y', renewalDate: '2027-06-01' }, { id: 'z', renewalDate: '2026-11-01' }, { id: 'n', renewalDate: null }, { id: 'bad', renewalDate: '2027-02-30' }, { id: 't', renewalDate: '2026-11-19' }], '2026-11-19', 60);
 assert(JSON.stringify(ren) === '[{"id":"t","renewalDate":"2026-11-19","daysLeft":0},{"id":"x","renewalDate":"2026-12-01","daysLeft":12}]', 'V5f renewals within the window, today included, soonest first; passed, far, blank and impossible dates left out', ren);
 assert(upcomingRenewals([{ id: 'x', renewalDate: '2027-01-18' }], '2026-11-19', 60).length === 1 && upcomingRenewals([{ id: 'x', renewalDate: '2027-01-19' }], '2026-11-19', 60).length === 0 && upcomingRenewals([{ id: 'x', renewalDate: '2027-01-01' }], 'not a date', 60).length === 0, 'V5g day 60 is in, day 61 is out, and an invalid today gives nothing (the clock is never read)');
+const ct2 = [
+  tool({ id: 'A', name: 'A', toolType: 'EDR', vendorId: 'v1', annualCostCents: 100000 }),
+  tool({ id: 'B', name: 'B', toolType: 'EDR', vendorName: ' Acme ', annualCostCents: 50000 }),
+  tool({ id: 'C', name: 'C', vendorName: 'acme', annualCostCents: null }),
+  tool({ id: 'D', name: 'D', toolType: 'SIEM', vendorId: 'v1', annualCostCents: 2500 }),
+  tool({ id: 'E', name: 'E', vendorName: '', annualCostCents: 7 }),
+];
+const byType = rollupCostsBy(ct2, toolTypeCostKey);
+const byVendor = rollupCostsBy(ct2, vendorCostKey);
+assert(JSON.stringify(byType) === '[{"key":"EDR","totalCents":150000,"withCost":2,"missingCost":0,"toolIds":["A","B"]},{"key":"SIEM","totalCents":2500,"withCost":1,"missingCost":0,"toolIds":["D"]},{"key":"UNSET","totalCents":7,"withCost":1,"missingCost":1,"toolIds":["C","E"]}]', 'V5h cost by tool type: biggest total first, no type is UNSET, a missing cost counted apart', byType);
+assert(JSON.stringify(byVendor) === '[{"key":"vendor:v1","totalCents":102500,"withCost":2,"missingCost":0,"toolIds":["A","D"]},{"key":"name:acme","totalCents":50000,"withCost":1,"missingCost":1,"toolIds":["B","C"]},{"key":"none","totalCents":7,"withCost":1,"missingCost":0,"toolIds":["E"]}]', 'V5i cost by vendor: a vendor record, else the typed name (trimmed, any case), else none', byVendor);
+assert(byType.reduce((s, g) => s + g.totalCents, 0) === rollupCosts(ct2).totalCents && byVendor.reduce((s, g) => s + g.totalCents, 0) === rollupCosts(ct2).totalCents, 'V5i both groupings add up to the register total');
+const oneKey = (): string => 'k';
+assert(rollupCostsBy([tool({ id: 'h1', name: 'h1' }), tool({ id: 'h2', name: 'h2' })], oneKey).length === 0 && rollupCostsBy([], oneKey).length === 0, 'V5j rows with no cost key (a read role) and an empty register give no groups');
+const badCost = [rollupCostsBy([tool({ id: 'n', name: 'n', annualCostCents: -5 })], oneKey), rollupCostsBy([tool({ id: 'f', name: 'f', annualCostCents: 1.5 })], oneKey)];
+assert(badCost.every((g) => g.length === 1 && g[0].totalCents === 0 && g[0].withCost === 0 && g[0].missingCost === 1), 'V5j a negative or fractional cost is missing, never added', badCost);
+const tieKeys = rollupCostsBy([tool({ id: 'tb', name: 'tb', annualCostCents: 5 }), tool({ id: 'ta', name: 'ta', annualCostCents: 5 })], (t) => (t.id === 'tb' ? 'b' : 'a'));
+assert(tieKeys.map((g) => g.key).join() === 'a,b', 'V5k equal totals sort by key');
+assert(vendorCostKey({ vendorId: 'v9', vendorName: 'Other' }) === 'vendor:v9' && vendorCostKey({ vendorId: null, vendorName: '  ' }) === 'none', 'V5k a vendor record wins over the typed name; blank is none');
 
 console.log('\n--- SSP 1.3 and 1.4 rows ---');
 const x = tool({ id: 'x', name: 'Xray', deployment: 'CLOUD', assetCategory: 'CUI_ASSET', endUsers: 10, privilegedUsers: 2 });

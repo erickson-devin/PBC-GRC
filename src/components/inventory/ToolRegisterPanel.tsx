@@ -4,10 +4,12 @@ import {
   ArrowUpDown,
   Boxes,
   CheckCircle2,
+  ChevronDown,
   CircleDollarSign,
   Edit2,
   FileCheck2,
   FileDown,
+  FileText,
   ListOrdered,
   ListPlus,
   Lock,
@@ -28,17 +30,21 @@ import { useToolMemberships } from '../../hooks/useToolMemberships';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { effectiveStackProfile } from '../../data/effectiveStackProfile';
 import { statusDisplayLabel } from '../../data/statusLabels';
-import { CATEGORY_INFO } from '../../data/telemetry/assetScope';
-import { costVisible, rollupByProgram, rollupCosts, upcomingRenewals } from '../../data/inventory/costRollup';
+import { CATEGORY_INFO, CMMC_ASSET_CATEGORIES } from '../../data/telemetry/assetScope';
+import { costVisible, rollupByProgram, rollupCosts, rollupCostsBy, toolTypeCostKey, upcomingRenewals, vendorCostKey } from '../../data/inventory/costRollup';
 import { seedCandidatesFromStackProfile } from '../../data/inventory/stackSeed';
+import { crmDocuments } from '../../data/inventory/vendorRegisterView';
 import {
   boundaryTools,
+  categoryCounts,
   controlCountsByTool,
   filterTools,
   hasMissingUserCounts,
   moveInOrder,
+  openPoamControlsByTool,
   sortForRegister,
   toolEvidenceStatus,
+  type ToolCategoryFilter,
   type ToolFilter,
 } from '../../data/inventory/toolRegisterView';
 import {
@@ -51,13 +57,17 @@ import {
   ariaSort,
   attentionLine,
   boundaryRemoveConfirmText,
+  categoryFilterLabel,
   controlsCell,
+  crmCell,
   declareFirstText,
   filterCounts,
   fedrampCell,
   formatUsd,
   localDateIso,
   moveAnnouncement,
+  poamCell,
+  poamListText,
   programPartsMessage,
   registerColumns,
   registerCountCaption,
@@ -69,9 +79,10 @@ import {
   sortTools,
   surveyNotice,
   toolErrorMessage,
-  triLabel,
+  toolTypeGroupLabel,
   undeclaredNote,
   usersCell,
+  vendorGroupLabel,
   type ProgramParts,
   type ToolSortKey,
 } from '../../data/inventory/inventoryUiView';
@@ -85,6 +96,7 @@ import { ASSIGNMENT_TEXT } from '../../data/assignments/assignmentsUiView';
 import { downloadCsv } from './downloadCsv';
 import { ToolDialog } from './ToolDialog';
 import { ToolControlsEditor } from './ToolControlsEditor';
+import { VendorDocumentsDialog } from './VendorDocumentsDialog';
 import { ToolRecoveryOrder } from './ToolRecoveryOrder';
 import { ToolEvidenceStatus } from './ToolEvidenceStatus';
 import { ToolCostSummary } from './ToolCostSummary';
@@ -106,6 +118,7 @@ const CATEGORY_PILL: Record<CmmcAssetCategory, string> = {
 };
 
 const FILTERS: ToolFilter[] = ['ALL', 'ON_PREM', 'CLOUD', 'ESP'];
+const CATEGORY_FILTERS: ToolCategoryFilter[] = ['ALL', ...CMMC_ASSET_CATEGORIES, 'UNCLASSIFIED'];
 const SORTABLE: Partial<Record<string, ToolSortKey>> = { tool: 'name', category: 'category', users: 'users', recovery: 'recovery', controls: 'controls', cost: 'cost', renewal: 'renewal' };
 
 const secondaryButton = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
@@ -119,6 +132,7 @@ const segment = (pressed: boolean, tone: 'cyan' | 'amber' = 'cyan'): string =>
   }`;
 const fieldClass = 'bg-slate-800/80 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-cyan-500';
 const confirmButton = 'px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50';
+const poamButton = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-200 font-semibold hover:bg-amber-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
 
 /**
  * The organization's Tools and Services register (#239): what each tool does, where it runs, its CMMC asset category and user counts, with the
@@ -127,7 +141,7 @@ const confirmButton = 'px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 te
  */
 export const ToolRegisterPanel: React.FC = () => {
   const { currentTenant, canEdit, activeProgram, programsStatus, programs, setIsStackSurveyModalOpen, activeFramework } = useTenant();
-  const { frameworkControls, state, setSelectedControlId, openSspSection } = useAssessment();
+  const { frameworkControls, state, setSelectedControlId, openSspSection, notesStatus, requestFocus, setPreviewEvidence } = useAssessment();
   const tenantId = currentTenant.id;
   const headingId = useId();
   const baseId = useId();
@@ -143,12 +157,15 @@ export const ToolRegisterPanel: React.FC = () => {
   const members = useToolMemberships({ enabled: view === 'costs' && costsOn });
 
   const [filter, setFilter] = useState<ToolFilter>('ALL');
+  const [category, setCategory] = useState<ToolCategoryFilter>('ALL');
   const [query, setQuery] = useState('');
   const [boundaryFilter, setBoundaryFilter] = useState<BoundaryFilter>('ALL');
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [sort, setSort] = useState<SortState>({ key: 'recovery', dir: 'asc' });
   const [dialog, setDialog] = useState<{ initial: InventoryTool | null; key: number; stacked: boolean } | null>(null);
   const [linksFor, setLinksFor] = useState<string | null>(null);
+  const [poamFor, setPoamFor] = useState<string | null>(null);
+  const [docsFor, setDocsFor] = useState<{ vendorId: string; toolId: string } | null>(null);
   const [quickAdd, setQuickAdd] = useState(false);
   const [seedOpen, setSeedOpen] = useState(false);
   const [seedDismissed, setSeedDismissed] = useState(false);
@@ -186,6 +203,25 @@ export const ToolRegisterPanel: React.FC = () => {
             : 'loading';
   const programReady = programParts === 'ready';
   const counts = useMemo(() => controlCountsByTool(inv.controlLinks), [inv.controlLinks]);
+  // Control statuses and evidence count only once this program's live data is loaded: before that every linked control would look open
+  const statusesLoaded = notesStatus === 'loaded';
+  const openPoamByTool = useMemo(
+    () => (programReady && statusesLoaded ? openPoamControlsByTool(inv.controlLinks, frameworkControls, (id) => state.controls[id]?.status) : null),
+    [programReady, statusesLoaded, inv.controlLinks, frameworkControls, state.controls]
+  );
+  // The CRM documents on file per vendor in this program: only once this program's evidence is loaded, or every file would look removed
+  const crmByVendor = useMemo(() => {
+    if (!programReady || !statusesLoaded) return null;
+    const withCrm = new Set(inv.vendorDocuments.filter((l) => l.docKind === 'CRM').map((l) => l.vendorId));
+    const out = new Map<string, { evidenceId: string; name: string }[]>();
+    for (const v of vendors.vendors) {
+      if (!withCrm.has(v.id)) continue;
+      const docs = crmDocuments(inv.vendorDocuments, v.id, state.evidenceIndex);
+      if (docs.length > 0) out.set(v.id, docs);
+    }
+    return out;
+  }, [programReady, statusesLoaded, inv.vendorDocuments, vendors.vendors, state.evidenceIndex]);
+  const docsVendor = docsFor ? vendors.vendors.find((v) => v.id === docsFor.vendorId) ?? null : null;
   const inBoundary = (id: string): boolean => !inv.declared || inv.toolIds.has(id);
   const today = localDateIso(new Date());
   const editorsReady = canEdit && reg.status === 'ready';
@@ -201,13 +237,14 @@ export const ToolRegisterPanel: React.FC = () => {
   const attentionActive = attentionOnly && attention !== null;
 
   const shown = useMemo(() => {
-    let list = filterTools(reg.tools, filter, query);
+    let list = filterTools(reg.tools, filter, query, category);
     if (programReady && boundaryFilter !== 'ALL') {
       list = list.filter((t) => (boundaryFilter === 'IN' ? inBoundary(t.id) : !inBoundary(t.id)));
     }
     if (attentionActive) list = list.filter(hasMissingUserCounts);
     return sortTools(list, sort.key, sort.dir, { controlCounts: counts });
-  }, [reg.tools, filter, query, boundaryFilter, attentionActive, sort, counts, programReady, inv.declared, inv.toolIds]);
+  }, [reg.tools, filter, query, category, boundaryFilter, attentionActive, sort, counts, programReady, inv.declared, inv.toolIds]);
+  const catCounts = useMemo(() => categoryCounts(reg.tools), [reg.tools]);
 
   const seeds = useMemo(
     () => (canEdit && reg.status === 'ready' ? seedCandidatesFromStackProfile(effectiveStackProfile(currentTenant, activeProgram), reg.tools) : []),
@@ -223,12 +260,15 @@ export const ToolRegisterPanel: React.FC = () => {
   useEffect(() => {
     setView('register');
     setFilter('ALL');
+    setCategory('ALL');
     setQuery('');
     setBoundaryFilter('ALL');
     setAttentionOnly(false);
     setSort({ key: 'recovery', dir: 'asc' });
     setDialog(null);
     setLinksFor(null);
+    setPoamFor(null);
+    setDocsFor(null);
     setQuickAdd(false);
     setSeedOpen(false);
     setSeedDismissed(false);
@@ -263,6 +303,19 @@ export const ToolRegisterPanel: React.FC = () => {
   };
 
   const clickSort = (key: ToolSortKey): void => setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
+
+  const goToPoam = (controlId: string): void => {
+    setPoamFor(null);
+    requestFocus('poam_control', controlId, 'poam');
+  };
+  const closePoam = (toolId: string): void => {
+    setPoamFor(null);
+    setTimeout(() => document.querySelector<HTMLElement>(`[data-poam-for="${toolId}"]`)?.focus(), 0);
+  };
+  const openEvidence = (evidenceId: string): void => {
+    const item = state.evidenceIndex.find((e) => e.id === evidenceId);
+    if (item) setPreviewEvidence(item);
+  };
 
   // ---- Add / edit ----
 
@@ -452,6 +505,14 @@ export const ToolRegisterPanel: React.FC = () => {
       return { programId: m.programId, name: names.get(m.programId) ?? 'Program', archived: m.archived, declared: m.declared, toolCount: r.withCost + r.missingCost, totalCents: r.totalCents };
     });
   }, [reg.tools, members.memberships, programs]);
+  const costsShown = view === 'costs' && costsOn;
+  const costByType = useMemo(() => (costsShown ? rollupCostsBy(reg.tools, toolTypeCostKey).map((g) => ({ ...g, label: toolTypeGroupLabel(g.key) })) : []), [costsShown, reg.tools]);
+  const costByVendor = useMemo(() => {
+    if (!costsShown) return [];
+    const names = vendors.status === 'ready' ? Object.fromEntries(vendors.vendors.map((v) => [v.id, v.name])) : null;
+    const typed = new Map(reg.tools.map((t) => [t.id, t.vendorName]));
+    return rollupCostsBy(reg.tools, vendorCostKey).map((g) => ({ ...g, label: vendorGroupLabel(g.key, typed.get(g.toolIds[0]) ?? '', names) }));
+  }, [costsShown, reg.tools, vendors.status, vendors.vendors]);
 
   // ---- Render helpers ----
 
@@ -465,6 +526,7 @@ export const ToolRegisterPanel: React.FC = () => {
     users: 'Users (end / privileged)',
     recovery: 'Recovery',
     controls: `Controls in ${programName}`,
+    poam: `Open POA&M in ${programName}`,
     boundary: `In ${programName}`,
     accountable: `Accountable in ${programName}`,
     cost: 'Annual cost',
@@ -472,8 +534,8 @@ export const ToolRegisterPanel: React.FC = () => {
     actions: 'Actions',
   };
 
-  const confirmRow = (id: string, content: React.ReactNode): React.ReactNode => (
-    <tr key={`${id}-confirm`} id={`${baseId}-confirm-${id}`} className="bg-slate-900/70">
+  const confirmRow = (id: string, content: React.ReactNode, part: 'confirm' | 'poam' = 'confirm'): React.ReactNode => (
+    <tr key={`${id}-${part}`} id={`${baseId}-${part}-${id}`} className="bg-slate-900/70">
       <td colSpan={columns.length} className="py-3 px-3">{content}</td>
     </tr>
   );
@@ -515,8 +577,40 @@ export const ToolRegisterPanel: React.FC = () => {
           </td>
         );
       }
-      case 'crm':
-        return <td key={col} className="py-3 px-3 text-slate-300">{triLabel(t.crmOnFile)}</td>;
+      case 'crm': {
+        const docs = t.vendorId ? crmByVendor?.get(t.vendorId) ?? [] : [];
+        const c = crmCell(t.crmOnFile, docs.length);
+        return (
+          <td key={col} className="py-3 px-3 text-slate-300">
+            {c.text}
+            {c.open && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <button
+                  type="button"
+                  onClick={() => openEvidence(docs[0].evidenceId)}
+                  aria-label={`Open the CRM of ${t.name}: ${docs[0].name}`}
+                  title={docs[0].name}
+                  className="inline-flex items-center gap-1 rounded font-semibold text-cyan-300 hover:text-cyan-200 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+                >
+                  <FileText className="w-3 h-3" aria-hidden="true" />
+                  {c.open}
+                </button>
+                {c.more && t.vendorId && (
+                  <button
+                    type="button"
+                    data-crm-more-for={t.id}
+                    onClick={() => setDocsFor({ vendorId: t.vendorId as string, toolId: t.id })}
+                    aria-label={`${c.more} CRM documents for ${t.name}: open the vendor's documents`}
+                    className="rounded text-slate-300 hover:text-white hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+                  >
+                    {c.more}
+                  </button>
+                )}
+              </div>
+            )}
+          </td>
+        );
+      }
       case 'users': {
         const u = usersCell(t);
         return (
@@ -554,6 +648,44 @@ export const ToolRegisterPanel: React.FC = () => {
             >
               {c.text}
             </button>
+          </td>
+        );
+      }
+      case 'poam': {
+        const open = openPoamByTool ? openPoamByTool[t.id] ?? [] : null;
+        const p = poamCell(open, counts[t.id] ?? 0);
+        return (
+          <td key={col} className="py-3 px-3 whitespace-nowrap">
+            {p.kind === 'one' && open ? (
+              <button
+                type="button"
+                data-poam-for={t.id}
+                onClick={() => goToPoam(open[0])}
+                aria-label={`${p.sr} for ${t.name}: ${displayId(open[0])}; open it in the POA&M`}
+                className={`${poamButton} font-mono`}
+              >
+                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                {displayId(open[0])}
+              </button>
+            ) : p.kind === 'many' && open ? (
+              <button
+                type="button"
+                data-poam-for={t.id}
+                aria-expanded={poamFor === t.id}
+                aria-controls={poamFor === t.id ? `${baseId}-poam-${t.id}` : undefined}
+                onClick={() => setPoamFor((f) => (f === t.id ? null : t.id))}
+                aria-label={`${p.sr} for ${t.name}; ${poamFor === t.id ? 'hide' : 'show'} them`}
+                className={poamButton}
+              >
+                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                {p.text}
+                <ChevronDown className={`w-3 h-3 transition-transform ${poamFor === t.id ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+            ) : p.kind === 'none' ? (
+              <span className="text-slate-300">{p.text}</span>
+            ) : (
+              <span className="text-slate-400"><span aria-hidden="true">{p.text}</span><span className="sr-only">{p.sr}</span></span>
+            )}
           </td>
         );
       }
@@ -660,6 +792,32 @@ export const ToolRegisterPanel: React.FC = () => {
         {p.kind === 'declare' ? 'Declare and add' : 'Remove from boundary'}
       </button>
       <button type="button" disabled={busy} onClick={() => cancelBoundary(p)} className={confirmButton}>Cancel</button>
+    </div>
+  );
+
+  const poamList = (t: InventoryTool, ids: string[]): React.ReactNode => (
+    <div
+      role="group"
+      aria-label={`Open POA&M entries for ${t.name}`}
+      className="space-y-2 text-xs"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          closePoam(t.id);
+        }
+      }}
+    >
+      <p className="text-slate-200">{poamListText(ids.length, programName)}</p>
+      <ul className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
+        {ids.map((cid, i) => (
+          <li key={cid}>
+            <button type="button" autoFocus={i === 0} onClick={() => goToPoam(cid)} aria-label={`Open the POA&M entry for ${displayId(cid)}`} className={`${poamButton} font-mono`}>
+              {displayId(cid)}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => closePoam(t.id)} className={confirmButton}>Close</button>
     </div>
   );
 
@@ -814,6 +972,19 @@ export const ToolRegisterPanel: React.FC = () => {
                     </button>
                   ))}
                 </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor={`${baseId}-category`} className="text-xs font-semibold text-slate-300 whitespace-nowrap">Asset category</label>
+                  <select
+                    id={`${baseId}-category`}
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as ToolCategoryFilter)}
+                    className={`${fieldClass} flex-1 sm:flex-none`}
+                  >
+                    {CATEGORY_FILTERS.map((c) => (
+                      <option key={c} value={c}>{`${categoryFilterLabel(c)} (${catCounts[c]})`}</option>
+                    ))}
+                  </select>
+                </div>
                 <div className="relative flex-1 min-w-[220px]">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                   <input
@@ -876,6 +1047,7 @@ export const ToolRegisterPanel: React.FC = () => {
                             key={col}
                             scope="col"
                             aria-sort={key ? ariaSort(key, sort.key, sort.dir) : undefined}
+                            title={col === 'poam' ? INVENTORY_UI_TEXT.poamHeaderHint : undefined}
                             className={`py-2.5 px-3 ${col === 'tool' ? 'sticky left-0 z-10 bg-slate-900' : ''} ${col === 'actions' ? 'text-right' : ''}`}
                           >
                             {key ? (
@@ -888,7 +1060,10 @@ export const ToolRegisterPanel: React.FC = () => {
                                 <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
                               </button>
                             ) : (
-                              headerLabel[col]
+                              <>
+                                {headerLabel[col]}
+                                {col === 'poam' && <span className="sr-only">{` (${INVENTORY_UI_TEXT.poamHeaderHint})`}</span>}
+                              </>
                             )}
                           </th>
                         );
@@ -913,6 +1088,7 @@ export const ToolRegisterPanel: React.FC = () => {
                       shown.map((t) => (
                         <React.Fragment key={t.id}>
                           <tr data-tool-id={t.id} tabIndex={-1} onBlur={highlightId === t.id ? clearHighlight : undefined} className={`hover:bg-slate-800/40 transition-colors focus:outline-none${highlightId === t.id ? ' ring-2 ring-inset ring-cyan-400' : ''}`}>{columns.map((col) => renderCell(col, t))}</tr>
+                          {poamFor === t.id && openPoamByTool?.[t.id] && confirmRow(t.id, poamList(t, openPoamByTool[t.id]), 'poam')}
                           {pendingBoundary?.anchor === t.id && confirmRow(t.id, boundaryConfirm(pendingBoundary))}
                           {pendingDelete?.id === t.id &&
                             confirmRow(
@@ -982,6 +1158,8 @@ export const ToolRegisterPanel: React.FC = () => {
               program={programRollup}
               renewals={renewals}
               perProgram={{ status: members.status, rows: perProgram }}
+              byType={costByType}
+              byVendor={costByVendor}
               onRetry={() => void members.reload()}
             />
           )}
@@ -1023,6 +1201,20 @@ export const ToolRegisterPanel: React.FC = () => {
             const id = linkedTool.id;
             setLinksFor(null);
             setTimeout(() => document.querySelector<HTMLElement>(`[data-links-for="${id}"]`)?.focus(), 0);
+          }}
+        />
+      )}
+      {docsFor && docsVendor && activeProgram && programReady && (
+        <VendorDocumentsDialog
+          vendor={docsVendor}
+          programName={activeProgram.name}
+          framework={activeFramework}
+          links={inv.vendorDocuments}
+          canEdit={canEdit && !archived}
+          onClose={() => {
+            const id = docsFor.toolId;
+            setDocsFor(null);
+            setTimeout(() => (document.querySelector<HTMLElement>(`[data-crm-more-for="${id}"]`) ?? document.querySelector<HTMLElement>(`[data-tool-id="${id}"]`))?.focus(), 0);
           }}
         />
       )}

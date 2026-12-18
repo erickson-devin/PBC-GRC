@@ -12,8 +12,9 @@ import type {
   ToolOrigin,
   ToolType,
 } from '../../types/inventory';
-import { isCmmcAssetCategory } from '../telemetry/assetScope';
-import { hasMissingUserCounts, sortForRegister, type ToolFilter } from './toolRegisterView';
+import { CATEGORY_INFO, isCmmcAssetCategory } from '../telemetry/assetScope';
+import type { CostGroup } from './costRollup';
+import { hasMissingUserCounts, sortForRegister, type ToolCategoryFilter, type ToolFilter } from './toolRegisterView';
 
 export const INVENTORY_UI_TEXT = {
   panelTitle: 'Tools and Services',
@@ -27,7 +28,7 @@ export const INVENTORY_UI_TEXT = {
   loadFailed: 'The Tools and Services register could not be loaded.',
   emptyEditor: 'No tools recorded yet. Add the tools and services your system uses, or pick them from the catalog with Quick add.',
   emptyReader: 'No tools recorded yet. A Tenant Owner or Admin can add them.',
-  emptyFiltered: 'No tools match your search and filter.',
+  emptyFiltered: 'No tools match your search and filters.',
   noProgram: 'No program is open, so control links and boundary membership are not shown. The register itself is shared by every program.',
   programLoading: 'Loading the program boundary…',
   programFailed: "The program's boundary and control links could not be loaded. The register itself is unaffected.",
@@ -61,6 +62,7 @@ export const INVENTORY_UI_TEXT = {
   evidenceEmpty: "No tool is linked to a control in this program yet. Use a tool's Controls cell to link them.",
   costsIntro: 'Annual cost and renewals from the register. Programs that have not declared their tools count the whole register.',
   membershipsFailed: 'The per-program totals could not be loaded.',
+  poamHeaderHint: 'Linked controls that are not Met in this program, one POA&M entry each. Vulnerability POA&M items are not counted.',
 } as const;
 
 export const DEPLOYMENT_LABELS: Record<ToolDeployment, string> = {
@@ -207,14 +209,26 @@ export function triLabel(b: boolean | null): 'Yes' | 'No' | 'Not answered' {
   return b === null ? 'Not answered' : b ? 'Yes' : 'No';
 }
 
+/** The option text of the asset-category filter (the panel appends the count). */
+export function categoryFilterLabel(c: ToolCategoryFilter): string {
+  if (c === 'ALL') return 'All categories';
+  if (c === 'UNCLASSIFIED') return 'Not classified';
+  return CATEGORY_INFO[c].label;
+}
+
+/** The CRM cell: the recorded answer always; a link to the newest CRM document on file for the tool's vendor in this program, and how many more there are. */
+export function crmCell(onFile: boolean | null, docs: number): { text: string; open: string | null; more: string | null } {
+  return { text: triLabel(onFile), open: docs > 0 ? 'Open CRM' : null, more: docs > 1 ? `+${docs - 1} more` : null };
+}
+
 /**
  * The table's columns in order: the Controls and Boundary columns need the program, the cost column needs a write role, Actions needs one too. The
- * Accountable column needs a server-backed organization with an open program (assignments are per program).
+ * Accountable column needs a server-backed organization with an open program (assignments are per program). The Open POA&M column needs the program too.
  */
 export function registerColumns(a: { showCost: boolean; programParts: boolean; canEdit: boolean; owners: boolean }): string[] {
   return [
     'tool', 'deployment', 'category', 'fedramp', 'crm', 'users', 'recovery',
-    ...(a.programParts ? ['controls', 'boundary'] : []),
+    ...(a.programParts ? ['controls', 'poam', 'boundary'] : []),
     ...(a.owners ? ['accountable'] : []),
     ...(a.showCost ? ['cost'] : []),
     'renewal',
@@ -297,6 +311,24 @@ export function removedFromOrderText(name: string): string {
 export function controlsCell(n: number | null, programName: string | null): { text: string; sr: string } {
   if (n === null) return { text: '—', sr: 'No program open' };
   return { text: String(n), sr: `${n} ${plural(n, 'control', 'controls')} linked in ${programName ?? 'this program'}` };
+}
+
+/**
+ * The Open POA&M cell: the catalog controls linked to the tool that are not Met (one control POA&M entry each; vulnerability items are not counted).
+ * `open` is null while the program's control statuses are not loaded.
+ */
+export function poamCell(open: readonly string[] | null, linked: number): { kind: 'unknown' | 'no_links' | 'none' | 'one' | 'many'; text: string; sr: string } {
+  if (linked === 0) return { kind: 'no_links', text: '—', sr: 'No controls linked' };
+  if (open === null) return { kind: 'unknown', text: '—', sr: 'Shown once the control statuses are loaded' };
+  if (open.length === 0) return { kind: 'none', text: 'None open', sr: 'No open POA&M entries' };
+  if (open.length === 1) return { kind: 'one', text: '1 open', sr: '1 open POA&M entry' };
+  return { kind: 'many', text: `${open.length} open`, sr: `${open.length} open POA&M entries` };
+}
+
+export function poamListText(n: number, programName: string): string {
+  return n === 1
+    ? `1 control linked to this tool is not Met in ${programName}. Choose it to open its POA&M entry.`
+    : `${n} controls linked to this tool are not Met in ${programName}. Choose one to open its POA&M entry.`;
 }
 
 /** A control link of any register: tools carry the evidence-source flag, documents do not (a missing flag counts as false). */
@@ -475,6 +507,39 @@ const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' 
 
 export function formatUsd(c: number): string {
   return USD.format(c / 100);
+}
+
+// ---- Cost groups ----
+
+/** The row label of a tool-type cost group (key from toolTypeCostKey). */
+export function toolTypeGroupLabel(key: string): string {
+  if (key === 'UNSET') return 'Type not set';
+  return (TOOL_TYPE_LABELS as Record<string, string>)[key] ?? key;
+}
+
+/**
+ * The row label of a vendor cost group (key from vendorCostKey): the vendor register's name, else the first tool's typed vendor name. `vendorNames`
+ * is null while the vendor register is not loaded.
+ */
+export function vendorGroupLabel(key: string, typedName: string, vendorNames: Record<string, string> | null): string {
+  const typed = typedName.trim();
+  if (key.startsWith('vendor:')) {
+    const name = vendorNames?.[key.slice('vendor:'.length)];
+    if (name) return name;
+    if (typed) return typed;
+    return vendorNames === null ? 'Vendor name not loaded' : 'Vendor record no longer in the register';
+  }
+  if (key.startsWith('name:') && typed) return typed;
+  return 'No vendor recorded';
+}
+
+/** The cells of a cost-group row: a group with no recorded cost says so instead of $0.00, and a missing cost is a count, never zero. */
+export function costGroupCells(g: Pick<CostGroup, 'toolIds' | 'totalCents' | 'withCost' | 'missingCost'>): { tools: string; total: string; missing: string } {
+  return {
+    tools: String(g.toolIds.length),
+    total: g.withCost === 0 ? 'No cost recorded' : formatUsd(g.totalCents),
+    missing: g.missingCost === 0 ? 'None' : String(g.missingCost),
+  };
 }
 
 // ---- The tool form ----

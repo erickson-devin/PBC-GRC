@@ -44,11 +44,19 @@ import {
   validateToolForm,
   fedrampCell,
   triLabel,
+  TOOL_TYPE_LABELS,
+  categoryFilterLabel,
+  costGroupCells,
+  crmCell,
+  poamCell,
+  poamListText,
+  toolTypeGroupLabel,
+  vendorGroupLabel,
 } from '../src/data/inventory/inventoryUiView';
 import { ToolRecoveryOrder } from '../src/components/inventory/ToolRecoveryOrder';
 import { ToolEvidenceStatus } from '../src/components/inventory/ToolEvidenceStatus';
 import { ToolCostSummary } from '../src/components/inventory/ToolCostSummary';
-import { rollupCosts } from '../src/data/inventory/costRollup';
+import { rollupCosts, rollupCostsBy, toolTypeCostKey, vendorCostKey } from '../src/data/inventory/costRollup';
 import type { InventoryTool } from '../src/types/inventory';
 
 /** The Tools and Services screens: their pure view logic (sort, parse, validate, merge, texts) and the presentational components rendered on the server. */
@@ -221,7 +229,9 @@ assert(surveyNotice(1) === '1 tool suggested from your technology survey.' && su
 const bare = registerColumns({ showCost: false, programParts: false, canEdit: false, owners: false });
 assert(!bare.some((c) => ['cost', 'controls', 'boundary', 'accountable', 'actions'].includes(c)), 'IU16 a read role without a program sees no cost, controls, boundary, accountable or actions', bare);
 const all = registerColumns({ showCost: true, programParts: true, canEdit: true, owners: true });
-assert(all.length === 13 && all.join() === 'tool,deployment,category,fedramp,crm,users,recovery,controls,boundary,accountable,cost,renewal,actions', 'IU16 all columns in order', all);
+assert(all.length === 14 && all.join() === 'tool,deployment,category,fedramp,crm,users,recovery,controls,poam,boundary,accountable,cost,renewal,actions', 'IU16 all columns in order', all);
+const programNoCost = registerColumns({ showCost: false, programParts: true, canEdit: false, owners: false });
+assert(programNoCost.join() === 'tool,deployment,category,fedramp,crm,users,recovery,controls,poam,boundary,renewal', 'IU16b the Open POA&M column follows the program columns', programNoCost);
 const ownersOnly = registerColumns({ showCost: false, programParts: false, canEdit: false, owners: true });
 assert(ownersOnly.join() === 'tool,deployment,category,fedramp,crm,users,recovery,accountable,renewal', 'IU16 the accountable column needs only the open program', ownersOnly);
 assert(registerCountCaption(1, 1) === '1 tool' && registerCountCaption(12, 12) === '12 tools' && registerCountCaption(3, 12) === '3 of 12 tools', 'IU16 caption');
@@ -259,6 +269,8 @@ const chtml = renderToStaticMarkup(
     program: null,
     renewals: [{ id: 'a', name: 'A', renewalDate: '2026-12-01', daysLeft: 12 }],
     perProgram: { status: 'error', rows: [] },
+    byType: [],
+    byVendor: [],
     onRetry: () => undefined,
   })
 );
@@ -269,10 +281,13 @@ const chtml2 = renderToStaticMarkup(
     program: { name: 'P1', rollup: rollupCosts(costTools) },
     renewals: [],
     perProgram: { status: 'ready', rows: [{ programId: 'p', name: 'P1', archived: true, declared: false, toolCount: 2, totalCents: 152500 }] },
+    byType: [],
+    byVendor: [],
     onRetry: () => undefined,
   })
 );
 assert(chtml2.includes('No renewals in the next 60 days.') && chtml2.includes('P1 (archived)') && chtml2.includes('Whole register (2)') && chtml2.includes('In P1'), 'IU19 per-program table');
+assert(!chtml2.includes('By tool type') && !chtml2.includes('By vendor'), 'IU19b with empty groups there are no type or vendor tables');
 
 // IU20 quick add source
 const quick = src('src/components/inventory/ToolQuickAddDialog.tsx');
@@ -331,6 +346,71 @@ assert(rbd.map((l) => l.controlId).join() === 'c1,c3,c4' && rbd.every((l) => !('
 const shared = src('src/components/inventory/ControlLinksDialog.tsx');
 assert(!/console\.|localStorage|sessionStorage|dangerouslySetInnerHTML|\balert\(/.test(shared) && !/console\.|localStorage|sessionStorage|dangerouslySetInnerHTML|\balert\(/.test(src('src/components/inventory/EvidenceAttachFieldset.tsx')), 'IU24 the shared dialogs have no console, browser storage, alert or raw HTML');
 assert(src('src/components/inventory/ToolControlsEditor.tsx').includes('<ControlLinksDialog'), 'IU24 the tool editor is built on the shared dialog');
+
+// IU25 the asset-category filter labels
+assert(categoryFilterLabel('ALL') === 'All categories' && categoryFilterLabel('UNCLASSIFIED') === 'Not classified' && categoryFilterLabel('CUI_ASSET') === 'CUI Asset' && categoryFilterLabel('SECURITY_PROTECTION') === 'Security Protection Asset (SPA)', 'IU25 category filter labels');
+
+// IU26 the Open POA&M cell
+const noLinks = { kind: 'no_links', text: '—', sr: 'No controls linked' };
+assert(JSON.stringify(poamCell(null, 0)) === JSON.stringify(noLinks) && JSON.stringify(poamCell([], 0)) === JSON.stringify(noLinks), 'IU26 a tool with no linked controls has no POA&M cell');
+assert(JSON.stringify(poamCell(null, 3)) === JSON.stringify({ kind: 'unknown', text: '—', sr: 'Shown once the control statuses are loaded' }), 'IU26 unknown until the statuses are loaded');
+assert(JSON.stringify(poamCell([], 2)) === JSON.stringify({ kind: 'none', text: 'None open', sr: 'No open POA&M entries' }), 'IU26 none open');
+assert(JSON.stringify(poamCell(['c1'], 1)) === JSON.stringify({ kind: 'one', text: '1 open', sr: '1 open POA&M entry' }), 'IU26 one open');
+assert(JSON.stringify(poamCell(['c1', 'c2', 'c3'], 5)) === JSON.stringify({ kind: 'many', text: '3 open', sr: '3 open POA&M entries' }), 'IU26 several open');
+assert(poamListText(3, 'P1') === '3 controls linked to this tool are not Met in P1. Choose one to open its POA&M entry.' && poamListText(1, 'P1') === '1 control linked to this tool is not Met in P1. Choose it to open its POA&M entry.', 'IU26 list texts');
+assert(INVENTORY_UI_TEXT.poamHeaderHint.includes('Vulnerability POA&M items are not counted'), 'IU26 the header hint says vulnerability items are not counted');
+
+// IU27 the CRM cell
+assert(JSON.stringify(crmCell(null, 0)) === JSON.stringify({ text: 'Not answered', open: null, more: null }), 'IU27 no answer, no document');
+assert(JSON.stringify(crmCell(true, 1)) === JSON.stringify({ text: 'Yes', open: 'Open CRM', more: null }), 'IU27 one document');
+assert(JSON.stringify(crmCell(false, 3)) === JSON.stringify({ text: 'No', open: 'Open CRM', more: '+2 more' }) && crmCell(null, 2).more === '+1 more', 'IU27 more documents, and the recorded answer is kept next to a document');
+
+// IU28 cost group labels
+assert(toolTypeGroupLabel('UNSET') === 'Type not set' && toolTypeGroupLabel('EDR') === TOOL_TYPE_LABELS.EDR && toolTypeGroupLabel('MYSTERY') === 'MYSTERY', 'IU28 tool type labels');
+assert(vendorGroupLabel('vendor:v1', ' Typed ', { v1: 'Acme Corp' }) === 'Acme Corp' && vendorGroupLabel('vendor:v2', ' Typed ', { v1: 'Acme Corp' }) === 'Typed', 'IU28 vendor label: the register name, else the typed name');
+assert(vendorGroupLabel('vendor:v2', '  ', {}) === 'Vendor record no longer in the register' && vendorGroupLabel('vendor:v1', 'Typed', null) === 'Typed' && vendorGroupLabel('vendor:v1', '', null) === 'Vendor name not loaded', 'IU28 vendor label when the record is gone or not loaded');
+assert(vendorGroupLabel('name:acme', ' Acme ', {}) === 'Acme' && vendorGroupLabel('none', '', {}) === 'No vendor recorded', 'IU28 typed-name and no-vendor labels');
+
+// IU29 cost group cells
+assert(JSON.stringify(costGroupCells({ toolIds: ['a', 'b'], totalCents: 150000, withCost: 2, missingCost: 0 })) === JSON.stringify({ tools: '2', total: '$1,500.00', missing: 'None' }), 'IU29 a fully costed group');
+assert(JSON.stringify(costGroupCells({ toolIds: ['c'], totalCents: 0, withCost: 0, missingCost: 1 })) === JSON.stringify({ tools: '1', total: 'No cost recorded', missing: '1' }), 'IU29 a group with no cost says so instead of $0.00');
+assert(JSON.stringify(costGroupCells({ toolIds: ['c', 'e'], totalCents: 7, withCost: 1, missingCost: 1 })) === JSON.stringify({ tools: '2', total: '$0.07', missing: '1' }), 'IU29 a partly costed group');
+
+// IU30 cost groups, rendered
+const gt = [
+  mk({ id: 'A', name: 'A', toolType: 'EDR', vendorId: 'v1', annualCostCents: 100000 }),
+  mk({ id: 'B', name: 'B', toolType: 'EDR', vendorName: ' Acme ', annualCostCents: 50000 }),
+  mk({ id: 'C', name: 'C', vendorName: 'acme', annualCostCents: null }),
+  mk({ id: 'D', name: 'D', toolType: 'SIEM', annualCostCents: 2500 }),
+];
+const gByType = rollupCostsBy(gt, toolTypeCostKey).map((g) => ({ ...g, label: toolTypeGroupLabel(g.key) }));
+const gByVendor = rollupCostsBy(gt, vendorCostKey).map((g) => ({ ...g, label: vendorGroupLabel(g.key, gt.find((t) => t.id === g.toolIds[0])!.vendorName, { v1: 'Acme Corp' }) }));
+const ghtml = renderToStaticMarkup(
+  React.createElement(ToolCostSummary, {
+    total: rollupCosts(gt),
+    program: null,
+    renewals: [],
+    perProgram: { status: 'ready', rows: [] },
+    byType: gByType,
+    byVendor: gByVendor,
+    onRetry: () => undefined,
+  })
+);
+assert(ghtml.includes('By tool type') && ghtml.includes('Annual cost by vendor') && ghtml.includes(TOOL_TYPE_LABELS.EDR) && ghtml.includes('$1,500.00') && ghtml.includes('Acme Corp') && ghtml.includes('No vendor recorded') && ghtml.includes('$25.00'), 'IU30 both group tables render', ghtml.slice(-1500));
+assert(/Type not set<\/th><td[^>]*>1<\/td><td[^>]*>No cost recorded<\/td><td[^>]*>1<\/td>/.test(ghtml), 'IU30 a type with no recorded cost says so');
+assert(/>Acme<\/th><td[^>]*>2<\/td><td[^>]*>\$500\.00<\/td><td[^>]*>1<\/td>/.test(ghtml), 'IU30 vendors typed with different case and spacing are one row');
+
+// IU31 panel source
+const panelRegion = panel.slice(panel.indexOf('// Another organization'), panel.indexOf('}, [tenantId, activeProgram?.id]);'));
+assert(panel.includes('filterTools(reg.tools, filter, query, category)') && panel.includes('categoryCounts(reg.tools)'), 'IU31 the category filter feeds the shown rows and the counts');
+assert(panelRegion.includes("setCategory('ALL');") && panelRegion.includes('setPoamFor(null);') && panelRegion.includes('setDocsFor(null);'), 'IU31 the reset effect clears the category, POA&M and documents state', panelRegion.slice(0, 200));
+assert(panel.includes('htmlFor={`${baseId}-category`}'), 'IU31 the category select has a label');
+assert(panel.includes("requestFocus('poam_control', controlId, 'poam')") && panel.includes("notesStatus === 'loaded'") && panel.includes('programReady && statusesLoaded ? openPoamControlsByTool('), 'IU31 POA&M links work only once the program statuses are loaded');
+assert(panel.includes('crmDocuments(') && panel.includes('setPreviewEvidence(item)') && panel.includes('<VendorDocumentsDialog'), 'IU31 the CRM cell opens the evidence preview and the vendor documents');
+assert(panel.includes('costsShown ? rollupCostsBy(reg.tools, toolTypeCostKey)'), 'IU31 the cost groups are computed only under the cost guard');
+assert(!/SORTABLE[^\n]*poam/.test(panel), 'IU31 the POA&M column is not sortable');
+assert(!panel.includes('documentCompilers') && !panel.includes('reports/poamView') && !panel.includes("from '../reports/"), 'IU31 the panel does not import the report compilers');
+assert(panel.includes('INVENTORY_UI_TEXT.poamHeaderHint'), 'IU31 the header carries the hint');
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 if (passed !== total) process.exitCode = 1;

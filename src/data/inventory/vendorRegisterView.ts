@@ -265,15 +265,24 @@ export function docRows(
   links: VendorDocumentLink[],
   vendorId: string,
   ev: EvidenceLike[]
-): { evidenceId: string; docKind: VendorDocumentKind; name: string | null; controlId: string | null; missing: boolean }[] {
+): { evidenceId: string; docKind: VendorDocumentKind; name: string | null; controlId: string | null; missing: boolean; linkedAt: string }[] {
   const byId = new Map(ev.map((e) => [e.id, e]));
   return links
     .filter((l) => l.vendorId === vendorId)
     .map((l) => {
       const e = byId.get(l.evidenceId);
-      return { evidenceId: l.evidenceId, docKind: l.docKind, name: e ? e.name : null, controlId: e ? e.controlId : null, missing: !e };
+      return { evidenceId: l.evidenceId, docKind: l.docKind, name: e ? e.name : null, controlId: e ? e.controlId : null, missing: !e, linkedAt: l.linkedAt };
     })
     .sort((a, b) => Number(a.missing) - Number(b.missing) || (a.name ?? '').toLowerCase().localeCompare((b.name ?? '').toLowerCase()) || a.evidenceId.localeCompare(b.evidenceId));
+}
+
+/** The customer responsibility matrices (CRM) on file for a vendor in this program, newest link first; a file that is no longer in the program is left out. */
+export function crmDocuments(links: VendorDocumentLink[], vendorId: string | null, ev: EvidenceLike[]): { evidenceId: string; name: string }[] {
+  if (vendorId === null) return [];
+  return docRows(links, vendorId, ev)
+    .filter((r) => r.docKind === 'CRM' && !r.missing)
+    .sort((a, b) => b.linkedAt.localeCompare(a.linkedAt) || a.evidenceId.localeCompare(b.evidenceId))
+    .map((r) => ({ evidenceId: r.evidenceId, name: r.name as string }));
 }
 
 /** Never carries the file name. */

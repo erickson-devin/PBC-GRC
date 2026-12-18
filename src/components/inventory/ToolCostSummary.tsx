@@ -1,8 +1,8 @@
 import React, { useId } from 'react';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { CATEGORY_INFO, CMMC_ASSET_CATEGORIES } from '../../data/telemetry/assetScope';
-import { INVENTORY_UI_TEXT, formatUsd } from '../../data/inventory/inventoryUiView';
-import type { CostRollup } from '../../data/inventory/costRollup';
+import { INVENTORY_UI_TEXT, costGroupCells, formatUsd } from '../../data/inventory/inventoryUiView';
+import type { CostGroup, CostRollup } from '../../data/inventory/costRollup';
 
 interface ToolCostSummaryProps {
   total: CostRollup;
@@ -12,6 +12,9 @@ interface ToolCostSummaryProps {
     status: 'loading' | 'ready' | 'error' | 'unsupported';
     rows: { programId: string; name: string; archived: boolean; declared: boolean; toolCount: number; totalCents: number }[];
   };
+  /** Per tool type and per vendor, labelled by the caller; empty when the role cannot see cost. */
+  byType: (CostGroup & { label: string })[];
+  byVendor: (CostGroup & { label: string })[];
   onRetry: () => void;
 }
 
@@ -20,8 +23,43 @@ const secondaryButton = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 
 
 const withoutCaption = (r: CostRollup): string => `${r.withCost} with a cost, ${r.missingCost} without`;
 
+const CostGroupTable: React.FC<{ heading: string; caption: string; firstColumn: string; groups: (CostGroup & { label: string })[] }> = ({ heading, caption, firstColumn, groups }) => {
+  if (groups.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      <h4 className="text-xs font-semibold text-slate-300">{heading}</h4>
+      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/60">
+        <table className="table w-full text-left text-xs border-collapse">
+          <caption className="sr-only">{caption}</caption>
+          <thead>
+            <tr className="border-b border-slate-800 bg-slate-900/80 text-slate-400 font-semibold">
+              <th scope="col" className="py-2.5 px-3">{firstColumn}</th>
+              <th scope="col" className="py-2.5 px-3">Tools</th>
+              <th scope="col" className="py-2.5 px-3">Annual cost</th>
+              <th scope="col" className="py-2.5 px-3">Without a cost</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800/60">
+            {groups.map((g) => {
+              const c = costGroupCells(g);
+              return (
+                <tr key={g.key}>
+                  <th scope="row" className="py-2.5 px-3 font-normal text-white break-words max-w-[16rem]">{g.label}</th>
+                  <td className="py-2.5 px-3 text-slate-300">{c.tools}</td>
+                  <td className="py-2.5 px-3 font-mono text-slate-200">{c.total}</td>
+                  <td className={`py-2.5 px-3 ${g.missingCost > 0 ? 'text-amber-300' : 'text-slate-300'}`}>{c.missing}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
 /** Annual cost and renewals of the register. Rendered only for the write roles; a missing cost is never counted as zero. Presentational. */
-export const ToolCostSummary: React.FC<ToolCostSummaryProps> = ({ total, program, renewals, perProgram, onRetry }) => {
+export const ToolCostSummary: React.FC<ToolCostSummaryProps> = ({ total, program, renewals, perProgram, byType, byVendor, onRetry }) => {
   const hId = useId();
   return (
     <section aria-labelledby={hId} className="space-y-4">
@@ -105,6 +143,13 @@ export const ToolCostSummary: React.FC<ToolCostSummaryProps> = ({ total, program
           </div>
         )}
       </div>
+
+      {(byType.length > 0 || byVendor.length > 0) && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <CostGroupTable heading="By tool type" caption="Annual cost by tool type" firstColumn="Tool type" groups={byType} />
+          <CostGroupTable heading="By vendor" caption="Annual cost by vendor" firstColumn="Vendor" groups={byVendor} />
+        </div>
+      )}
     </section>
   );
 };
