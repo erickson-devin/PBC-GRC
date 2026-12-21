@@ -60,6 +60,7 @@ import {
   informationTypeFlagItems,
 } from '../../data/inventory/sspInventory';
 import { userDevicesSubsection } from '../../data/ssp/sspUserDevices';
+import { reportSubsectionPlainText } from '../../data/reports/subsectionText';
 import { informationTypesCopyLine, systemDetailsCopyLines, systemDetailsRows } from '../../data/ssp/sspInventoryView';
 import { DOCUMENTS_NOT_AVAILABLE, SSP_DOCUMENT_HEADERS, documentsSubsection, sspDocumentTableRows } from '../../data/documents/sspDocuments';
 import { ErrorNotice } from '../common/ErrorNotice';
@@ -119,7 +120,8 @@ export const SSPBuilder: React.FC = () => {
 
   // Another screen (the export modal's gap list) can ask for a section: then the builder opens on the edit view
   const [viewMode, setViewMode] = useState<'document' | 'form'>(() => (sspFocusSection ? 'form' : 'document'));
-  const deviceLc = useDeviceLifecycle({ enabled: viewMode === 'document' });
+  // 2.1.3 (#372): loaded in both views, because Download MD and Copy Plaintext sit in the toolbar of the edit view too
+  const deviceLc = useDeviceLifecycle();
   const userDevicesSub = useMemo(() => (deviceLc.summary ? userDevicesSubsection(deviceLc.summary, activeFramework) : null), [deviceLc.summary, activeFramework]);
   const [activeSection, setActiveSection] = useState<SspSectionId>('identification');
   const [focusPending, setFocusPending] = useState(false);
@@ -250,6 +252,8 @@ export const SSPBuilder: React.FC = () => {
     text += `ASSESSMENT DATE: ${meta.assessmentDate}\n`;
     text += `EVIDENCE VAULT (LOCAL): tenants/${currentTenant.id}/\n\n`;
     text += `SYSTEM BOUNDARY & SCOPE:\n${boundaryScope}\n\n`;
+    // 2.1.3 (#372): what the on-screen document shows, from the same subsection; nothing while loading or when it failed
+    if (userDevicesSub) text += reportSubsectionPlainText(userDevicesSub);
     if (docs.snapshot.diagrams) text += sspDiagramsPlainText(docs.snapshot.diagrams);
     text += `RESPONSIBLE ROLES:\n`;
     for (const line of sspRoleLines({ profile, legacySystemOwner: meta.systemOwner, framework: activeFramework })) text += `- ${line.label}: ${line.value}\n`;
@@ -360,7 +364,7 @@ export const SSPBuilder: React.FC = () => {
           <span role="status" aria-live="polite" className={copyFailed ? 'text-xs text-amber-300' : 'sr-only'}>{copyFailed ? COPY_FAILED_MESSAGE : ''}</span>
 
           <button
-            onClick={() => exportAssessmentMarkdown(profileHook.profile, inv.status === 'loading' ? null : inv.snapshot, docs.status === 'loading' ? null : docs.snapshot, providerNames)}
+            onClick={() => exportAssessmentMarkdown(profileHook.profile, inv.status === 'loading' ? null : inv.snapshot, docs.status === 'loading' ? null : docs.snapshot, providerNames, deviceLc.summary)}
             className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
           >
             <Download className="w-3.5 h-3.5 text-slate-400" />
@@ -865,7 +869,7 @@ export const SSPBuilder: React.FC = () => {
               <span className="text-slate-900">{meta.systemEnvironment}</span>
             </div>
 
-            {/* 2.1.3 (#347): the user devices in the words of the compiled SSP (userDevicesSubsection); nothing while loading or when it failed */}
+            {/* 2.1.3 (#347): the user devices in the words of the compiled SSP (userDevicesSubsection), which the Markdown and the copied text use too; nothing while loading or when it failed */}
             {userDevicesSub && (
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-slate-700">{userDevicesSub.title}</h4>

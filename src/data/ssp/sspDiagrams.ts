@@ -10,6 +10,7 @@ import type { ReportFigure, ReportSubsection } from '../../types/report';
 import { previewKind } from '../../services/evidenceBlobScrub';
 import { hasUsableCopy, type ExpectedDocument } from '../documents/expectedDocuments';
 import { primarySource } from '../documents/documentRegisterView';
+import { oneLine } from '../reports/subsectionText';
 import type { SspItemStatus } from './sspCompleteness';
 
 export type SspDiagramSlot = 'network' | 'dataflow';
@@ -247,8 +248,6 @@ export function sspDiagramSubsections(s: SspDiagramsSnapshot): ReportSubsection[
   });
 }
 
-const mdLine = (v: string): string => v.replace(/\r?\n|\r/g, ' ');
-
 /** The Markdown of 2.1.4 and 2.1.5: files by title, file name and SHA-256 only. Ends with a blank line; goes between 2.1 and 2.2. */
 export function sspDiagramsMarkdown(s: SspDiagramsSnapshot): string {
   let md = '';
@@ -260,7 +259,7 @@ export function sspDiagramsMarkdown(s: SspDiagramsSnapshot): string {
       continue;
     }
     md += `${[diagramIntro(st.slot), counts].filter((n) => n !== '').join(' ')}\n\n`;
-    for (const f of st.files) md += `- **${mdLine(f.documentTitle)}**: ${mdLine(f.fileName)}, SHA-256 ${f.sha256 ?? NOT_RECORDED_HASH}\n`;
+    for (const f of st.files) md += `- **${oneLine(f.documentTitle)}**: ${oneLine(f.fileName)}, SHA-256 ${f.sha256 ?? NOT_RECORDED_HASH}\n`;
     md += `\nImages are embedded in the printable SSP only; this Markdown lists the files by name and SHA-256.\n\n`;
   }
   return md;
@@ -279,7 +278,7 @@ export function sspDiagramsPlainText(s: SspDiagramsSnapshot): string {
       continue;
     }
     text += `${[diagramIntro(st.slot), counts].filter((n) => n !== '').join(' ')}\n\n`;
-    for (const f of st.files) text += `- ${mdLine(f.documentTitle)}: ${mdLine(f.fileName)}, SHA-256 ${f.sha256 ?? NOT_RECORDED_HASH}\n`;
+    for (const f of st.files) text += `- ${oneLine(f.documentTitle)}: ${oneLine(f.fileName)}, SHA-256 ${f.sha256 ?? NOT_RECORDED_HASH}\n`;
     text += `\nImages are embedded in the printable SSP only; this text lists the files by name and SHA-256.\n\n`;
   }
   return text;

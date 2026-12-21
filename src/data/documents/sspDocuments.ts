@@ -8,6 +8,7 @@ import type { GovernanceDocument, ProgramDocuments, ReviewState } from '../../ty
 import type { SspItemStatus } from '../ssp/sspCompleteness';
 import { diagramCompletenessItems, type SspDiagramSlot, type SspDiagramsSnapshot } from '../ssp/sspDiagrams';
 import { NOT_RECORDED } from '../reports/documentDefaults';
+import { markdownTable } from '../reports/subsectionText';
 import { DOCUMENT_KIND_LABELS, controlCountsByDocument, documentsInProgram, primarySource, reviewState, sortDocuments } from './documentRegisterView';
 
 export interface SspDocumentRow {
@@ -139,17 +140,13 @@ export function documentsSubsection(s: SspDocumentsSnapshot): ReportSubsection {
   return { title: SUBSECTION_TITLE, content: [INTRO, ...notes].join(' '), table: { headers: SSP_DOCUMENT_HEADERS, rows: sspDocumentTableRows(s) } };
 }
 
-const mdCell = (v: string): string => v.replace(/\r?\n|\r/g, ' ').replace(/\|/g, '\\|');
-const mdTable = (headers: string[], rows: string[][]): string =>
-  `| ${headers.map(mdCell).join(' | ')} |\n| ${headers.map(() => '---').join(' | ')} |\n${rows.map((r) => `| ${r.map(mdCell).join(' | ')} |`).join('\n')}\n`;
-
 /** The Markdown of 1.3.2 (the same rows as the compiled SSP), ending with a blank line; goes between 1.3.1 and 1.4 in the Markdown SSP. */
 export function sspDocumentsMarkdown(s: SspDocumentsSnapshot): string {
   const md = `### ${SUBSECTION_TITLE}\n\n`;
   if (!s.supported) return `${md}${DOCUMENTS_NOT_AVAILABLE}\n\n`;
   const notes = [draftNote(s.draftCount), expectedLine(s)].filter((n) => n !== '');
   if (s.rows.length === 0) return `${md}${[NO_APPROVED_DOCUMENTS, ...notes].join(' ')}\n\n`;
-  return `${md}${[INTRO, ...notes].join(' ')}\n\n${mdTable(SSP_DOCUMENT_HEADERS, sspDocumentTableRows(s))}\n`;
+  return `${md}${[INTRO, ...notes].join(' ')}\n\n${markdownTable(SSP_DOCUMENT_HEADERS, sspDocumentTableRows(s))}\n`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- completeness

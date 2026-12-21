@@ -10,6 +10,7 @@ import type { SspItemStatus } from '../ssp/sspCompleteness';
 import type { CuiRegistry } from '../cui/cuiRegistry';
 import { CATEGORY_INFO } from '../telemetry/assetScope';
 import { NOT_RECORDED } from '../reports/documentDefaults';
+import { markdownTable } from '../reports/subsectionText';
 import { boundaryTools } from './toolRegisterView';
 
 export interface SspInventoryToolRow {
@@ -195,23 +196,19 @@ export function dataInventorySubsection(s: SspInventorySnapshot, framework: stri
   return { title, items, table: { headers: DATA_INVENTORY_HEADERS, rows: dataInventoryTableRows(s) } };
 }
 
-const mdCell = (v: string): string => v.replace(/\r?\n|\r/g, ' ').replace(/\|/g, '\\|');
-const mdTable = (headers: string[], rows: string[][]): string =>
-  `| ${headers.map(mdCell).join(' | ')} |\n| ${headers.map(() => '---').join(' | ')} |\n${rows.map((r) => `| ${r.map(mdCell).join(' | ')} |`).join('\n')}\n`;
-
 /** The Markdown of 1.3, 1.3.1 and 1.4 (the same rows as the compiled SSP), ending with a blank line, placed after 1.2 in the Markdown SSP. */
 export function sspInventoryMarkdown(s: SspInventorySnapshot, framework: string): string {
   let md = `## 1.3 System Details\n\n`;
   if (!s.supported) return `${md}${INVENTORY_NOT_AVAILABLE}\n\n## 1.4 Information Types (FCI and CUI)\n\n${INVENTORY_NOT_AVAILABLE}\n\n`;
   md += `### 1.3.1 Number of End Users and Privileged Users\n\n`;
-  md += s.tools.length === 0 ? `${NO_TOOLS_RECORDED}\n\n` : `${mdTable(SYSTEM_DETAILS_HEADERS, systemDetailsTableRows(s))}\n`;
+  md += s.tools.length === 0 ? `${NO_TOOLS_RECORDED}\n\n` : `${markdownTable(SYSTEM_DETAILS_HEADERS, systemDetailsTableRows(s))}\n`;
   md += `## 1.4 Information Types (FCI and CUI)\n\n`;
   for (const item of informationTypeFlagItems(s)) md += `- **${item.label}:** ${item.value}\n`;
   if (s.registryAsOf) md += `- **CUI category list (NARA CUI Registry) as of:** ${s.registryAsOf}\n`;
   md += `\n`;
   md += s.categories.length === 0
     ? `${cuiCategoryRequirement(framework) ? `${NO_CUI_CATEGORIES_SELECTED} ${cuiCategoryRequirement(framework)}` : NO_CUI_CATEGORIES_SELECTED}\n\n`
-    : `${mdTable(DATA_INVENTORY_HEADERS, dataInventoryTableRows(s))}\n`;
+    : `${markdownTable(DATA_INVENTORY_HEADERS, dataInventoryTableRows(s))}\n`;
   return md;
 }
 

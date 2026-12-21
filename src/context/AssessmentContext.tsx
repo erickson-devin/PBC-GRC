@@ -42,6 +42,7 @@ import { SSP_METADATA_FIELDS, type SspField, type SspMetadataFields } from '../t
 import { validateSspProfile, type SspProfile } from '../types/sspProfile';
 import type { SspInventorySnapshot } from '../data/inventory/sspInventory';
 import type { SspDocumentsSnapshot } from '../data/documents/sspDocuments';
+import type { UserDeviceSummary } from '../types/osLifecycle';
 import type { SspSectionId } from '../data/ssp/sspSections';
 import {
   SSP_METADATA_STALE_MESSAGE,
@@ -196,8 +197,8 @@ interface AssessmentContextType {
   /** Controls the last successful import set to their objectives' status because the file had them Met without every objective Met (#292). */
   importControlsLowered: () => number;
   exportAssessmentJSON: () => void;
-  /** Downloads the Markdown SSP; `profile` is the program's SSP profile (identifier, categorization, roles, maintenance), null when none is recorded. */
-  exportAssessmentMarkdown: (profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>) => void;
+  /** Downloads the Markdown SSP; `profile` is the program's SSP profile (identifier, categorization, roles, maintenance), null when none is recorded; `userDevices` is the 2.1.3 summary (left out when null). */
+  exportAssessmentMarkdown: (profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>, userDevices?: UserDeviceSummary | null) => void;
   /** Browser-only tenants: saves the SSP profile in this browser's cache. Does nothing for a server-backed tenant (its profile lives on the server) or a read-only role. */
   setBrowserSspProfile: (profile: SspProfile) => void;
   /** The SSP builder section another screen asked to open (the export modal's gap list). The builder consumes it and calls clearSspFocusSection. */
@@ -2143,8 +2144,8 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [state, activeFramework, currentTenant.id, currentTenant.serverBacked]);
 
   // Action: Export Markdown
-  const exportAssessmentMarkdown = useCallback((profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>) => {
-    StorageService.exportMarkdown(state, frameworkControls, activeFramework, profile ?? (currentTenant.serverBacked ? null : state.sspProfile ?? null), inventory, documents, providerNames);
+  const exportAssessmentMarkdown = useCallback((profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>, userDevices?: UserDeviceSummary | null) => {
+    StorageService.exportMarkdown(state, frameworkControls, activeFramework, profile ?? (currentTenant.serverBacked ? null : state.sspProfile ?? null), inventory, documents, providerNames, userDevices);
   }, [state, frameworkControls, activeFramework, currentTenant.serverBacked]);
 
   // Browser-only tenants keep the SSP profile in the cache (a server-backed tenant's is on the server and never held here)

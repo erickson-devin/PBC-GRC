@@ -22,6 +22,9 @@ import { sspIdentificationItems, sspMaintenanceExceptions, sspMaintenanceItems, 
 import { sspInventoryMarkdown, type SspInventorySnapshot } from '../data/inventory/sspInventory';
 import { sspDocumentsMarkdown, type SspDocumentsSnapshot } from '../data/documents/sspDocuments';
 import { sspDiagramsMarkdown } from '../data/ssp/sspDiagrams';
+import { userDevicesSubsection } from '../data/ssp/sspUserDevices';
+import { reportSubsectionMarkdown } from '../data/reports/subsectionText';
+import type { UserDeviceSummary } from '../types/osLifecycle';
 import { localDateIso } from '../utils/localDate';
 
 const STORAGE_KEY_PREFIX = ASSESSMENT_KEY_PREFIX;
@@ -102,7 +105,8 @@ export function createInitialState(tenant: Tenant, frameworkOverride?: Complianc
 /**
  * The Markdown SSP of the active framework. Pure: exportMarkdown only downloads the result. The outline follows the compiled SSP
  * (1.1 identification and categorization, 1.2 roles, 1.3 and 1.4 inventory, 2.1 to 2.3 environment); `profile` is the program's SSP profile, null when
- * none is recorded; `inventory` is the Tools and Services register as the SSP prints it (without it 1.3 and 1.4 are left out, as before).
+ * none is recorded; `inventory` is the Tools and Services register as the SSP prints it (without it 1.3 and 1.4 are left out, as before);
+ * `userDevices` is the user-device summary of 2.1.3 (without it that subsection is left out, as in the compiled SSP).
  */
 export function buildSspMarkdown(
   state: AssessmentState,
@@ -111,7 +115,8 @@ export function buildSspMarkdown(
   profile?: SspProfile | null,
   inventory?: SspInventorySnapshot | null,
   documents?: SspDocumentsSnapshot | null,
-  providerNames?: Record<string, string>
+  providerNames?: Record<string, string>,
+  userDevices?: UserDeviceSummary | null
 ): string {
   const meta = state.sspMetadata;
   const sspProfile = profile ?? null;
@@ -139,6 +144,8 @@ export function buildSspMarkdown(
     if (documents && at < 0) md += sspDocumentsMarkdown(documents);
   } else if (documents) md += sspDocumentsMarkdown(documents);
   md += `## 2.1 System Scope & Boundary Description\n\n${meta.systemBoundaryScope}\n\n`;
+  // 2.1.3 (#372): the compiled SSP's subsection from the same summary; left out when none was loaded (as in the export and the on-screen document)
+  if (userDevices) md += reportSubsectionMarkdown(userDevicesSubsection(userDevices, framework));
   if (documents?.diagrams) md += sspDiagramsMarkdown(documents.diagrams);
   md += `## 2.2 Operating Environment & Cloud Service Providers (CSPs)\n\n`;
   md += `- **Environment:** ${meta.systemEnvironment}\n`;
@@ -335,9 +342,10 @@ export const StorageService = {
     profile?: SspProfile | null,
     inventory?: SspInventorySnapshot | null,
     documents?: SspDocumentsSnapshot | null,
-    providerNames?: Record<string, string>
+    providerNames?: Record<string, string>,
+    userDevices?: UserDeviceSummary | null
   ): void {
-    const md = buildSspMarkdown(state, controls, framework, profile, inventory, documents, providerNames);
+    const md = buildSspMarkdown(state, controls, framework, profile, inventory, documents, providerNames, userDevices);
     const meta = state.sspMetadata;
 
     const blob = new Blob([md], { type: 'text/markdown' });

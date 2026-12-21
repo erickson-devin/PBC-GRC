@@ -10,7 +10,6 @@ import {
   FileImage,
   FileCode,
   File,
-  Shield,
   HardDrive,
   Building,
   Lock,
@@ -25,6 +24,7 @@ import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { EvidenceItem } from '../../types/cmmc';
 import { EvidenceVault } from '../../services/evidenceVault';
 import { evidenceCoverage } from '../../data/evidenceCoverage';
+import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceStorageLine, evidenceUploadingText, recordedSha256 } from '../../data/evidenceRecordView';
 import { ApiClient } from '../../services/apiClient';
 import { ConfirmDeleteEvidenceDialog } from '../common/ConfirmDeleteEvidenceDialog';
 import { ConfirmDiscardLocalCopyDialog } from './ConfirmDiscardLocalCopyDialog';
@@ -225,11 +225,11 @@ export const EvidenceVaultView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
-            <Paperclip className="w-6 h-6 text-brand-400" />
-            Evidence Vault ({currentTenant.serverBacked ? 'Server' : 'Local'})
+            <Paperclip className="w-6 h-6 text-brand-400" aria-hidden="true" />
+            Evidence Vault
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Tenant-isolated evidence storage with client-side SHA-256 immutability verification for <strong>{currentTenant.name}</strong>.
+            Evidence files for <strong>{currentTenant.name}</strong>. {evidenceStorageLine(Boolean(currentTenant.serverBacked))}
           </p>
         </div>
 
@@ -238,9 +238,9 @@ export const EvidenceVaultView: React.FC = () => {
             <Building className="w-3.5 h-3.5" />
             {currentTenant.cageCode || 'CAGE'}
           </span>
-          <span className="px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 font-mono flex items-center gap-1.5">
-            <HardDrive className="w-3.5 h-3.5" />
-            {currentTenant.serverBacked ? 'Server Vault' : 'Local Vault'}
+          <span className="px-3 py-1 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 flex items-center gap-1.5">
+            <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
+            {evidenceStorageBadge(Boolean(currentTenant.serverBacked))}
           </span>
         </div>
       </div>
@@ -264,7 +264,7 @@ export const EvidenceVaultView: React.FC = () => {
           <p className="text-3xl font-extrabold text-purple-400 font-mono mt-1">
             {(totalBytes / (1024 * 1024)).toFixed(2)} MB
           </p>
-          <p className="text-xs text-slate-400 mt-1">SHA-256 Checksums Verified</p>
+          <p className="text-xs text-slate-400 mt-1">{evidenceHashSummary(state.evidenceIndex)}</p>
         </div>
       </div>
 
@@ -329,8 +329,8 @@ export const EvidenceVaultView: React.FC = () => {
         <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-xl">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-              <Upload className="w-4 h-4 text-brand-400" />
-              Upload Evidence to Control ({currentTenant.serverBacked ? 'Server Vault' : 'Local Vault'} + SHA-256 Pipeline)
+              <Upload className="w-4 h-4 text-brand-400" aria-hidden="true" />
+              Upload Evidence to a Control
             </span>
           </div>
 
@@ -359,12 +359,14 @@ export const EvidenceVaultView: React.FC = () => {
             />
 
             <button
+              type="button"
+              aria-busy={isUploading || undefined}
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading || !targetControlId}
               className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-semibold text-xs transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-lg shadow-brand-500/20"
             >
-              <Upload className="w-4 h-4" />
-              <span>{isUploading ? 'Computing SHA-256 & Uploading...' : 'Choose Files to Upload'}</span>
+              <Upload className="w-4 h-4" aria-hidden="true" />
+              <span>{isUploading ? evidenceUploadingText(Boolean(currentTenant.serverBacked)) : 'Choose Files to Upload'}</span>
             </button>
           </div>
         </div>
@@ -386,6 +388,7 @@ export const EvidenceVaultView: React.FC = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search by name, control, or SHA-256 hash..."
+              aria-label="Search evidence by name, control or SHA-256"
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-brand-500"
             />
           </div>
@@ -440,7 +443,7 @@ export const EvidenceVaultView: React.FC = () => {
                 <tr>
                   <th className="py-3.5 px-4">Artifact Name</th>
                   <th className="py-3.5 px-4">Mapped Practice</th>
-                  <th className="py-3.5 px-4">SHA-256 Immutability</th>
+                  <th className="py-3.5 px-4">{EVIDENCE_RECORD_TEXT.hashColumn}</th>
                   <th className="py-3.5 px-4">Size</th>
                   <th className="py-3.5 px-4">Upload Date</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
@@ -457,12 +460,7 @@ export const EvidenceVaultView: React.FC = () => {
                         <div className="flex items-center gap-3">
                           {getFileIcon(item.mimeType, item.name)}
                           <div>
-                            <div className="flex items-center gap-2">
-                              <p className="font-semibold text-white truncate max-w-xs">{item.name}</p>
-                              <span className="text-xs font-bold px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                                {currentTenant.serverBacked ? 'Server Vault' : 'Local Vault'}
-                              </span>
-                            </div>
+                            <p className="font-semibold text-white truncate max-w-xs" title={item.name}>{item.name}</p>
                           </div>
                         </div>
                       </td>
@@ -489,23 +487,24 @@ export const EvidenceVaultView: React.FC = () => {
                         )}
                       </td>
 
-                      {/* SHA-256 Fingerprint */}
+                      {/* SHA-256 recorded at upload (never re-checked here) */}
                       <td className="py-3 px-4 font-mono text-xs">
-                        {item.fileHash ? (
+                        {recordedSha256(item.fileHash) ? (
                           <div className="flex items-center gap-2">
                             <button
-                              onClick={() => handleCopyHash(item.fileHash)}
-                              title="Copy Full SHA-256 Hash"
-                              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700"
+                              type="button"
+                              onClick={() => handleCopyHash(recordedSha256(item.fileHash) ?? undefined)}
+                              title={EVIDENCE_RECORD_TEXT.copyHash}
+                              aria-label={EVIDENCE_RECORD_TEXT.copyHash}
+                              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 text-slate-300 hover:text-white border border-slate-800 hover:border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
                             >
-                              <Shield className="w-2.5 h-2.5 text-emerald-400" />
-                              <span>{item.fileHash.substring(0, 10)}...</span>
-                              {copiedHash === item.fileHash ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
+                              <span>{recordedSha256(item.fileHash)!.substring(0, 10)}…</span>
+                              {copiedHash === recordedSha256(item.fileHash) ? <Check className="w-2.5 h-2.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-2.5 h-2.5" aria-hidden="true" />}
                             </button>
-                            {copyFailedKey === item.fileHash && <span aria-hidden="true" className="text-xs text-amber-300">Not copied</span>}
+                            {copyFailedKey === recordedSha256(item.fileHash) && <span aria-hidden="true" className="text-xs text-amber-300">Not copied</span>}
                           </div>
                         ) : (
-                          <span className="text-slate-400">Uncalculated</span>
+                          <span className="text-slate-400">{EVIDENCE_RECORD_TEXT.notRecorded}</span>
                         )}
                       </td>
 

@@ -145,5 +145,10 @@ assert(!/pageHelp|PageHelp/.test(app), 'PH15 App.tsx does not load the help (the
 const content = read('src/data/pageHelp.ts');
 assert(['console.', 'localStorage', 'sessionStorage', "from 'react'", '/services/'].every((s) => !content.includes(s)) && !/\bprogramSummary\b/.test(content), 'PH16 the help text file is pure: no logging, storage, React or service import');
 
+// PH17: the evidence help says what is recorded, not a check that is run (#371)
+const evidencePurpose = viewOf('evidence', 'CMMC_L2').purpose;
+assert(evidencePurpose.some((s) => s.includes('recorded when it is uploaded') && s.includes('does not re-check')) && !evidencePurpose.some((s) => s.includes('can be detected')), 'PH17 the evidence help says the SHA-256 is recorded at upload and never re-checked');
+assert(viewOf('audit_logs', 'CMMC_L2').purpose.some((s) => s.includes('chained to the one before it with a SHA-256 hash')), 'PH17 the audit trail help still describes its hash chain');
+
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 process.exit(passed === total ? 0 : 1);

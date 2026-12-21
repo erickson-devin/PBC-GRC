@@ -195,7 +195,7 @@ console.log('\n--- OR9: source rules ---');
   assert(hook > 0 && hook < guard && modal.includes('activeFramework, { providerNames })'), 'OR9 the modal reads the vendors before its early return and passes the names to the SSP preview');
 
   const builder = read('src', 'components', 'ssp', 'SSPBuilder.tsx');
-  assert((builder.match(/\{ providerNames \}\)/g) ?? []).length === 2 && (builder.match(/composeImplementationStatement\(/g) ?? []).length === 2 && builder.includes('docs.snapshot, providerNames)'), 'OR9 the SSP builder passes the names to both statements and the export');
+  assert((builder.match(/\{ providerNames \}\)/g) ?? []).length === 2 && (builder.match(/composeImplementationStatement\(/g) ?? []).length === 2 && builder.includes('docs.snapshot, providerNames, deviceLc.summary)'), 'OR9 the SSP builder passes the names to both statements and the export');
 
   const exportModal = read('src', 'components', 'reports', 'ArtifactExportModal.tsx');
   const cAt = exportModal.indexOf('compileReportDocument(');
