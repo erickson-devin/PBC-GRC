@@ -20,7 +20,7 @@ import { ProgramHistoryPanel } from '../src/components/audit/ProgramHistoryPanel
 import { controlPoamEventView } from '../src/data/reports/controlPoamForm';
 import { cmmcDisplayId } from '../src/data/cmmcGuide/displayId';
 import { pageHelpView } from '../src/data/pageHelp';
-import { formatUtcDateTime } from '../src/utils/utcDates';
+import { formatUtcDateTime, inUtcDayRange, utcDayRange } from '../src/utils/utcDates';
 import type { ProgramHistoryArea, ProgramHistoryFact, ProgramHistoryRow } from '../src/types/programHistory';
 
 /** The program history view (#373): row texts, labels, the panel markup and the source pins. No server. */
@@ -242,6 +242,36 @@ assert(
 assert(formatUtcDateTime('2026-11-20T14:05:59.999Z') === '20 Nov 2026, 14:05 UTC', 'AT2 a Z instant reads as UTC day, month, year and HH:MM', formatUtcDateTime('2026-11-20T14:05:59.999Z'));
 assert(formatUtcDateTime('2026-01-01T00:30:00.000+02:00') === '31 Dec 2025, 22:30 UTC', 'AT3 an offset instant is converted to UTC, across the year boundary', formatUtcDateTime('2026-01-01T00:30:00.000+02:00'));
 assert(formatUtcDateTime('not-a-date') === 'not-a-date' && formatUtcDateTime('') === '', 'AT4 an unparsable value comes back unchanged');
+
+// The From / To filter is whole UTC days, both ends included (#404); every instant has an explicit zone
+const P = Date.parse;
+const day20 = utcDayRange('2026-11-20', '2026-11-20');
+const at = (iso: string, r = day20) => inUtcDayRange(iso, r);
+assert(day20.fromMs === P('2026-11-20T00:00:00.000Z') && day20.toMs === P('2026-11-20T23:59:59.999Z'), 'AT5 one day runs from 00:00:00.000 to 23:59:59.999 UTC', day20);
+assert(at('2026-11-20T00:00:00.000Z') && at('2026-11-20T23:59:59.999Z'), 'AT6 both ends of the day are included');
+assert(!at('2026-11-19T23:59:59.999Z') && !at('2026-11-21T00:00:00.000Z'), 'AT6b the millisecond before and after the day are out');
+assert(at('2026-11-20T16:30:00-07:00'), 'AT7 an offset instant is placed by its UTC day');
+assert(!at('2026-11-20T23:30:00-07:00') && at('2026-11-20T23:30:00-07:00', utcDayRange('2026-11-21', '2026-11-21')), 'AT7b 23:30 at -07:00 is the next UTC day');
+assert(at('2026-11-21T01:00:00+02:00'), 'AT7c 01:00 at +02:00 is still the previous UTC day');
+const open = utcDayRange('', '');
+assert(open.fromMs === null && open.toMs === null && at('2026-11-20T12:00:00Z', open) && at('not-a-date', open), 'AT8 no dates is no bounds and everything passes');
+const fromOnly = utcDayRange('2026-11-20', '');
+assert(fromOnly.toMs === null && at('2030-01-01T00:00:00Z', fromOnly) && !at('2026-11-19T23:59:59.999Z', fromOnly), 'AT9 a From alone has no upper bound');
+const toOnly = utcDayRange('', '2026-11-20');
+assert(toOnly.fromMs === null && at('1999-01-01T00:00:00Z', toOnly) && !at('2026-11-21T00:00:00.000Z', toOnly), 'AT9b a To alone has no lower bound');
+for (const bad of ['2026-02-30', '2026-13-01', '26-11-20', '0099-01-01', '2026-11-20T00:00:00Z', 'x']) {
+  const asFrom = utcDayRange(bad, '');
+  const asTo = utcDayRange('', bad);
+  assert(asFrom.fromMs === null && asFrom.toMs === null && asTo.fromMs === null && asTo.toMs === null, `AT10 "${bad}" is no bound, as From or as To`);
+}
+assert(inUtcDayRange('not-a-date', day20) === true, 'AT11 an unreadable entry time stays visible');
+const backwards = utcDayRange('2026-11-21', '2026-11-20');
+assert(!at('2026-11-20T12:00:00Z', backwards) && !at('2026-11-21T12:00:00Z', backwards), 'AT12 a From after the To is not swapped: nothing matches');
+assert(
+  !viewerSrc.includes('T23:59:59') && !viewerSrc.includes('new Date(startDate)')
+    && ['utcDayRange(startDate, endDate)', 'inUtcDayRange(entry.timestamp, dateRange)', '<label htmlFor={fromId}>From (UTC):</label>', '<label htmlFor={toId}>To (UTC):</label>', 'aria-describedby={rangeHelpId}'].every((s) => viewerSrc.includes(s)),
+  'AT13 the viewer filters by UTC days through the helpers and labels both date inputs'
+);
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 if (passed !== total) process.exit(1);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useId } from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -28,7 +28,7 @@ import { cmmcStoredIds } from '../../data/cmmcGuide/displayId';
 import { ProgramHistorySection } from './ProgramHistorySection';
 import { PROGRAM_HISTORY_COPY } from '../../data/history/programHistoryView';
 import { segmentClass } from '../common/segmentClass';
-import { formatUtcDateTime } from '../../utils/utcDates';
+import { formatUtcDateTime, inUtcDayRange, utcDayRange } from '../../utils/utcDates';
 
 export const AuditTrailViewer: React.FC = () => {
   const { currentTenant, programs, activeProgram } = useTenant();
@@ -49,6 +49,11 @@ export const AuditTrailViewer: React.FC = () => {
   const [selectedAction, setSelectedAction] = useState<AuditActionType | 'ALL'>('ALL');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
+  const fromId = useId();
+  const toId = useId();
+  const rangeHelpId = useId();
+  // Whole days in UTC, both ends included, like the Timestamp (UTC) column (#404)
+  const dateRange = useMemo(() => utcDayRange(startDate, endDate), [startDate, endDate]);
   // The ledger is tenant-wide; entries written inside a program carry its id in metadata.programId ('LEGACY': entries without one)
   const [programFilter, setProgramFilter] = useState<string>('ALL');
   useEffect(() => {
@@ -108,8 +113,7 @@ export const AuditTrailViewer: React.FC = () => {
         const entryProgram = entry.metadata?.programId;
         if (programFilter === 'LEGACY' ? entryProgram != null && entryProgram !== '' : entryProgram !== programFilter) return false;
       }
-      if (startDate && new Date(entry.timestamp) < new Date(startDate)) return false;
-      if (endDate && new Date(entry.timestamp) > new Date(endDate + 'T23:59:59')) return false;
+      if (!inUtcDayRange(entry.timestamp, dateRange)) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         // The records show the id as stored; a guide id typed here is translated to the stored id(s) it names
@@ -124,7 +128,7 @@ export const AuditTrailViewer: React.FC = () => {
       }
       return true;
     });
-  }, [logs, selectedAction, programFilter, startDate, endDate, searchQuery]);
+  }, [logs, selectedAction, programFilter, dateRange, searchQuery]);
 
   const getActionBadge = (action: AuditActionType) => {
     switch (action) {
@@ -329,23 +333,30 @@ export const AuditTrailViewer: React.FC = () => {
           )}
 
           <div className="flex items-center gap-1 text-xs text-slate-400">
-            <span>From:</span>
+            <label htmlFor={fromId}>From (UTC):</label>
             <input
+              id={fromId}
               type="date"
               value={startDate}
+              max={endDate || undefined}
+              aria-describedby={rangeHelpId}
               onChange={e => setStartDate(e.target.value)}
               className="px-2 py-1 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200"
             />
           </div>
 
           <div className="flex items-center gap-1 text-xs text-slate-400">
-            <span>To:</span>
+            <label htmlFor={toId}>To (UTC):</label>
             <input
+              id={toId}
               type="date"
               value={endDate}
+              min={startDate || undefined}
+              aria-describedby={rangeHelpId}
               onChange={e => setEndDate(e.target.value)}
               className="px-2 py-1 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200"
             />
+            <span id={rangeHelpId} className="sr-only">Whole days in UTC, both dates included, matching the Timestamp (UTC) column.</span>
           </div>
 
           {(searchQuery || selectedAction !== 'ALL' || programFilter !== 'ALL' || startDate || endDate) && (
