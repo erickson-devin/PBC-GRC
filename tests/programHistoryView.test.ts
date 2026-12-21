@@ -20,6 +20,7 @@ import { ProgramHistoryPanel } from '../src/components/audit/ProgramHistoryPanel
 import { controlPoamEventView } from '../src/data/reports/controlPoamForm';
 import { cmmcDisplayId } from '../src/data/cmmcGuide/displayId';
 import { pageHelpView } from '../src/data/pageHelp';
+import { formatUtcDateTime } from '../src/utils/utcDates';
 import type { ProgramHistoryArea, ProgramHistoryFact, ProgramHistoryRow } from '../src/types/programHistory';
 
 /** The program history view (#373): row texts, labels, the panel markup and the source pins. No server. */
@@ -232,6 +233,15 @@ assert(['ApiClient.getProgramHistory(', 'generation.current', 'olderBusy.current
 for (const f of ['CMMC_L1', 'CMMC_L2', 'NIST_800_53_REV5', 'NIST_800_171_R3']) {
   assert(Boolean(pageHelpView('audit', f)?.goodToKnow.some((l) => l.includes('not part of the hash chain'))), `HS7 the audit trail help mentions program history (${f})`);
 }
+
+// The ledger's "Timestamp (UTC)" cell shows UTC, not the machine's local time (#392)
+assert(
+  viewerSrc.includes('<time dateTime={entry.timestamp} title={entry.timestamp}>{formatUtcDateTime(entry.timestamp)}</time>') && !viewerSrc.includes('toLocaleString('),
+  'AT1 the ledger timestamp cell renders formatUtcDateTime in a <time> element and never toLocaleString'
+);
+assert(formatUtcDateTime('2026-11-20T14:05:59.999Z') === '20 Nov 2026, 14:05 UTC', 'AT2 a Z instant reads as UTC day, month, year and HH:MM', formatUtcDateTime('2026-11-20T14:05:59.999Z'));
+assert(formatUtcDateTime('2026-01-01T00:30:00.000+02:00') === '31 Dec 2025, 22:30 UTC', 'AT3 an offset instant is converted to UTC, across the year boundary', formatUtcDateTime('2026-01-01T00:30:00.000+02:00'));
+assert(formatUtcDateTime('not-a-date') === 'not-a-date' && formatUtcDateTime('') === '', 'AT4 an unparsable value comes back unchanged');
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 if (passed !== total) process.exit(1);

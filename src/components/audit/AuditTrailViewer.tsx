@@ -27,12 +27,8 @@ import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
 import { cmmcStoredIds } from '../../data/cmmcGuide/displayId';
 import { ProgramHistorySection } from './ProgramHistorySection';
 import { PROGRAM_HISTORY_COPY } from '../../data/history/programHistoryView';
-
-// The view switch of DocumentsPage.tsx:9-12
-const segment = (pressed: boolean): string =>
-  `inline-flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
-    pressed ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200' : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-800'
-  }`;
+import { segmentClass } from '../common/segmentClass';
+import { formatUtcDateTime } from '../../utils/utcDates';
 
 export const AuditTrailViewer: React.FC = () => {
   const { currentTenant, programs, activeProgram } = useTenant();
@@ -160,11 +156,11 @@ export const AuditTrailViewer: React.FC = () => {
     <div className="space-y-6 animate-fadeIn pb-12">
       {serverBacked && (
         <div role="group" aria-label={PROGRAM_HISTORY_COPY.viewGroup} className="flex flex-wrap gap-2">
-          <button type="button" aria-pressed={!showHistory} onClick={() => setView('ledger')} className={segment(!showHistory)}>
+          <button type="button" aria-pressed={!showHistory} onClick={() => setView('ledger')} className={`inline-flex items-center gap-1.5 min-h-[44px] ${segmentClass(!showHistory)}`}>
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             {PROGRAM_HISTORY_COPY.ledgerView}
           </button>
-          <button type="button" aria-pressed={showHistory} onClick={() => setView('history')} className={segment(showHistory)}>
+          <button type="button" aria-pressed={showHistory} onClick={() => setView('history')} className={`inline-flex items-center gap-1.5 min-h-[44px] ${segmentClass(showHistory)}`}>
             <History className="w-3.5 h-3.5" aria-hidden="true" />
             {PROGRAM_HISTORY_COPY.historyView}
           </button>
@@ -398,7 +394,7 @@ export const AuditTrailViewer: React.FC = () => {
                       #{String(entry.sequenceNumber).padStart(4, '0')}
                     </td>
                     <td className="py-3 px-4 font-mono text-xs text-slate-400 whitespace-nowrap">
-                      {new Date(entry.timestamp).toLocaleString()}
+                      <time dateTime={entry.timestamp} title={entry.timestamp}>{formatUtcDateTime(entry.timestamp)}</time>
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-semibold text-white flex items-center gap-1.5 truncate max-w-[160px]">
