@@ -48,6 +48,8 @@ async function call(method: string, p: string, token: string | null, tenant?: st
 }
 
 const AC1 = 'AC.L1-3.1.1';
+/** True when a response body holds the vault root of this server (the server's own storage path is never sent in an upload, verify, delete or error response). */
+const vaultInBody = (b: unknown) => JSON.stringify(b ?? null).includes(JSON.stringify(path.resolve(EVIDENCE_TEST_VAULT)).slice(1, -1));
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
 async function run() {
@@ -68,6 +70,7 @@ async function run() {
   assert(up.status === 201 && Boolean(E), 'D1 POST upload-url -> 201', up.body);
   const put = await call('PUT', `/evidence/upload-local/${E}`, owner, T, undefined, 'hello');
   assert(put.status === 200 && put.body?.hashVerified === true, 'D1 PUT the bytes -> 200, hashVerified true', put.body);
+  assert(!Object.prototype.hasOwnProperty.call(put.body ?? {}, 'storagePath') && !vaultInBody(put.body), 'P400-1 the upload response has no storagePath and no vault path (#400)', put.body);
 
   console.log('\n--- D55: one storage root (server/evidence/storage.ts) ---');
   const info = await call('GET', '/evidence/config/storage-info', owner, T);
@@ -295,6 +298,17 @@ async function run() {
   const x12 = await call('DELETE', `/evidence/${E5}`, owner, T);
   const x12list = await listOf();
   assert(x12.status === 409 && x12.body?.code === 'evidence_system_managed' && x12list.some((e) => e.id === E5), 'X12 VM snapshot evidence -> 409 evidence_system_managed and the row stays', [x12.status, x12.body]);
+
+  console.log('\n--- P400: no response carries the server storage path ---');
+  // The list, single-record, upload-url and storage-info responses are left out: they still carry gcsPath (and storage-info the root, to a platform administrator) by design.
+  const noVault: [string, { body: unknown }][] = [
+    ['put', put], ['put9', put9], ['put3', put3], ['verify-integrity', ver], ['verify-integrity (no bytes)', ver2], ['verify-integrity (placeholder upload)', ver9], ['verify-integrity (copy)', verCopy],
+    ['delete (orphan)', del10], ['delete as a VIEWER', x1], ['delete without a token', x2], ['delete bad id', x3], ['delete unknown id', x4], ['delete base record', x6], ['delete again', x7], ['delete no bytes', x8],
+    ['delete in another program', x9], ['delete archived', x10], ['delete after unarchive', x10b], ['delete shared file', x11], ['delete last shared row', x11b], ['delete system managed', x12],
+  ];
+  const leaking = noVault.filter(([, r]) => vaultInBody(r.body)).map(([name]) => name);
+  assert(leaking.length === 0, 'P400-2 no upload, verify-integrity, delete or error response holds the vault path', leaking);
+  assert(!/\bstoragePath\b/.test(evidenceSrc), 'P400-3 source: the evidence route never mentions storagePath');
 }
 
 run()

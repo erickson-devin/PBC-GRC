@@ -304,7 +304,6 @@ const handleLocalBinaryUpload = async (req: Request, res: Response): Promise<voi
       fileSize: buffer.length,
       fileHash: computedHash,
       hashVerified: hashMatch,
-      storagePath: targetFilePath,
     });
   } catch (err: unknown) {
     // The fs error message carries the target path (with the file name): log the code only
@@ -480,7 +479,7 @@ const EVIDENCE_DELETE = `
 
 /**
  * DELETE /api/v1/evidence/:evidenceId
- * Deletes an evidence record of the active program. A base record goes with its cross-framework copies (`<id>__inh_*`);
+ * Deletes an evidence record of the active program. A base record goes with its cross-framework copies (every id that starts with inheritedCopyPrefix(<id>));
  * an inherited copy goes alone. The file is unlinked only when no remaining row of the program points at the same path
  * (VM snapshot rows share files). Objective links are left alone. VM snapshot evidence is system managed: 409.
  * 400 invalid id, 404 unknown id (or another program), 403 read-only role / 409 archived program come from the middleware.
