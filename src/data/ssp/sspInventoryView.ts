@@ -51,6 +51,8 @@ export const SSP_INVENTORY_TEXT = {
   stale: 'Someone else changed the data inventory on the server, so your last change was not saved. Reload to see the current version, then make your change again.',
   readOnly: 'Read-only: you can see the data inventory, but only a Tenant Owner or Admin can change it.',
   archivedReadOnly: 'This program is archived, so its data inventory is read-only.',
+  interviewOpen: 'Suggest categories from questions',
+  interviewHint: 'Not sure which categories apply? Answer yes, no or not sure about the work this system supports and review the suggestions. Nothing is added until you press Add.',
 } as const;
 
 /** The marker a category carries; none for a category the registry lists no banner for. */
@@ -108,6 +110,17 @@ export function toggleCategory(r: DataInventoryRecord, id: string, on: boolean):
   if (on) return has ? r : { ...r, categories: [...r.categories, { categoryId: id, tools: [] }] };
   if (!has || !canUntick(r, id)) return r;
   return removeCategory(r, id);
+}
+
+/** Adds each id (with no tools) that is not selected yet, in order; one record, so one save. */
+export function addCategories(r: DataInventoryRecord, ids: readonly string[]): DataInventoryRecord {
+  return ids.reduce((acc, id) => toggleCategory(acc, id, true), r);
+}
+
+/** What the section announces after the questions added categories: ids only (registry abbreviations), never a name from the register. */
+export function interviewAddedText(ids: readonly string[]): string {
+  if (ids.length === 0) return 'No categories were added.';
+  return `Added ${ids.length} CUI ${ids.length === 1 ? 'category' : 'categories'}: ${ids.join(', ')}. Assign the tools for each in its card above.`;
 }
 
 export function removeCategory(r: DataInventoryRecord, id: string): DataInventoryRecord {
