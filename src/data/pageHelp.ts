@@ -444,7 +444,10 @@ export const PAGE_HELP: Readonly<Record<PageHelpId, PageHelpEntry>> = {
         general: GENERAL_SOURCE,
       },
     ],
-    goodToKnow: ['If this application holds sensitive data, it is part of your boundary, and this trail is one of the audit records an assessor may ask for.'],
+    goodToKnow: [
+      'If this application holds sensitive data, it is part of your boundary, and this trail is one of the audit records an assessor may ask for.',
+      'For an organization kept on the server, Program history lists the changes the server recorded for the open program. Those records are not part of the hash chain, and the JSON audit package does not include them.',
+    ],
   },
   guidance: {
     title: 'Framework Guidance & Authority',

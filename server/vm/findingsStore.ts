@@ -12,6 +12,7 @@ import { planVmPoamStatus, vmPoamFindingOpenInEpisode } from '../../src/data/vmP
 import { canonicalMilestones, milestoneCounts, newMilestoneId, normalizeStoredMilestones, PoamMilestoneError, resolveMilestones, sameMilestones } from '../../src/data/poamMilestones';
 import type { PoamMilestone } from '../../src/types/poamMilestone';
 import { VM_POAM_PACKAGES_RETURNED } from '../../src/types/vm';
+import { compareHistoryDesc, historyBoundSql, historyOrderSql, inHistoryBound, type HistoryBound } from '../history/historyPage';
 import type { VmAffectedPackage, VmFinding, VmFindingStatus, VmPoamItem, VmPoamItemEvent, VmPoamItemPatch, VmPoamRow, VmPoamStatus, VmRun, VmSeverity, VmSighting, VmUpcomingFinding, VmVuln } from '../../src/types/vm';
 
 /**
@@ -1155,15 +1156,27 @@ export async function updateVmPoamItem(
   return item ? { item, changed: updated.changed } : null;
 }
 
-/** The item's history, newest first (at most `limit`). Statuses, dates and changed flags only: never the owner or mitigation text. */
-export async function listVmPoamItemEvents(scope: ProgramScope, itemId: string, limit: number): Promise<VmPoamItemEvent[]> {
+/** The item's history (null = every item of the program), newest first (at most `limit`). Statuses, dates and changed flags only: never the owner or mitigation text. */
+export async function listVmPoamItemEvents(scope: ProgramScope, itemId: string | null, limit: number, page?: { bound: HistoryBound | null }): Promise<VmPoamItemEvent[]> {
   if (isMemory()) {
-    return memoryPoamEvents
-      .filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId && e.itemId === itemId)
-      .reverse()
+    const mine = memoryPoamEvents.filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId && (itemId === null || e.itemId === itemId));
+    const ordered = page
+      ? mine.filter((e) => inHistoryBound(page.bound, e.createdAt, e.id)).sort((a, b) => compareHistoryDesc({ at: a.createdAt, id: a.id }, { at: b.createdAt, id: b.id }))
+      : mine.reverse();
+    return ordered
       .slice(0, limit)
       .map(({ tenantId: _t, programId: _p, ...event }) => ({ ...event }));
   }
+  const params: Array<string | number> = [scope.tenantId, scope.programId];
+  let itemSql = '';
+  if (itemId !== null) {
+    params.push(itemId);
+    itemSql = ` AND item_id = $${params.length}::text`;
+  }
+  params.push(limit);
+  const limitIndex = params.length;
+  const bound = historyBoundSql(page?.bound ?? null, limitIndex + 1);
+  params.push(...bound.params);
   return withVmTenantTx(
     scope.tenantId,
     async (client) => {
@@ -1171,10 +1184,10 @@ export async function listVmPoamItemEvents(scope: ProgramScope, itemId: string, 
         `SELECT id, item_id, source, actor, old_status, new_status, old_scheduled_completion, new_scheduled_completion, owner_changed,
                 mitigation_changed, milestones_changed, new_milestone_count, new_milestones_completed, run_id, created_at
            FROM vm_poam_item_events
-          WHERE tenant_id = $1::text AND program_id = $2::text AND item_id = $3::text
-          ORDER BY created_at DESC, id DESC
-          LIMIT $4::integer`,
-        [scope.tenantId, scope.programId, itemId, limit],
+          WHERE tenant_id = $1::text AND program_id = $2::text${itemSql}${bound.sql}
+          ORDER BY ${page ? historyOrderSql() : 'created_at DESC, id DESC'}
+          LIMIT $${limitIndex}::integer`,
+        params,
       );
       return res.rows.map((r): VmPoamItemEvent => ({
         id: r.id,

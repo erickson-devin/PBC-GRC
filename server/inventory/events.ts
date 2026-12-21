@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { getDbMode, pool, type ProgramScope } from '../db';
 import { notesDigest } from '../controlAssessments';
 import type { InventoryEvent, InventoryTool, InventoryVendor } from '../../src/types/inventory';
+import { compareHistoryDesc, historyBoundSql, historyOrderSql, inHistoryBound, type HistoryBound } from '../history/historyPage';
 
 /**
  * The Tools and Services register's history (inventory_events): who changed which tool or vendor, and which fields. It holds ids, enum values,
@@ -122,19 +123,24 @@ export function pushMemoryInventoryEvent(tenantId: string, kind: EntityKind, ent
 }
 
 /** The register's history of the tenant, newest first (at most `limit`, 1 to 200, 100 by default), optionally for one tool or vendor. */
-export async function listInventoryEvents(tenantId: string, opts: { entityId?: string; limit?: number } = {}): Promise<InventoryEvent[]> {
+export async function listInventoryEvents(tenantId: string, opts: { entityId?: string; limit?: number; page?: { bound: HistoryBound | null } } = {}): Promise<InventoryEvent[]> {
   const n = Math.max(1, Math.min(200, Math.floor(Number.isFinite(opts.limit) ? (opts.limit as number) : 100)));
+  const page = opts.page;
   if (isMemory()) {
-    return memoryEvents
-      .filter((e) => e.tenantId === tenantId && (opts.entityId === undefined || e.entityId === opts.entityId))
-      .reverse()
+    const mine = memoryEvents.filter((e) => e.tenantId === tenantId && (opts.entityId === undefined || e.entityId === opts.entityId));
+    const ordered = page
+      ? mine.filter((e) => inHistoryBound(page.bound, e.createdAt, e.id)).sort((a, b) => compareHistoryDesc({ at: a.createdAt, id: a.id }, { at: b.createdAt, id: b.id }))
+      : mine.reverse();
+    return ordered
       .slice(0, n)
       .map(({ tenantId: _tenant, ...e }) => ({ ...e, fields: { ...e.fields } }));
   }
   return inTenantTx(tenantId, async (q) => {
+    const order = page ? historyOrderSql() : 'created_at DESC, id DESC';
+    const bound = historyBoundSql(page?.bound ?? null, opts.entityId === undefined ? 3 : 4);
     const res = opts.entityId === undefined
-      ? await q('SELECT * FROM inventory_events WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2', [tenantId, n])
-      : await q('SELECT * FROM inventory_events WHERE tenant_id = $1 AND entity_id = $2 ORDER BY created_at DESC, id DESC LIMIT $3', [tenantId, opts.entityId, n]);
+      ? await q(`SELECT * FROM inventory_events WHERE tenant_id = $1${bound.sql} ORDER BY ${order} LIMIT $2`, [tenantId, n, ...bound.params])
+      : await q(`SELECT * FROM inventory_events WHERE tenant_id = $1 AND entity_id = $2${bound.sql} ORDER BY ${order} LIMIT $3`, [tenantId, opts.entityId, n, ...bound.params]);
     return res.rows.map((r) => ({
       id: String(r.id),
       entityKind: r.entity_kind as EntityKind,
