@@ -288,6 +288,9 @@ export const PAGE_HELP: Readonly<Record<PageHelpId, PageHelpEntry>> = {
       },
       { cmmcL2: 'DoD Assessment Methodology (a plan is needed before a score can be given)' },
     ],
+    goodToKnow: [
+      'Not sure which CUI categories apply? In the data inventory, "Suggest categories from questions" asks a few yes or no questions; nothing is added until you add it.',
+    ],
   },
   configresults: {
     title: 'Configuration Results',

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Boxes, ExternalLink } from 'lucide-react';
+import { Boxes, ExternalLink, ListChecks } from 'lucide-react';
 import type { DataInventoryRecord } from '../../types/inventory';
 import type { DataInventorySaveError, DataInventoryStatus } from '../../hooks/useDataInventory';
 import type { SspSectionStatus } from '../../data/ssp/sspCompleteness';
@@ -8,16 +8,17 @@ import { fieldFlags, missingItemsLine } from '../../data/ssp/sspBuilderView';
 import {
   EXPORT_CONTROLLED_CATEGORY_ID,
   SSP_INVENTORY_TEXT,
+  addCategories,
   answerValue,
   assignmentCount,
   bannerText,
   canUntick,
   cuiRequirementLine,
   dataInventorySaveErrorText,
-  designationView,
   exptSuggested,
   fciHint,
   filterRegistry,
+  interviewAddedText,
   matrixRows,
   registryEntry,
   registryNote,
@@ -29,9 +30,10 @@ import {
   toggleCategory,
   type CuiRole,
   type DataFlagField,
-  type DesignationTone,
 } from '../../data/ssp/sspInventoryView';
 import { ErrorNotice } from '../common/ErrorNotice';
+import { DeferredMount, lazyScreen } from '../common/LazyScreen';
+import { DesignationPill } from './DesignationPill';
 
 interface SspDataInventorySectionProps {
   framework: string;
@@ -66,19 +68,12 @@ const ROLES: ReadonlyArray<{ role: CuiRole; header: string; verb: string }> = [
   { role: 'transmits', header: 'Transmitted', verb: 'transmits' },
 ];
 
-const PILL: Record<DesignationTone, string> = {
-  slate: 'bg-slate-800 text-slate-300 border-slate-700',
-  amber: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
-  violet: 'bg-violet-500/10 text-violet-300 border-violet-500/30',
-};
 const TONE_TEXT = { rose: 'text-rose-300', amber: 'text-amber-300', slate: 'text-slate-400' } as const;
 const BUTTON = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed';
 const LINK = 'inline-flex items-center gap-1 text-brand-300 hover:text-brand-200 underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded';
 
-const DesignationPill: React.FC<{ designation: string | null | undefined }> = ({ designation }) => {
-  const v = designationView(designation);
-  return v ? <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${PILL[v.tone]}`}>{v.label}</span> : null;
-};
+// The questions and their wording are fetched the first time they open, never with the SSP screen
+const CuiInterviewDialog = lazyScreen(() => import('./CuiInterviewDialog').then((m) => m.CuiInterviewDialog), { name: 'CUI category questions', kind: 'dialog' });
 
 /** A link to the NARA CUI Registry category list. It opens only when clicked: nothing is requested ahead of the click. */
 const NaraLink: React.FC<{ href: string; children: React.ReactNode; hidden: string }> = ({ href, children, hidden }) => (
@@ -147,6 +142,11 @@ export const SspDataInventorySection: React.FC<SspDataInventorySectionProps> = (
   const toggleRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const removeRefs = useRef(new Map<string, HTMLButtonElement>());
+  const interviewHintId = `${baseId}-interview-hint`;
+  const [interviewOpen, setInterviewOpen] = useState(false);
+  const [interviewNote, setInterviewNote] = useState<string | null>(null);
+  const [focusInterview, setFocusInterview] = useState(false);
+  const interviewRef = useRef<HTMLButtonElement>(null);
 
   const { record, status } = data;
   const missingLine = missingItemsLine(section);
@@ -164,6 +164,11 @@ export const SspDataInventorySection: React.FC<SspDataInventorySectionProps> = (
     toggleRef.current?.focus();
     setFocusToggle(false);
   }, [focusToggle]);
+  useEffect(() => {
+    if (!focusInterview) return;
+    interviewRef.current?.focus();
+    setFocusInterview(false);
+  }, [focusInterview]);
 
   const cancelRemove = (id: string) => {
     setConfirmRemove(null);
@@ -176,6 +181,16 @@ export const SspDataInventorySection: React.FC<SspDataInventorySectionProps> = (
     } else {
       setConfirmRemove(id);
     }
+  };
+
+  const closeInterview = () => {
+    setInterviewOpen(false);
+    setFocusInterview(true);
+  };
+  const addFromInterview = (ids: string[]) => {
+    if (ids.length > 0) onChange(addCategories(record, ids));
+    setInterviewNote(interviewAddedText(ids));
+    closeInterview();
   };
 
   const groups = registry && pickerOpen ? filterRegistry(registry, q) : [];
@@ -372,16 +387,34 @@ export const SspDataInventorySection: React.FC<SspDataInventorySectionProps> = (
 
           {editable && registry && (
             <div className="space-y-3">
-              <button
-                type="button"
-                ref={toggleRef}
-                aria-expanded={pickerOpen}
-                aria-controls={pickerId}
-                onClick={() => setPickerOpen((o) => !o)}
-                className={BUTTON}
-              >
-                {pickerOpen ? 'Close the category list' : 'Add CUI categories'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  ref={toggleRef}
+                  aria-expanded={pickerOpen}
+                  aria-controls={pickerId}
+                  onClick={() => setPickerOpen((o) => !o)}
+                  className={BUTTON}
+                >
+                  {pickerOpen ? 'Close the category list' : 'Add CUI categories'}
+                </button>
+                <button
+                  type="button"
+                  ref={interviewRef}
+                  aria-haspopup="dialog"
+                  aria-describedby={interviewHintId}
+                  onClick={() => {
+                    setInterviewNote(null);
+                    setInterviewOpen(true);
+                  }}
+                  className={BUTTON}
+                >
+                  <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{SSP_INVENTORY_TEXT.interviewOpen}</span>
+                </button>
+              </div>
+              <p id={interviewHintId} className="text-[11px] text-slate-400">{SSP_INVENTORY_TEXT.interviewHint}</p>
+              <p role="status" className="text-xs text-emerald-300">{interviewNote ?? ''}</p>
               <div id={pickerId} hidden={!pickerOpen} className="space-y-3">
                 {pickerOpen && (
                   <>
@@ -430,6 +463,9 @@ export const SspDataInventorySection: React.FC<SspDataInventorySectionProps> = (
                   </>
                 )}
               </div>
+              <DeferredMount when={interviewOpen}>
+                <CuiInterviewDialog isOpen={interviewOpen} onClose={closeInterview} record={record} registry={registry} framework={framework} onAdd={addFromInterview} />
+              </DeferredMount>
             </div>
           )}
         </>
