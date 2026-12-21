@@ -1,3 +1,4 @@
+import { INHERITED_COPY } from '../src/data/evidenceRecordView';
 import { TENANT_ROLES } from '../src/utils/roles';
 import { AFFILIATIONS, US_PERSON_VALUES } from '../src/utils/memberProfile';
 import { CMMC_ASSET_CATEGORIES } from '../src/data/telemetry/assetScope';
@@ -187,6 +188,22 @@ export const PROGRAM_FRAMEWORK_IDS = ['CMMC_L1', 'CMMC_L2', 'NIST_800_53_REV5', 
 const programFrameworkList = PROGRAM_FRAMEWORK_IDS.map((f) => `'${f}'`).join(', ');
 const sspMetadataFieldList = SSP_METADATA_FIELDS.map((f) => `'${f}'`).join(', ');
 const stackProfileKeyList = [...STACK_PROFILE_ENUM_KEYS, 'odpParams', 'customLabels'].map((k) => `'${k}'`).join(', ');
+
+/**
+ * The one-time repair of cross-framework evidence copies stored with a placeholder hash (#396): each copy takes the size and SHA-256 of its original, in the
+ * same tenant, only when the original holds a real SHA-256. The original's program is not compared; a copy with no program yet is skipped, because
+ * rewriting it would fail the evidence_metadata_program_required CHECK and stop the start. It sits inside a DO $$ block of TABLES_SQL, so it must
+ * never contain two dollar signs in a row.
+ */
+export const EVIDENCE_COPY_HASH_REPAIR_SQL = `UPDATE evidence_metadata c
+     SET file_hash = o.file_hash, file_size = o.file_size
+    FROM evidence_metadata o
+   WHERE position('${INHERITED_COPY}' in c.id) > 0
+     AND o.id = split_part(c.id, '${INHERITED_COPY}', 1)
+     AND o.tenant_id = c.tenant_id
+     AND c.program_id IS NOT NULL
+     AND o.file_hash ~* '^[0-9a-f]{64}$'
+     AND (c.file_hash IS DISTINCT FROM o.file_hash OR c.file_size IS DISTINCT FROM o.file_size)`;
 
 /** Tables and columns (idempotent). */
 export const TABLES_SQL = `
@@ -950,6 +967,21 @@ export const TABLES_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_control_assessment_events_program ON control_assessment_events (tenant_id, program_id, control_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_evidence_metadata_program ON evidence_metadata (tenant_id, program_id, uploaded_at DESC);
+  -- Cross-framework copies stored with a placeholder hash (#396): an upload used to leave the browser's hash on the copies of a record, so the vault showed
+  -- "Not recorded" for them. Each copy takes the size and SHA-256 of its original, once, and only when the original holds a real SHA-256 (see
+  -- EVIDENCE_COPY_HASH_REPAIR_SQL; sync_status, gcs_path and program_id are not touched). Like the fixes above, it lifts FORCE (with no tenant context
+  -- FORCE hides every row, so the UPDATE would touch none) and restores it in the same batch; the column comment marks the fix as done.
+  DO $$
+  BEGIN
+    IF col_description('evidence_metadata'::regclass, (SELECT attnum FROM pg_attribute WHERE attrelid = 'evidence_metadata'::regclass AND attname = 'file_hash' AND NOT attisdropped))
+       IS DISTINCT FROM 'SHA-256 of the file; cross-framework copies repaired from their original once (#396)' THEN
+      ALTER TABLE evidence_metadata NO FORCE ROW LEVEL SECURITY;
+      ${EVIDENCE_COPY_HASH_REPAIR_SQL};
+      ALTER TABLE evidence_metadata FORCE ROW LEVEL SECURITY;
+      COMMENT ON COLUMN evidence_metadata.file_hash IS 'SHA-256 of the file; cross-framework copies repaired from their original once (#396)';
+    END IF;
+  END
+  $$;
   CREATE INDEX IF NOT EXISTS idx_ssp_import_jobs_program ON ssp_import_jobs (tenant_id, program_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_vm_poam_items_program ON vm_poam_items (tenant_id, program_id, status);
   -- The episode (the finding's first_seen_at) an automatic item was created for: one item per finding episode and program (#275).

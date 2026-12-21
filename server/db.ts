@@ -59,6 +59,7 @@ pool.on('error', (err) => {
 });
 
 import { getEquivalentControlIds, CANONICAL_CONTROL_MAPPINGS } from '../src/data/frameworks/controlMappings';
+import { inheritedCopyId, isInheritedEvidenceCopy } from '../src/data/evidenceRecordView';
 import { errorMessage } from '../src/utils/errors';
 import { OWNER_LEVEL_ROLES, isOwnerLevel, isTenantRole } from '../src/utils/roles';
 import { isAffiliation, isUsPerson, membershipExpired, type Affiliation, type UsPerson } from '../src/utils/memberProfile';
@@ -555,10 +556,10 @@ function executeInMemoryWithTenant(tenantId: string, text: string, params: any[]
 
     // Cross-Framework Evidence Inheritance:
     // Automatically link upload with mapped controls (e.g., AC.L1-3.1.1 -> NIST AC-2 & SOC 2 CC6.1)
-    if (!isInherited && !id.includes('__inh_')) {
+    if (!isInherited && !isInheritedEvidenceCopy(id)) {
       const mappedControlIds = getEquivalentControlIds(controlId);
       for (const mappedId of mappedControlIds) {
-        const inhId = `${id}__inh_${mappedId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const inhId = inheritedCopyId(id, mappedId);
         if (!memoryEvidence.has(inhId)) {
           const inhRecord: InMemoryEvidence = {
             id: inhId,

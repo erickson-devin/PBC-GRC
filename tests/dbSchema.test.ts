@@ -3,7 +3,8 @@ import { assertSupportedPostgresVersion, assessDatabaseRole, buildPoolConfig } f
 import { CONTROL_CHANGE_SOURCES } from '../src/types/controlHistory';
 import { SSP_METADATA_FIELDS } from '../src/types/sspMetadata';
 import { ACCOUNT_EVENT_ACTIONS } from '../server/auth/accountEvents';
-import { DISCOVERY_POLICIES, PROGRAM_BACKFILL_TABLES, RLS_PROGRAM_TABLES, RLS_TENANT_TABLES, TABLES_SQL, buildLegacyProgramRowCountSql, buildProgramIdNotNullSql, buildProgramRlsSql, buildRlsSql, buildSchemaSql, rlsPolicyName, rlsProgramPolicyName } from '../server/schema';
+import { INHERITED_COPY, recordedSha256 } from '../src/data/evidenceRecordView';
+import { DISCOVERY_POLICIES, EVIDENCE_COPY_HASH_REPAIR_SQL, PROGRAM_BACKFILL_TABLES, RLS_PROGRAM_TABLES, RLS_TENANT_TABLES, TABLES_SQL, buildLegacyProgramRowCountSql, buildProgramIdNotNullSql, buildProgramRlsSql, buildRlsSql, buildSchemaSql, rlsPolicyName, rlsProgramPolicyName } from '../server/schema';
 
 /**
  * Pure checks (no database needed) on the schema bootstrap and the pool configuration:
@@ -37,9 +38,9 @@ const sspDrop = TABLES_SQL.indexOf('DROP TABLE ssp_documents;');
 const sspReforce = TABLES_SQL.indexOf('ALTER TABLE ssp_documents FORCE ROW LEVEL SECURITY;');
 assert(0 < sspNoForce && sspNoForce < sspProbe && sspProbe < sspDrop && sspDrop < sspReforce, 'D3: ssp_documents is dropped only after an empty probe, and FORCE RLS is restored when rows remain', [sspNoForce, sspProbe, sspDrop, sspReforce]);
 assert(
-  (schema.match(/NO FORCE ROW LEVEL SECURITY/g) || []).length === 3 &&
-    (schema.match(/ALTER TABLE (\w+) NO FORCE ROW LEVEL SECURITY/g) || []).join('|') === 'ALTER TABLE ssp_documents NO FORCE ROW LEVEL SECURITY|ALTER TABLE enclave_assets NO FORCE ROW LEVEL SECURITY|ALTER TABLE vm_poam_items NO FORCE ROW LEVEL SECURITY',
-  'D4: the ssp_documents probe, the enclave_assets retired-column fix (#216) and the vm_poam_items item-number backfill (#305) are the only NO FORCE in the schema'
+  (schema.match(/NO FORCE ROW LEVEL SECURITY/g) || []).length === 4 &&
+    (schema.match(/ALTER TABLE (\w+) NO FORCE ROW LEVEL SECURITY/g) || []).join('|') === 'ALTER TABLE ssp_documents NO FORCE ROW LEVEL SECURITY|ALTER TABLE enclave_assets NO FORCE ROW LEVEL SECURITY|ALTER TABLE evidence_metadata NO FORCE ROW LEVEL SECURITY|ALTER TABLE vm_poam_items NO FORCE ROW LEVEL SECURITY',
+  'D4: the ssp_documents probe, the enclave_assets retired-column fix (#216), the evidence copy hash repair (#396) and the vm_poam_items item-number backfill (#305) are the only NO FORCE in the schema'
 );
 assert(TABLES_SQL.includes('relnamespace = current_schema()::regnamespace'), 'D5: the ssp_documents lookup is limited to the current schema');
 assert(/CREATE TABLE IF NOT EXISTS local_users/.test(schema) && /password_hash/.test(schema) && !/\bpassword\s+VARCHAR/i.test(schema), 'local_users stores a password hash only, never a password column');
@@ -810,6 +811,34 @@ console.log('\n--- control POA&M entries, milestones and stable item numbers (#3
   assert(TABLES_SQL.includes('CHECK (item_number IS NULL OR item_number > 0)'), 'VM-B4: a stored number is positive; NULL stays allowed (an older image inserts none)');
   const findingsSrc = fs.readFileSync('server/vm/findingsStore.ts', 'utf8').replace(/\r\n/g, '\n');
   assert(findingsSrc.includes('pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))') && findingsSrc.includes('COALESCE(MAX(item_number), 0)::int AS n FROM vm_poam_items WHERE tenant_id = $1::text AND program_id = $2::text'), 'VM-B5: insertPoamItems numbers the new items under a per-tenant-and-program advisory lock, after the largest stored number');
+
+  // The one-time repair of evidence copies stored with a placeholder hash (#396)
+  const evMarker = 'SHA-256 of the file; cross-framework copies repaired from their original once (#396)';
+  const evRepairAt = TABLES_SQL.indexOf(`IS DISTINCT FROM '${evMarker}' THEN`);
+  const evEnd = evRepairAt < 0 ? -1 : TABLES_SQL.indexOf('$$;', evRepairAt);
+  const ev = evRepairAt < 0 ? '' : TABLES_SQL.slice(evRepairAt, evEnd);
+  const evNoForce = ev.indexOf('ALTER TABLE evidence_metadata NO FORCE ROW LEVEL SECURITY;');
+  const evRepair = ev.indexOf(EVIDENCE_COPY_HASH_REPAIR_SQL);
+  const evForce = ev.indexOf('ALTER TABLE evidence_metadata FORCE ROW LEVEL SECURITY;');
+  const evComment = ev.indexOf(`COMMENT ON COLUMN evidence_metadata.file_hash IS '${evMarker}';`);
+  assert(
+    evRepairAt > TABLES_SQL.indexOf('ALTER TABLE evidence_metadata ADD COLUMN IF NOT EXISTS program_id') && 0 <= evNoForce && evNoForce < evRepair && evRepair < evForce && evForce < evComment && TABLES_SQL.includes("col_description('evidence_metadata'::regclass"),
+    'EV-R1: the evidence copy repair runs once (guarded by the column comment) after program_id exists: lifts FORCE, repairs, restores FORCE, then sets the done marker, in that order',
+    [evRepairAt, evNoForce, evRepair, evForce, evComment]
+  );
+  assert(
+    EVIDENCE_COPY_HASH_REPAIR_SQL.includes(`position('${INHERITED_COPY}' in c.id) > 0`) && EVIDENCE_COPY_HASH_REPAIR_SQL.includes(`split_part(c.id, '${INHERITED_COPY}', 1)`) && EVIDENCE_COPY_HASH_REPAIR_SQL.includes('o.tenant_id = c.tenant_id') &&
+      !EVIDENCE_COPY_HASH_REPAIR_SQL.includes('$$') && ['sync_status', 'gcs_path', ' LIKE ', 'o.program_id', 'program_id ='].every((s) => !EVIDENCE_COPY_HASH_REPAIR_SQL.includes(s)) &&
+      EVIDENCE_COPY_HASH_REPAIR_SQL.includes('c.program_id IS NOT NULL') && EVIDENCE_COPY_HASH_REPAIR_SQL.split('program_id').length === 2,
+    'EV-R2: the repair matches a copy to its original by id and tenant (not program), skips a copy with no program (rewriting it would fail the program CHECK) and never touches sync_status, gcs_path or program_id'
+  );
+  const evPattern = /~\* '([^']+)'/.exec(EVIDENCE_COPY_HASH_REPAIR_SQL)?.[1] ?? '';
+  const evRegex = new RegExp(evPattern, 'i');
+  assert(
+    evPattern !== '' && ['a'.repeat(64), 'A'.repeat(64), 'a'.repeat(63), 'sha256-unavailable', 'sha256_18c2f_ab12cd34', ''].every((s) => evRegex.test(s) === (recordedSha256(s) !== null)),
+    'EV-R3: the repair takes the original hash only when it is a real SHA-256 (the same test as recordedSha256)',
+    evPattern
+  );
 }
 const kindLine = TABLES_SQL.slice(TABLES_SQL.indexOf('ADD CONSTRAINT program_events_kind_check'), TABLES_SQL.indexOf('\n', TABLES_SQL.indexOf('ADD CONSTRAINT program_events_kind_check')));
 assert(kindLine.includes('ssp_metadata_changed') && !kindLine.includes('ssp_profile') && !kindLine.includes('ssp_section') && SSP_METADATA_FIELDS.length === 12, 'SR-D3: the program_events kind CHECK and the twelve SSP metadata fields are unchanged (no one-way upgrade)');

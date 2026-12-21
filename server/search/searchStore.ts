@@ -13,6 +13,7 @@ import { stripDelimitedBlocks } from '../vm/snapshot';
 import { catalogIndexFor } from './catalogIndex';
 import type { Program } from '../programs';
 import { cmmcStoredIds } from '../../src/data/cmmcGuide/displayId';
+import { INHERITED_COPY, isInheritedEvidenceCopy } from '../../src/data/evidenceRecordView';
 import { likePattern, matchText, rankResults, snippetAround } from '../../src/data/search/searchMatch';
 import { SEARCH_KINDS, type SearchKind, type SearchResponse, type SearchResult, type SearchSnippet } from '../../src/types/search';
 
@@ -106,19 +107,23 @@ async function searchObjectives(program: Program, q: string, perKind: number): P
   return [...out.values()];
 }
 
+/** The PostgreSQL statement of the evidence search; $5 is the marker of a cross-framework copy, which is never a result (the original is). */
+export const EVIDENCE_SEARCH_SQL =
+  "SELECT id, control_id, file_name, tenant_id FROM evidence_metadata WHERE tenant_id = $1 AND (program_id = $2 OR program_id IS NULL) AND position($5::text in id) = 0 AND file_name ILIKE $3 ESCAPE '\\' ORDER BY uploaded_at DESC LIMIT $4";
+
 async function searchEvidence(program: Program, q: string, perKind: number): Promise<SearchResult[]> {
   const scope: ProgramScope = { tenantId: program.tenantId, programId: program.id };
   const res = isMemory()
     ? await queryWithProgram(scope, 'SELECT id, control_id, file_name, tenant_id FROM evidence_metadata WHERE tenant_id = $1 AND (program_id = $2 OR program_id IS NULL) ORDER BY uploaded_at DESC', [scope.tenantId, scope.programId])
     : await queryWithProgram(
         scope,
-        "SELECT id, control_id, file_name, tenant_id FROM evidence_metadata WHERE tenant_id = $1 AND (program_id = $2 OR program_id IS NULL) AND position('__inh_' in id) = 0 AND file_name ILIKE $3 ESCAPE '\\' ORDER BY uploaded_at DESC LIMIT $4",
-        [scope.tenantId, scope.programId, likePattern(q), candidateLimit(perKind)]
+        EVIDENCE_SEARCH_SQL,
+        [scope.tenantId, scope.programId, likePattern(q), candidateLimit(perKind), INHERITED_COPY]
       );
   const out: SearchResult[] = [];
   for (const r of res.rows) {
     const id = String(r.id);
-    if (r.tenant_id !== scope.tenantId || id.includes('__inh_')) continue; // an inherited copy is the same file: the original is the result
+    if (r.tenant_id !== scope.tenantId || isInheritedEvidenceCopy(id)) continue; // an inherited copy is the same file: the original is the result
     const name = String(r.file_name ?? '');
     if (matchText(name, q) < 0) continue;
     out.push({ kind: 'evidence', id, title: name, subtitle: String(r.control_id ?? ''), field: 'file name', snippet: snippetAround(name, q), nav: { screen: 'evidence', evidenceId: id, controlId: String(r.control_id ?? '') } });

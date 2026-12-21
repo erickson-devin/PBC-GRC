@@ -229,8 +229,8 @@ async function main() {
   assert(merged.map((e) => e.id).join() === 'b,c,a' && merged[0].fileHash === H, 'U3 the uploaded records come first and replace the ones with the same id');
   assert(index.length === 2 && index[1].fileHash === 'sha256-unavailable' && added.length === 2 && merged !== index, 'U3 neither input is changed');
   const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]));
-  const withMarker = walk('src').filter((f) => fs.readFileSync(f, 'utf8').includes('__inh_')).map((f) => path.relative('.', f).split(path.sep).join('/'));
-  assert(JSON.stringify(withMarker) === JSON.stringify(['src/data/evidenceRecordView.ts']), 'U4 only src/data/evidenceRecordView.ts knows the copy marker', withMarker);
+  const withMarker = [...walk('src'), ...walk('server')].filter((f) => fs.readFileSync(f, 'utf8').includes('__inh_')).map((f) => path.relative('.', f).split(path.sep).join('/'));
+  assert(JSON.stringify(withMarker) === JSON.stringify(['src/data/evidenceRecordView.ts']), 'U4 only src/data/evidenceRecordView.ts knows the copy marker (src/ and server/)', withMarker);
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);
