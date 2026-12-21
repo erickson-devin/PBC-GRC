@@ -90,6 +90,7 @@ import { toolRegisterCsv } from '../../data/reports/inventoryRegisterCsv';
 import type { InventoryTool, ToolInput, ToolUsage } from '../../types/inventory';
 import type { CmmcAssetCategory } from '../../types/telemetry';
 import { ErrorNotice } from '../common/ErrorNotice';
+import { segmentClass } from '../common/segmentClass';
 import { ToolOwner } from '../assignments/AssignControl';
 import { RegisterReviewerChip } from '../assignments/RegisterReviewerChip';
 import { ASSIGNMENT_TEXT } from '../../data/assignments/assignmentsUiView';
@@ -122,14 +123,6 @@ const CATEGORY_FILTERS: ToolCategoryFilter[] = ['ALL', ...CMMC_ASSET_CATEGORIES,
 const SORTABLE: Partial<Record<string, ToolSortKey>> = { tool: 'name', category: 'category', users: 'users', recovery: 'recovery', controls: 'controls', cost: 'cost', renewal: 'renewal' };
 
 const secondaryButton = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
-const segment = (pressed: boolean, tone: 'cyan' | 'amber' = 'cyan'): string =>
-  `px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
-    pressed
-      ? tone === 'amber'
-        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-        : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
-      : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-800'
-  }`;
 const fieldClass = 'bg-slate-800/80 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-cyan-500';
 const confirmButton = 'px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50';
 const poamButton = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-200 font-semibold hover:bg-amber-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
@@ -946,17 +939,17 @@ export const ToolRegisterPanel: React.FC = () => {
           )}
 
           <div role="group" aria-label="View" className="flex flex-wrap gap-2">
-            <button type="button" aria-pressed={view === 'register'} onClick={() => setView('register')} className={`${segment(view === 'register')} inline-flex items-center gap-1.5`}>
+            <button type="button" aria-pressed={view === 'register'} onClick={() => setView('register')} className={`${segmentClass(view === 'register')} inline-flex items-center gap-1.5`}>
               <Boxes className="w-3.5 h-3.5" aria-hidden="true" />Register
             </button>
-            <button type="button" aria-pressed={view === 'recovery'} onClick={() => setView('recovery')} className={`${segment(view === 'recovery')} inline-flex items-center gap-1.5`}>
+            <button type="button" aria-pressed={view === 'recovery'} onClick={() => setView('recovery')} className={`${segmentClass(view === 'recovery')} inline-flex items-center gap-1.5`}>
               <ListOrdered className="w-3.5 h-3.5" aria-hidden="true" />Recovery order
             </button>
-            <button type="button" aria-pressed={view === 'evidence'} onClick={() => setView('evidence')} className={`${segment(view === 'evidence')} inline-flex items-center gap-1.5`}>
+            <button type="button" aria-pressed={view === 'evidence'} onClick={() => setView('evidence')} className={`${segmentClass(view === 'evidence')} inline-flex items-center gap-1.5`}>
               <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />Evidence status
             </button>
             {costsOn && (
-              <button type="button" aria-pressed={view === 'costs'} onClick={() => setView('costs')} className={`${segment(view === 'costs')} inline-flex items-center gap-1.5`}>
+              <button type="button" aria-pressed={view === 'costs'} onClick={() => setView('costs')} className={`${segmentClass(view === 'costs')} inline-flex items-center gap-1.5`}>
                 <CircleDollarSign className="w-3.5 h-3.5" aria-hidden="true" />Costs
               </button>
             )}
@@ -967,7 +960,7 @@ export const ToolRegisterPanel: React.FC = () => {
               <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
                 <div role="group" aria-label="Deployment filter" className="flex flex-wrap gap-2">
                   {FILTERS.map((f) => (
-                    <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={segment(filter === f)}>
+                    <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={segmentClass(filter === f)}>
                       {`${FILTER_LABELS[f]} (${filterCounts(reg.tools)[f]})`}
                     </button>
                   ))}
@@ -1005,7 +998,7 @@ export const ToolRegisterPanel: React.FC = () => {
                   </select>
                 )}
                 {attention && (
-                  <button type="button" aria-pressed={attentionActive} onClick={() => setAttentionOnly((v) => !v)} className={segment(attentionActive, 'amber')}>
+                  <button type="button" aria-pressed={attentionActive} onClick={() => setAttentionOnly((v) => !v)} className={segmentClass(attentionActive, 'amber')}>
                     {`${attention} ${attentionActive ? 'Show all' : 'Show only these'}`}
                   </button>
                 )}

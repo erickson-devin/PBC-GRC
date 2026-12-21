@@ -3,7 +3,7 @@ import type { SspMetadataFields, SspMetadataRecord } from '../types/sspMetadata'
 import type { ControlPoamEvent, ControlPoamPatch, ControlPoamRecord } from '../types/controlPoam';
 import type { DeviceLifecycleResponse, OsLifecycleDraftView, UnmanagedDeviceCount } from '../types/osLifecycle';
 import type { SspProfile, SspProfileRecord, SspReviewsResponse, SspSectionReview, SspSectionReviewState } from '../types/sspProfile';
-import type { CatalogUpdateChanges, LoweredControl, ObjectiveEvent, ObjectiveImportResult, ObjectiveInput, ObjectiveRecord } from '../types/controlObjectives';
+import type { CatalogUpdateChanges, LoweredControl, ObjectiveImportResult, ObjectiveInput, ObjectiveRecord } from '../types/controlObjectives';
 import type { FrameworkCopyCommitBody, FrameworkCopyCommitResult, FrameworkCopyPreview, FrameworkCopyPreviewBody, FrameworkCopyRun, FrameworkCopySuggestions } from '../types/frameworkCopy';
 import { ComplianceFramework, BaselineTier, OverlayParameter, ControlMapping, FrameworkSummary } from '../types/framework';
 
@@ -49,7 +49,7 @@ import { PROGRAM_HISTORY_AREAS, type ProgramHistoryArea, type ProgramHistoryPage
 import type { Assignment, AssignmentChange, ResponsibilitiesResponse, ResponsibilityItem, Team } from '../types/assignments';
 import type { SearchKind, SearchResponse } from '../types/search';
 import { MAX_TOOLS_PER_TENANT, MAX_VENDORS_PER_TENANT } from '../types/inventory';
-import type { DataInventoryRecord, InventoryEvent, InventoryTool, InventoryVendor, ProgramInventory, ProgramInventoryEvent, ToolBatchResult, ToolControlLink, ToolInput, ToolMembership, ToolUsage, VendorDocumentKind, VendorDocumentLink } from '../types/inventory';
+import type { DataInventoryRecord, InventoryTool, InventoryVendor, ProgramInventory, ToolBatchResult, ToolControlLink, ToolInput, ToolMembership, ToolUsage, VendorDocumentKind, VendorDocumentLink } from '../types/inventory';
 import type { ToolInputWithSeed, VendorInput } from '../data/inventory/inventorySchema';
 import { MAX_DOCUMENTS_PER_TENANT, type DocumentAttachment, type DocumentInput, type DocumentOrigin, type GovernanceDocument, type ProgramDocuments } from '../types/documents';
 import type { CreateSprsSubmissionInput, CreateSspVersionInput, CreateSspVersionResponse, SprsSubmission, SspVersion } from '../types/sspVersions';
@@ -1237,16 +1237,6 @@ export const ApiClient = {
     await authedJson('DELETE', `/tenants/${encodeURIComponent(tenantId)}/inventory/vendors/${encodeURIComponent(vendorId)}`, { tenantId });
   },
 
-  /** GET /api/v1/tenants/:id/inventory/events: the register history, newest first (digests and ids only; cost digests only for write roles). */
-  async listInventoryEvents(tenantId: string, options?: { entityId?: string; limit?: number }): Promise<InventoryEvent[]> {
-    const qs = new URLSearchParams();
-    if (options?.entityId) qs.set('entityId', options.entityId);
-    if (options?.limit) qs.set('limit', String(options.limit));
-    const data = await authedJson<{ events?: InventoryEvent[] }>('GET', `/tenants/${encodeURIComponent(tenantId)}/inventory/events${qs.toString() ? `?${qs.toString()}` : ''}`, { tenantId });
-    if (!Array.isArray(data?.events)) throw new ApiError(502, 'The server returned an unexpected response.');
-    return data.events;
-  },
-
   // ----------------------------------------------------------------------------------------- program inventory (x-program-id)
   // The program's boundary, control links, data inventory and vendor documents: each takes the optional trailing programId like the other scoped calls.
 
@@ -1303,13 +1293,6 @@ export const ApiClient = {
   /** DELETE /api/v1/program-inventory/vendor-documents/:vendorId/:evidenceId (write roles): removes the link only, never the evidence file. */
   async unlinkVendorDocument(tenantId: string, vendorId: string, evidenceId: string, programId?: string | null): Promise<void> {
     await authedJson('DELETE', `/program-inventory/vendor-documents/${encodeURIComponent(vendorId)}/${encodeURIComponent(evidenceId)}`, { tenantId, programId });
-  },
-
-  /** GET /api/v1/program-inventory/events: boundary, control-link, data-inventory and vendor-document history of the program (ids, counts and flags only), newest first. */
-  async getProgramInventoryEvents(tenantId: string, limit?: number | null, programId?: string | null): Promise<ProgramInventoryEvent[]> {
-    const data = await authedJson<{ events?: ProgramInventoryEvent[] }>('GET', `/program-inventory/events${limit ? `?limit=${encodeURIComponent(String(limit))}` : ''}`, { tenantId, programId });
-    if (!Array.isArray(data?.events)) throw new ApiError(502, 'The server returned an unexpected response.');
-    return data.events;
   },
 
   // ------------------------------------------------------------------------------------------------------- document register
@@ -2522,20 +2505,6 @@ export const ApiClient = {
     // the per-id results stay a plain list; the Met controls the import lowered ride along as `controls` (#307)
     const results: { objectiveId: string; result: ObjectiveImportResult }[] = Array.isArray(data.results) ? data.results : [];
     return Array.isArray(data.controls) ? Object.assign(results, { controls: data.controls as LoweredControl[] }) : results;
-  },
-
-  /**
-   * GET /api/v1/objectives/:objectiveId/history
-   * Who changed the objective and when (the narrative's SHA-256 and length, never its text)
-   */
-  async getObjectiveHistory(tenantId: string, objectiveId: string, programId?: string | null): Promise<ObjectiveEvent[]> {
-    const res = await apiFetch(`${API_BASE_URL}/api/v1/objectives/${encodeURIComponent(objectiveId)}/history`, {
-      method: 'GET',
-      headers: this.getHeaders(tenantId, undefined, programId),
-    });
-    if (!res.ok) throw apiErrorFromResponse(res.status, await res.json().catch(() => ({ error: res.statusText })));
-    const data = await res.json();
-    return Array.isArray(data.events) ? data.events : [];
   },
 
   /**

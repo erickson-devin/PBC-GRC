@@ -55,6 +55,7 @@ import {
 import { documentRegisterCsv } from '../../data/reports/documentRegisterCsv';
 import { DOCUMENT_KINDS, type DocumentInput, type DocumentKind, type GovernanceDocument, type ReviewState } from '../../types/documents';
 import { ErrorNotice } from '../common/ErrorNotice';
+import { segmentClass } from '../common/segmentClass';
 import { downloadCsv } from '../inventory/downloadCsv';
 import { DocumentDialog, type DocumentSaveOptions } from './DocumentDialog';
 import { ApproveDocumentDialog, type ApproveValue } from './ApproveDocumentDialog';
@@ -95,10 +96,6 @@ const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
 ];
 
 const secondaryButton = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
-const segment = (pressed: boolean): string =>
-  `px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
-    pressed ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200' : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-800'
-  }`;
 const fieldClass = 'bg-slate-800/80 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-cyan-500';
 const confirmButton = 'px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50';
 const iconButton = 'p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
@@ -749,7 +746,7 @@ export const DocumentRegisterPanel: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
             <div role="group" aria-label="Kind filter" className="flex flex-wrap gap-2">
               {KIND_FILTERS.map((k) => (
-                <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={segment(kind === k)}>
+                <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={segmentClass(kind === k)}>
                   {`${KIND_FILTER_LABELS[k]} (${perKind[k]})`}
                 </button>
               ))}

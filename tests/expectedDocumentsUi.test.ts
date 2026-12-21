@@ -18,6 +18,7 @@ import {
 } from '../src/data/documents/expectedChecklistView';
 import { expectedStatus, type ExpectedDocument } from '../src/data/documents/expectedDocuments';
 import { generatedSeedKey } from '../src/data/documents/generatedDrafts';
+import { segmentClass } from '../src/components/common/segmentClass';
 import type { DocumentAttachment, GovernanceDocument } from '../src/types/documents';
 
 /** The expected-documents checklist screens: the pure row logic (state, counts, suggestions, generate rule, file names) and source checks on the panel, the page, the library and the navigation. */
@@ -201,6 +202,30 @@ console.log('--- EU10 privacy and dialog cap ---');
     }
     assert(ok, `EU10b: every dialog overlay in ${rel} is height-capped`);
   }
+}
+
+console.log('--- SG one shared view-switch class helper (#394) ---');
+{
+  const base = 'px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
+  assert(segmentClass(true) === `${base} bg-cyan-500/15 border-cyan-500/40 text-cyan-200`, 'SG1: a pressed button is cyan-tinted', segmentClass(true));
+  assert(segmentClass(false) === `${base} bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-800`, 'SG2: an unpressed button is slate', segmentClass(false));
+  assert(segmentClass(true, 'amber').endsWith('bg-amber-500/15 border-amber-500/40 text-amber-200') && segmentClass(false, 'amber') === segmentClass(false), 'SG3: the amber tone only changes the pressed look');
+  const users = [
+    'src/components/documents/DocumentsPage.tsx',
+    'src/components/documents/DocumentRegisterPanel.tsx',
+    'src/components/documents/ExpectedDocumentsPanel.tsx',
+    'src/components/inventory/ToolRegisterPanel.tsx',
+    'src/components/audit/AuditTrailViewer.tsx',
+  ];
+  for (const rel of users) {
+    const src = readSrc(rel);
+    assert(
+      src.includes("import { segmentClass } from '../common/segmentClass';") && !/const segment\s*=/.test(src) && !src.includes("'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'"),
+      `SG4: ${rel} uses the shared helper and keeps no copy of it`
+    );
+  }
+  assert(readSrc(users[4]).includes('inline-flex items-center gap-1.5 min-h-[44px] ${segmentClass(!showHistory)}'), 'SG5a: the audit viewer keeps its 44px inline-flex buttons around the helper');
+  assert(/segmentClass\([^)]*, 'amber'\)/.test(readSrc(users[3])), 'SG5b: the tool register keeps its amber attention filter');
 }
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);

@@ -34,6 +34,7 @@ import { DOCUMENT_UI_TEXT, KIND_LABELS, documentErrorMessage, reviewChip, status
 import { expectedDocumentsCsv } from '../../data/reports/documentRegisterCsv';
 import type { DocumentInput, GovernanceDocument } from '../../types/documents';
 import { ErrorNotice } from '../common/ErrorNotice';
+import { segmentClass } from '../common/segmentClass';
 import { downloadCsv } from '../inventory/downloadCsv';
 import { DocumentDialog, type DocumentSaveOptions } from './DocumentDialog';
 
@@ -53,10 +54,6 @@ const FILTERS: { value: RowFilter; label: string }[] = [
 ];
 
 const secondaryButton = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
-const segment = (pressed: boolean): string =>
-  `px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
-    pressed ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200' : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-800'
-  }`;
 const iconButton = 'p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500';
 
 /**
@@ -470,7 +467,7 @@ export const ExpectedDocumentsPanel: React.FC = () => {
 
           <div role="group" aria-label="Checklist filter" className="flex flex-wrap gap-2">
             {FILTERS.map((f) => (
-              <button key={f.value} type="button" aria-pressed={filter === f.value} onClick={() => setFilter(f.value)} className={segment(filter === f.value)}>
+              <button key={f.value} type="button" aria-pressed={filter === f.value} onClick={() => setFilter(f.value)} className={segmentClass(filter === f.value)}>
                 {`${f.label} (${filterCounts[f.value]})`}
               </button>
             ))}
