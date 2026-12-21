@@ -4,11 +4,9 @@ import {
   Download,
   FileText,
   FileImage,
-  Shield,
   HardDrive,
   Copy,
   Check,
-  CheckCircle2,
 } from 'lucide-react';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useTenant } from '../../context/TenantContext';
@@ -17,6 +15,7 @@ import { EvidenceVault } from '../../services/evidenceVault';
 import { ApiClient } from '../../services/apiClient';
 import { previewKind, PreviewKind } from '../../services/evidenceBlobScrub';
 import { findControlDefinition } from '../../data/frameworks';
+import { EVIDENCE_RECORD_TEXT, evidenceStorageBadge, recordedSha256 } from '../../data/evidenceRecordView';
 
 import { DialogOverlay, DialogTitle } from './DialogOverlay';
 import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
@@ -124,8 +123,9 @@ const EvidencePreviewModalContent: React.FC = () => {
   };
 
   const handleCopyHash = () => {
-    if (!previewEvidence.fileHash) return;
-    void copyText(previewEvidence.fileHash).then((ok) => {
+    const hash = recordedSha256(previewEvidence.fileHash);
+    if (!hash) return;
+    void copyText(hash).then((ok) => {
       setCopyFailed(!ok);
       if (!ok) return;
       setCopiedHash(true);
@@ -147,8 +147,8 @@ const EvidencePreviewModalContent: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <DialogTitle as="h3" className="text-sm font-bold text-white truncate">{previewEvidence.name}</DialogTitle>
-                <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                  <HardDrive className="w-2.5 h-2.5" /> {serverBacked ? 'Server Vault' : 'Local Vault'}
+                <span className="text-xs font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 flex items-center gap-1">
+                  <HardDrive className="w-2.5 h-2.5" aria-hidden="true" /> {evidenceStorageBadge(serverBacked)}
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -176,35 +176,31 @@ const EvidencePreviewModalContent: React.FC = () => {
           </div>
         </div>
 
-        {/* Vault Path & Cryptographic Audit Bar */}
-        <div className="px-6 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-3 flex-wrap">
-            {/* SHA-256 Hash */}
-            {previewEvidence.fileHash && (
-              <div className="flex items-center gap-1.5 font-mono text-xs text-emerald-300 bg-slate-900 px-2 py-0.5 rounded-lg border border-slate-800">
-                <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>SHA-256: {previewEvidence.fileHash.substring(0, 12)}...</span>
+        {/* SHA-256 recorded at upload */}
+        {recordedSha256(previewEvidence.fileHash) && (
+          <div className="px-6 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-1.5 font-mono text-xs text-slate-300 bg-slate-900 px-2 py-0.5 rounded-lg border border-slate-800">
+                <span>{EVIDENCE_RECORD_TEXT.recordedPrefix} {recordedSha256(previewEvidence.fileHash)!.substring(0, 12)}…</span>
                 <button
+                  type="button"
                   onClick={handleCopyHash}
-                  title="Copy Full SHA-256 Hash"
-                  className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+                  title={EVIDENCE_RECORD_TEXT.copyHash}
+                  aria-label={EVIDENCE_RECORD_TEXT.copyHash}
+                  className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
                 >
-                  {copiedHash ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copiedHash ? <Check className="w-3 h-3 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
                 </button>
                 <span role="status" aria-live="polite" className={copyFailed ? 'text-xs text-amber-300' : 'sr-only'}>{copyFailed ? COPY_FAILED_MESSAGE : ''}</span>
               </div>
-            )}
+            </div>
           </div>
-
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30">
-            <CheckCircle2 className="w-3 h-3" /> Audit Verified Immutability
-          </span>
-        </div>
+        )}
 
         {/* Preview Content */}
         <div className="p-6 overflow-y-auto flex-1 flex items-center justify-center bg-slate-950 min-h-[300px]">
           {loading ? (
-            <div className="text-xs text-slate-400">{serverBacked ? 'Loading preview from the server...' : 'Loading preview from IndexedDB & verifying SHA-256...'}</div>
+            <div className="text-xs text-slate-400">{serverBacked ? 'Loading preview from the server...' : 'Loading preview from this browser...'}</div>
           ) : loadFailed ? (
             <div className="text-xs text-rose-300" role="alert">This file could not be loaded from the server.</div>
           ) : hasBlob ? (
@@ -244,9 +240,9 @@ const EvidencePreviewModalContent: React.FC = () => {
                 <FileText className="w-6 h-6" />
               </div>
               <div>
-                <h4 className="text-base font-bold text-white">Evidence Artifact</h4>
+                <h4 className="text-base font-bold text-white">{EVIDENCE_RECORD_TEXT.fileNotInBrowserTitle}</h4>
                 <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  This artifact (<span className="font-mono text-brand-300">{previewEvidence.name}</span>) is indexed in the local database for <strong>{previewEvidence.controlId}</strong> with verified SHA-256 fingerprinting.
+                  {EVIDENCE_RECORD_TEXT.fileNotInBrowser}
                 </p>
               </div>
               <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-left text-xs space-y-1">
@@ -255,9 +251,6 @@ const EvidencePreviewModalContent: React.FC = () => {
                   {control ? control.auditorChecklist[0] : 'Check security configurations.'}
                 </p>
               </div>
-              <p className="text-xs text-slate-400">
-                To test live client-side binary uploads with real-time SHA-256 calculation, drop a file in the Evidence Vault tab.
-              </p>
             </div>
           )}
         </div>

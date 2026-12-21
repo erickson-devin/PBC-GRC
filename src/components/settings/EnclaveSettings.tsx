@@ -792,7 +792,7 @@ export const EnclaveSettings: React.FC = () => {
               {/* Modal Footer */}
               <div className="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between gap-4 shrink-0">
                 <span className="text-xs font-mono text-slate-400">
-                  SHA-256 Hash Generated dynamically &middot; NIST SP 800-53 Rev. 5 / NIST SP 800-171A
+                  NIST SP 800-53 Rev. 5 / NIST SP 800-171A
                 </span>
                 <div className="flex items-center gap-2">
                   <button

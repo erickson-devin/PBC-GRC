@@ -5,6 +5,7 @@ import { ErrorNotice } from './ErrorNotice';
 import type { EvidenceItem } from '../../types/cmmc';
 import { useTenant } from '../../context/TenantContext';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
+import { recordedSha256 } from '../../data/evidenceRecordView';
 
 /** What a delete removes, from ids only (never names): is the row itself a cross-framework copy, and how many copies go or stay with it. */
 export interface EvidenceDeletionSummary {
@@ -94,8 +95,8 @@ export const ConfirmDeleteEvidenceDialog: React.FC<ConfirmDeleteEvidenceDialogPr
             <span className="font-semibold text-white break-all">{item.name}</span> will be removed from control{' '}
             <span className="font-mono text-slate-200" title={shownControlId !== item.controlId ? `Stored as ${item.controlId}` : undefined}>{shownControlId}</span>.
           </p>
-          {item.fileHash && (
-            <p className="font-mono text-slate-400">SHA-256 {item.fileHash.slice(0, 12)}…</p>
+          {recordedSha256(item.fileHash) && (
+            <p className="font-mono text-slate-400">SHA-256 {recordedSha256(item.fileHash)!.slice(0, 12)}…</p>
           )}
           {summary.isCopy && (
             <p>This is a cross-framework copy of a file attached to another control. Only this copy is removed; the original stays.</p>

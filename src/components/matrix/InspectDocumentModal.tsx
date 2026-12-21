@@ -17,7 +17,6 @@ import {
   Copy,
   Share2,
   ShieldAlert,
-  ShieldCheck,
   HardDrive,
   Terminal,
   Download,
@@ -35,6 +34,7 @@ import { NOTES_NOT_SAVED_DETAIL } from '../../data/controlSave';
 import { useTenant } from '../../context/TenantContext';
 import { withEffectiveStack } from '../../data/effectiveStackProfile';
 import { useStorageConfig } from '../../hooks/useStorageConfig';
+import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceUploadHint, evidenceUploadingText, recordedSha256 } from '../../data/evidenceRecordView';
 import {
   findControlDefinition,
   FRAMEWORK_REGISTRY,
@@ -975,36 +975,30 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                     onChange={handleFileUpload}
                     className="hidden"
                   />
-                  <Upload className="w-6 h-6 text-cyan-400 mx-auto mb-2" />
+                  <Upload className="w-6 h-6 text-cyan-400 mx-auto mb-2" aria-hidden="true" />
                   <p className="text-xs font-bold text-white">
-                    {isUploading ? 'Encrypting & Storing Evidence...' : 'Click to Upload or Drag & Drop'}
+                    {isUploading ? evidenceUploadingText(Boolean(currentTenant.serverBacked)) : 'Click to Upload or Drag & Drop'}
                   </p>
                   <p className="text-xs text-slate-400 mt-1">
-                    PDF, PNG, JPG, DOCX, TXT, LOG up to 50MB. Files are cryptographically hashed with SHA-256 for audit immutability.
+                    {evidenceUploadHint(Boolean(currentTenant.serverBacked), storageConfig.maxUploadSizeBytes)}
                   </p>
                 </div>
               )}
 
               {/* Uploaded Evidence Items */}
               <div className="space-y-3">
-                {(() => {
-                  const storageProvider = storageConfig.provider;
-                  const isLocal = storageProvider === 'local';
-
-                  return (
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
-                      <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                        Attached Evidence Artifacts ({controlEvidence.length})
-                      </h4>
-                      {isLocal && (
-                        <span className="badge inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-cyan-950/80 text-cyan-300 border border-cyan-500/40 font-mono text-xs font-bold shadow-sm shadow-cyan-950/30">
-                          <HardDrive className="w-3 h-3 text-cyan-400" aria-hidden="true" />
-                          <span>LOCAL ENCLAVE STORAGE</span>
-                        </span>
-                      )}
-                    </div>
-                  );
-                })()}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    Attached Evidence Artifacts ({controlEvidence.length})
+                  </h4>
+                  <span className="badge inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-slate-800 text-slate-300 border border-slate-700 text-xs">
+                    <HardDrive className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                    <span>{evidenceStorageBadge(Boolean(currentTenant.serverBacked))}</span>
+                  </span>
+                </div>
+                {controlEvidence.length > 0 && (
+                  <p className="text-xs text-slate-400">{evidenceHashSummary(controlEvidence)}</p>
+                )}
 
               {controlEvidence.length === 0 ? (
                 <div className="p-8 rounded-2xl bg-slate-950/40 border border-slate-800 text-center">
@@ -1023,7 +1017,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
-                          <FileCheck className="w-5 h-5 text-cyan-400" />
+                          <FileText className="w-5 h-5 text-cyan-400" aria-hidden="true" />
                         </div>
                         <div className="min-w-0 space-y-0.5">
                           <p className="text-xs font-bold text-white truncate">{ev.name}</p>
@@ -1031,21 +1025,13 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                             <span className="text-slate-400 font-mono">
                               {(ev.fileSize / 1024).toFixed(1)} KB • {new Date(ev.uploadedAt).toLocaleDateString()}
                             </span>
-                            {storageConfig.provider === 'local' ? (
-                              <span className="badge inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800/60 font-mono text-xs font-bold">
-                                <ShieldCheck className="w-2.5 h-2.5 text-cyan-400" />
-                                <span>LOCAL ENCLAVE • SHA-256 CHECKED</span>
-                              </span>
-                            ) : (
-                              <span className="badge inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-                                LOCAL VAULT
-                              </span>
-                            )}
                           </div>
-                          {ev.fileHash && (
-                            <p className="text-xs text-cyan-400/80 font-mono truncate max-w-md">
-                              SHA-256: {ev.fileHash}
+                          {recordedSha256(ev.fileHash) ? (
+                            <p className="text-xs text-cyan-400/80 font-mono truncate max-w-md" title={recordedSha256(ev.fileHash) ?? undefined}>
+                              {EVIDENCE_RECORD_TEXT.recordedPrefix} {recordedSha256(ev.fileHash)}
                             </p>
+                          ) : (
+                            <p className="text-xs text-slate-400">{EVIDENCE_RECORD_TEXT.noHash}</p>
                           )}
                         </div>
                       </div>
@@ -1058,20 +1044,22 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          {ev.fileHash && (
+                          {recordedSha256(ev.fileHash) && (
                             <button
-                              onClick={() => handleCopyHash(ev.fileHash)}
+                              type="button"
+                              onClick={() => handleCopyHash(recordedSha256(ev.fileHash) ?? undefined)}
                               className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-                              title="Copy SHA-256 Hash"
+                              title={EVIDENCE_RECORD_TEXT.copyHash}
+                              aria-label={EVIDENCE_RECORD_TEXT.copyHash}
                             >
-                              {copiedHash === ev.fileHash ? (
-                                <Check className="w-4 h-4 text-emerald-400" />
+                              {copiedHash === recordedSha256(ev.fileHash) ? (
+                                <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
                               ) : (
-                                <Copy className="w-4 h-4" />
+                                <Copy className="w-4 h-4" aria-hidden="true" />
                               )}
                             </button>
                           )}
-                          {ev.fileHash && copyFailedKey === ev.fileHash && (
+                          {recordedSha256(ev.fileHash) && copyFailedKey === recordedSha256(ev.fileHash) && (
                             <span aria-hidden="true" className="text-xs text-amber-300">Not copied</span>
                           )}
                           {canEdit && (
