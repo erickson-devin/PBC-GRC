@@ -1313,6 +1313,23 @@ async function verifyProgramIsolation() {
       "INSERT INTO evidence_metadata (id, tenant_id, control_id, file_name, file_size, mime_type, gcs_path, file_hash, program_id) VALUES ('rls_verify_del_ev', $1, 'AC.L1-3.1.1', 'del.pdf', 5, 'application/pdf', '/vault/del', 'h', $2)",
       [TENANT_X, programA]
     );
+    // the upload of the API writes the verified size and hash onto the cross-framework copies of a record (#388): only the record's own program may
+    await queryWithProgram(
+      scopeA,
+      "INSERT INTO evidence_metadata (id, tenant_id, control_id, file_name, file_size, mime_type, gcs_path, file_hash, program_id) VALUES ('rls_verify_del_ev__inh_AC-2', $1, 'AC-2', 'del.pdf', 5, 'application/pdf', '/vault/del', 'h', $2)",
+      [TENANT_X, programA]
+    );
+    const evCopySql = 'UPDATE evidence_metadata SET file_size = $1, file_hash = $2 WHERE tenant_id = $3 AND starts_with(id, $4::text) AND (program_id = $5 OR program_id IS NULL)';
+    const bUpdatesCopy = await queryWithProgram(scopeB, evCopySql, [7, 'a'.repeat(64), TENANT_X, 'rls_verify_del_ev__inh_', programB]);
+    check((bUpdatesCopy.rowCount ?? 0) === 0, "8c. program B cannot write a hash onto program A's evidence copies through the API statement (0 rows)", 'updated ' + bUpdatesCopy.rowCount);
+    const aUpdatesCopy = await queryWithProgram(scopeA, evCopySql, [7, 'a'.repeat(64), TENANT_X, 'rls_verify_del_ev__inh_', programA]);
+    const evAfterCopy = await queryWithProgram(scopeA, "SELECT id, file_size, file_hash FROM evidence_metadata WHERE id LIKE 'rls_verify_del_ev%' ORDER BY id", []);
+    check(
+      (aUpdatesCopy.rowCount ?? 0) === 1 && evAfterCopy.rows.length === 2 && evAfterCopy.rows[0].file_hash === 'h' && Number(evAfterCopy.rows[0].file_size) === 5 && evAfterCopy.rows[1].file_hash === 'a'.repeat(64) && Number(evAfterCopy.rows[1].file_size) === 7,
+      '8c. program A writes the size and hash onto the copy only (1 row; the uploaded record itself is untouched by this statement)',
+      'updated ' + aUpdatesCopy.rowCount + ', rows ' + evAfterCopy.rows.map((r) => r.id + ':' + r.file_size).join(' ')
+    );
+    await queryWithProgram(scopeA, "DELETE FROM evidence_metadata WHERE id = 'rls_verify_del_ev__inh_AC-2'", []);
     const evDeleteSql = "DELETE FROM evidence_metadata WHERE tenant_id = $1 AND (id = $2 OR starts_with(id, $3::text)) AND (program_id = $4 OR program_id IS NULL) RETURNING id, gcs_path";
     const bDeletesEv = await queryWithProgram(scopeB, evDeleteSql, [TENANT_X, 'rls_verify_del_ev', 'rls_verify_del_ev__inh_', programB]);
     check((bDeletesEv.rowCount ?? 0) === 0, "8c. program B cannot delete program A's evidence through the API statement (0 rows)", 'deleted ' + bDeletesEv.rowCount);
