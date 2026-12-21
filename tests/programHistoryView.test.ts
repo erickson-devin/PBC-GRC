@@ -1,0 +1,237 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import fs from 'fs';
+import path from 'path';
+import {
+  NO_SUBJECT_NAMES,
+  PROGRAM_HISTORY_AREA_ORDER,
+  PROGRAM_HISTORY_COPY,
+  appendHistoryPage,
+  historySubjectNames,
+  programHistoryAreaFromValue,
+  programHistoryAreaOptions,
+  programHistoryEmptyText,
+  programHistoryErrorText,
+  programHistoryLoadedOlderText,
+  programHistoryRowView,
+  type ProgramHistoryRowView,
+} from '../src/data/history/programHistoryView';
+import { ProgramHistoryPanel } from '../src/components/audit/ProgramHistoryPanel';
+import { controlPoamEventView } from '../src/data/reports/controlPoamForm';
+import { cmmcDisplayId } from '../src/data/cmmcGuide/displayId';
+import { pageHelpView } from '../src/data/pageHelp';
+import type { ProgramHistoryArea, ProgramHistoryFact, ProgramHistoryRow } from '../src/types/programHistory';
+
+/** The program history view (#373): row texts, labels, the panel markup and the source pins. No server. */
+let passed = 0;
+let total = 0;
+function assert(condition: boolean, name: string, detail?: unknown) {
+  total++;
+  if (condition) {
+    passed++;
+    console.log(`  ✓ PASS: ${name}`);
+  } else {
+    console.error(`  ✗ FAIL: ${name}${detail !== undefined ? ` -> ${JSON.stringify(detail)}` : ''}`);
+  }
+}
+
+const root = process.cwd();
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
+const count = (hay: string, needle: string) => hay.split(needle).length - 1;
+
+const AT = '2026-11-20T14:05:00.000Z';
+function mk(area: ProgramHistoryArea | string, kind: string, facts: Record<string, ProgramHistoryFact> = {}, extra: Partial<ProgramHistoryRow> = {}): ProgramHistoryRow {
+  return { id: `${area}-${kind}`, area: area as ProgramHistoryArea, at: AT, kind, actor: 'Dana', subjectType: null, subjectId: null, facts, ...extra };
+}
+const view = (row: ProgramHistoryRow, names = NO_SUBJECT_NAMES) => programHistoryRowView(row, 'CMMC_L2', names);
+
+console.log('\n--- Row texts ---');
+const KINDS: ProgramHistoryRow[] = [
+  mk('device_lifecycle', 'unmanaged_set', { oldCount: 2, newCount: 5, noteRecorded: true }, { subjectType: 'lifecycle_row', subjectId: 'win10' }),
+  mk('device_lifecycle', 'unmanaged_cleared', { oldCount: 2 }),
+  mk('device_lifecycle', 'draft_staged', { newCount: 3 }),
+  mk('device_lifecycle', 'draft_accepted', { newCount: 1 }),
+  mk('device_lifecycle', 'draft_dismissed', {}),
+  mk('program_inventory', 'tools_changed', { addedCount: 2, removedCount: 1, forced: true, linksRemoved: 4, cuiLinksRemoved: 1 }),
+  mk('program_inventory', 'controls_changed', { addedCount: 2, removedCount: 0, evidenceSourceChangedCount: 1 }, { subjectType: 'tool', subjectId: 't1' }),
+  mk('program_inventory', 'data_inventory_changed', { categoryCount: 3, handlesFciChanged: true, categoriesAddedCount: 2, categoriesRemovedCount: 1, toolRowsChanged: true }),
+  mk('program_inventory', 'vendor_document_linked', { docKind: 'CRM' }, { subjectType: 'vendor', subjectId: 'v1' }),
+  mk('program_inventory', 'vendor_document_unlinked', {}, { subjectType: 'vendor', subjectId: 'v1' }),
+  mk('program_inventory', 'document_membership_changed', { addedCount: 1, removedCount: 0 }),
+  mk('program_inventory', 'document_controls_changed', { addedCount: 1, removedCount: 2, controlCount: 5 }, { subjectType: 'document', subjectId: 'd1' }),
+  mk('program_inventory', 'document_attachment_linked', { primary: true }, { subjectType: 'document', subjectId: 'd1' }),
+  mk('program_inventory', 'document_primary_changed', { primary: false }, { subjectType: 'document', subjectId: 'd1' }),
+  mk('program_inventory', 'document_attachment_unlinked', { wasPrimary: true }, { subjectType: 'document', subjectId: 'd1' }),
+  mk('program_inventory', 'document_expectation_changed', { addedCount: 1, removedCount: 1, documentCount: 2 }, { subjectType: 'expected_document', subjectId: 'e1' }),
+  mk('program_inventory', 'assignment_changed', { targetKind: 'control', targetId: 'AC.L2-3.1.1', duty: 'OWNER', fromKind: null, toKind: 'USER', dueChanged: true }),
+  mk('program_inventory', 'sprs_goal_changed', { oldGoal: null, newGoal: 88 }),
+  mk('program_inventory', 'ssp_report_options_changed', { offBefore: 0, offAfter: 2 }),
+  mk('control_poam', 'entry_changed', { controlStatus: 'PARTIALLY_IMPLEMENTED', ownerChanged: true, milestonesChanged: true, milestoneCount: 2, milestonesCompleted: 1 }, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
+  mk('vm_poam', 'item_changed', { source: 'human', oldStatus: 'OPEN', newStatus: 'IN_PROGRESS', ownerChanged: true }, { subjectType: 'poam_item', subjectId: 'i1' }),
+  mk('register', 'created', {}, { subjectType: 'tool', subjectId: 't1' }),
+  mk('register', 'updated', { changedFields: 'annualCostCents,name' }, { subjectType: 'tool', subjectId: 't1' }),
+  mk('register', 'deleted', {}, { subjectType: 'vendor', subjectId: 'v1' }),
+  mk('register', 'approved', { changedFields: 'status', reviewedConfirmed: true }, { subjectType: 'document', subjectId: 'd1' }),
+  mk('register', 'status_changed', { status: 'RETIRED', withdrawnApproval: true }, { subjectType: 'document', subjectId: 'd1' }),
+  mk('register', 'order_changed', { count: 4 }),
+  mk('register', 'members_changed', { addedCount: 2, removedCount: 0 }, { subjectType: 'team', subjectId: 'm1' }),
+];
+const known = KINDS.map((r) => view(r));
+assert(known.every((v) => v.what.length > 0 && !/undefined|null|NaN/.test(v.what)), 'V1 every kind of the table reads as plain text with no undefined, null or NaN', known.filter((v) => !v.what || /undefined|null|NaN/.test(v.what)).map((v) => v.what));
+assert(known.every((v) => !v.unknownKind), 'V1b none of the known kinds falls to the generic line', known.filter((v) => v.unknownKind).map((v) => v.what));
+const bare = KINDS.map((r) => view({ ...r, facts: {} }));
+assert(bare.every((v) => v.what.length > 0 && !/undefined|null|NaN/.test(v.what)), 'V1c every kind with no facts at all still reads as plain text', bare.filter((v) => /undefined|null|NaN/.test(v.what)).map((v) => v.what));
+const byKind = (area: string, kind: string) => view(KINDS.find((r) => r.area === area && r.kind === kind)!);
+assert(byKind('device_lifecycle', 'unmanaged_set').what === 'Unmanaged devices recorded: 2 to 5. Note recorded.', 'V1d unmanaged_set text', byKind('device_lifecycle', 'unmanaged_set').what);
+assert(byKind('program_inventory', 'tools_changed').what === 'Boundary tools: 2 added, 1 removed (4 control links and 1 data inventory links removed)', 'V1e tools_changed text', byKind('program_inventory', 'tools_changed').what);
+assert(byKind('register', 'updated').what === 'Tool changed: annual cost cents, name', 'V1f a register update lists the changed field names in words', byKind('register', 'updated').what);
+{
+  // the server sets toolRowsChanged for an added or removed category too, so the text names tool roles only when no category changed
+  const withCategory = view(mk('program_inventory', 'data_inventory_changed', { categoryCount: 1, categoriesAddedCount: 1, categoriesRemovedCount: 0, toolRowsChanged: true })).what;
+  const rolesOnly = view(mk('program_inventory', 'data_inventory_changed', { categoryCount: 1, categoriesAddedCount: 0, categoriesRemovedCount: 0, toolRowsChanged: true })).what;
+  assert(withCategory === 'Data inventory saved: 1 CUI category. +1 / -0 categories.' && rolesOnly === 'Data inventory saved: 1 CUI category. tool roles changed.', 'V1j an added category alone is not reported as a tool role change', [withCategory, rolesOnly]);
+}
+assert(byKind('register', 'status_changed').what === 'Document status set to Retired (approval withdrawn)', 'V1g status_changed text', byKind('register', 'status_changed').what);
+assert(byKind('program_inventory', 'assignment_changed').what === 'Owner of control AC.L2-3.1.1: assigned to a user, due date changed', 'V1h assignment_changed text', byKind('program_inventory', 'assignment_changed').what);
+assert(byKind('program_inventory', 'sprs_goal_changed').what === 'SPRS goal: None to 88', 'V1i sprs_goal_changed text', byKind('program_inventory', 'sprs_goal_changed').what);
+
+const odd = [
+  view(mk('nope', 'zzz', {})),
+  view({ ...mk('nope', 'zzz'), facts: undefined as unknown as Record<string, ProgramHistoryFact> }),
+  view(mk('program_inventory', 'future_thing', { count: 3 })),
+  view(mk('control_poam', 'something_else', {})),
+  view(mk('register', 'unknown', {})),
+];
+assert(odd.every((v) => v.unknownKind) && odd[0].what.startsWith('Other: change recorded') && odd[2].what === 'Program inventory: change recorded (future thing)', 'V2 an unknown area or kind reads as a generic line and never throws', odd.map((v) => v.what));
+
+const poamFacts = { controlStatus: 'IMPLEMENTED', oldScheduledCompletion: '2026-12-01', newScheduledCompletion: '2027-01-15', ownerChanged: true, resourcesChanged: false, planChanged: true, milestonesChanged: true, milestoneCount: 0, milestonesCompleted: null };
+const cp = view(mk('control_poam', 'entry_changed', poamFacts, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }));
+assert(cp.what === controlPoamEventView({ id: 'x', controlId: 'AC.L2-3.1.1', actor: 'Dana', createdAt: AT, ...poamFacts } as Parameters<typeof controlPoamEventView>[0]).what, 'V3 a control POA&M row reads as the dialog history reads it', cp.what);
+const vmSystem = view(mk('vm_poam', 'item_changed', { source: 'system', oldStatus: 'OPEN', newStatus: 'COMPLETED' }, { actor: 'system:vm-worker' }));
+assert(vmSystem.who === 'Scanner integration' && vmSystem.what.startsWith('Completed automatically'), 'V4 a scanner-made vulnerability POA&M change names the scanner integration', vmSystem);
+const vmOddStatus = view(mk('vm_poam', 'item_changed', { source: 'human', newStatus: 'bogus' }));
+assert(!/undefined|bogus/.test(vmOddStatus.what), 'V4b an unrecognised POA&M status is left out of the sentence', vmOddStatus.what);
+assert(view(mk('register', 'created')).when === '20 Nov 2026, 14:05 UTC' && view(mk('register', 'created')).whenIso === AT, 'V5 the time is shown in UTC', view(mk('register', 'created')).when);
+
+console.log('\n--- Paging and errors ---');
+const r1 = mk('register', 'created', {}, { id: 'r1' });
+const r2 = mk('register', 'created', {}, { id: 'r2' });
+const r3 = mk('register', 'created', {}, { id: 'r3' });
+assert(appendHistoryPage([r1, r2], { events: [r2, r3] }).map((r) => r.id).join(',') === 'r1,r2,r3', 'V6 an older page leaves out ids already shown');
+const err500 = programHistoryErrorText({ name: 'ApiError', status: 500, message: 'SECRET' });
+assert(!err500.includes('SECRET') && err500 === PROGRAM_HISTORY_COPY.errorFailed, 'V8 an error shows fixed text, never the server message', err500);
+assert(programHistoryErrorText({ status: 0 }) === PROGRAM_HISTORY_COPY.errorOffline && programHistoryErrorText({ status: 401 }) === PROGRAM_HISTORY_COPY.errorSession && programHistoryErrorText({ status: 404 }) === PROGRAM_HISTORY_COPY.errorNotFound && programHistoryErrorText(null) === PROGRAM_HISTORY_COPY.errorFailed, 'HV5 offline, session and not-found errors have their own text');
+assert(
+  programHistoryLoadedOlderText(1, true) === 'Loaded 1 older change.' && programHistoryLoadedOlderText(3, false) === 'Loaded 3 older changes. That is the oldest recorded change.' && programHistoryLoadedOlderText(0, true) === 'No older changes were found.',
+  'HV1 the live-region text after Load older'
+);
+assert(
+  programHistoryEmptyText(null) === 'No changes have been recorded for this program yet.' && programHistoryEmptyText('register') === 'No register changes have been recorded for this organization yet.' && programHistoryEmptyText('device_lifecycle') === 'No device lifecycle changes have been recorded for this program yet.',
+  'HV2 the empty texts'
+);
+assert(programHistoryAreaFromValue('') === null && programHistoryAreaFromValue('register') === 'register' && programHistoryAreaFromValue('nope') === null, 'HV3 a select value maps to an area, or to all areas');
+const opts = programHistoryAreaOptions();
+assert(
+  opts.length === 6 && opts[0].value === '' && opts[0].label === 'All areas' && opts.find((o) => o.value === 'register')?.label === 'Registers (organization-wide)' && opts.slice(1).map((o) => o.value).join(',') === PROGRAM_HISTORY_AREA_ORDER.join(','),
+  'HV4 the area filter has all areas and the five areas in display order', opts
+);
+
+console.log('\n--- Subjects ---');
+const names = historySubjectNames({
+  tool: { status: 'ready', items: [{ id: 't1', name: 'Firewall' }, { id: 't2', name: '  ' }] },
+  vendor: { status: 'loading', items: [] },
+  document: { status: 'ready', items: [] },
+  team: { status: 'error', items: [] },
+});
+const subjectOf = (type: ProgramHistoryRow['subjectType'], id: string | null) => view(mk('register', 'updated', {}, { subjectType: type, subjectId: id }), names).subject;
+assert(
+  subjectOf('tool', 't1') === 'Firewall' && subjectOf('tool', 't9') === 'A removed tool' && subjectOf('tool', 't2') === 'A removed tool' && subjectOf('vendor', 'v1') === 'A vendor' && subjectOf('document', 'd1') === 'A removed document' && subjectOf('team', 'm1') === 'A team' && subjectOf('tool', null) === 'A tool',
+  'HV6 a subject is named from the register lists, "A removed ..." when a list is loaded without it, generic while a list is not ready'
+);
+assert(view(mk('register', 'updated', {}, { subjectType: 'tool', subjectId: 't1' })).subject === 'A tool', 'HV6b without names a tool reads as "A tool"');
+const ctl = view(mk('control_poam', 'entry_changed', {}, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }));
+assert(ctl.subject === cmmcDisplayId('AC.L2-3.1.1', 'CMMC_L2') && ctl.subjectMono === true, 'HV7 a control subject uses the guide id in monospace', ctl);
+assert(view(mk('register', 'order_changed')).subject === 'Whole organization' && view(mk('device_lifecycle', 'draft_staged')).subject === 'Whole program', 'HV8 a row with no subject is the whole organization (register) or the whole program');
+assert(view(mk('register', 'created')).scopeNote === 'Organization-wide' && view(mk('device_lifecycle', 'draft_staged')).scopeNote === null, 'HV9 register rows are marked organization-wide');
+assert(!/Owner|Admin|Assessor|Viewer/.test(JSON.stringify(PROGRAM_HISTORY_COPY)), 'HV10 the screen text lists no roles');
+
+console.log('\n--- Panel markup ---');
+const base = {
+  programName: 'Lab', archived: false, status: 'ready' as const, errorText: null as string | null, rows: [] as ProgramHistoryRowView[], area: null as ProgramHistoryArea | null,
+  onAreaChange: () => undefined, hasOlder: true, loadingOlder: false, olderError: null as string | null, onLoadOlder: async () => null, onReload: () => undefined,
+};
+const three: ProgramHistoryRowView[] = [
+  view(mk('device_lifecycle', 'unmanaged_set', { newCount: 2 }, { id: 'a', subjectType: 'lifecycle_row', subjectId: 'win10' })),
+  view(mk('register', 'updated', { changedFields: 'name' }, { id: 'b', subjectType: 'tool', subjectId: 't1' })),
+  view(mk('program_inventory', 'future_thing', {}, { id: 'c' })),
+];
+const html = (props: Partial<typeof base> & { headingLevel?: 'h1' | 'h2' }) => renderToStaticMarkup(React.createElement(ProgramHistoryPanel, { ...base, ...props }));
+
+const m1 = html({ rows: three });
+const headingId = /<h1 id="([^"]+)"/.exec(m1)?.[1];
+assert(
+  m1.includes('<caption class="sr-only">Program change history for Lab, newest first</caption>') && count(m1, 'scope="row"') === 3 && m1.includes('<time dateTime="2026-11-20T14:05:00.000Z">20 Nov 2026, 14:05 UTC</time>')
+    && count(m1, 'Organization-wide') === 1 && m1.includes('Verify Chain does not check them') && m1.includes('role="status"') && m1.includes('aria-live="polite"')
+    && Boolean(headingId) && m1.includes(`aria-labelledby="${headingId}"`) && m1.includes('role="region"') && count(m1, 'tabindex="-1"') === 3 && m1.includes('Load older changes'),
+  'HR1 the table, caption, times, organization-wide mark, ledger notice, live region, heading link and Load older'
+);
+const m2 = html({ rows: three, hasOlder: false });
+assert(m2.includes('That is the oldest recorded change.') && !m2.includes('Load older changes'), 'HR2 at the end the button is replaced by the oldest-change line');
+const m3 = html({ rows: three, loadingOlder: true });
+const loadBtn = m3.slice(m3.lastIndexOf('<button'), m3.indexOf('</button>', m3.lastIndexOf('<button')));
+assert(loadBtn.includes('aria-disabled="true"') && loadBtn.includes('Loading…') && !loadBtn.includes(' disabled=""'), 'HR3 while loading the button is aria-disabled, not disabled, so focus stays on it', loadBtn);
+const m4 = html({ status: 'loading' });
+assert(m4.includes('Loading the program history') && m4.includes('<select') && !m4.includes('<table'), 'HR4 loading shows the filter and a loading line, no table');
+const m5 = html({ status: 'error', errorText: 'X-ERR' });
+assert(m5.includes('role="alert"') && m5.includes('X-ERR') && m5.includes('Try again') && !m5.includes('<table'), 'HR5 an error is announced with a retry');
+const m6a = html({ rows: [], area: null });
+const m6b = html({ rows: [], area: 'register' });
+assert(
+  m6a.includes(programHistoryEmptyText(null)) && m6a.includes('appear here') && m6b.includes(programHistoryEmptyText('register')) && !m6b.includes('appear here') && !m6a.includes('Load older changes') && !m6b.includes('Load older changes'),
+  'HR6 an empty list says so, with help only for all areas, and no Load older'
+);
+const m7 = html({ status: 'no_program' });
+assert(m7.includes('No program is open') && !m7.includes('<select') && !m7.includes('<table') && !m7.includes('Refresh'), 'HR7 with no program there is a note and no controls');
+const m8 = html({ status: 'unsupported' });
+assert(m8.includes('stored only in this browser') && !m8.includes('<select'), 'HR8 a browser-only organization gets a note and no filter');
+assert(html({ archived: true }).includes('Archived program') && html({ archived: true }).includes('stays readable') && !html({}).includes('Archived program') && !html({}).includes('stays readable'), 'HR9 an archived program is marked');
+const m10 = html({ rows: [{ ...three[0], who: '<img src=x>' }] });
+assert(m10.includes('&lt;img src=x&gt;') && !m10.includes('<img src=x>'), 'HR10 text from a row is escaped');
+const selId = /<select id="([^"]+)"/.exec(m1)?.[1];
+assert(
+  Boolean(selId) && m1.includes(`<label for="${selId}"`) && Boolean(/aria-describedby="([^"]+)"/.exec(m1)) && m1.includes(`<p id="${/aria-describedby="([^"]+)"/.exec(m1)?.[1]}"`) && count(m1, '<option') === 6,
+  'HR11 the area select is labelled and described, with six options'
+);
+assert(html({ rows: three }).includes(`<td class="py-3 px-4 text-slate-400">${three[2].what}</td>`), 'HR12 an unknown kind is shown muted', three[2].what);
+const m13 = html({ rows: three, headingLevel: 'h2' });
+assert(m13.includes('<h2 id=') && !m13.includes('<h1'), 'HR13 the heading level can be h2');
+
+console.log('\n--- Source pins ---');
+const panelSrc = read('src/components/audit/ProgramHistoryPanel.tsx');
+const sectionSrc = read('src/components/audit/ProgramHistorySection.tsx');
+const hookSrc = read('src/hooks/useProgramHistory.ts');
+const viewSrc = read('src/data/history/programHistoryView.ts');
+const viewerSrc = read('src/components/audit/AuditTrailViewer.tsx');
+assert(
+  [panelSrc, sectionSrc, hookSrc, viewSrc].every((s) => !/localStorage|sessionStorage|console\.|dangerouslySetInnerHTML/.test(s)),
+  'V7 the history files never use browser storage, console or raw HTML'
+);
+assert(viewerSrc.includes('ProgramHistorySection') && viewerSrc.includes('serverBacked') && hookSrc.includes('ApiClient.getProgramHistory('), 'V7b the viewer mounts the section for server-backed organizations and the hook calls the ApiClient');
+assert(
+  viewerSrc.includes('<ProgramHistorySection key={`${currentTenant.id}|${activeProgram?.id ?? \'\'}`} />') && viewerSrc.includes('aria-pressed={showHistory}') && viewerSrc.includes('hidden={showHistory}')
+    && viewerSrc.includes("const showHistory = serverBacked && view === 'history';") && viewerSrc.includes('exportAuditPackageJson(currentTenant.id, currentTenant.name)') && !viewerSrc.includes('getProgramHistory'),
+  'HS1 the viewer switches views, keeps the ledger mounted, remounts the section per program and keeps its export'
+);
+assert(!/programHistory|ProgramHistory/.test(read('src/data/audit/auditLogger.ts')), 'HS2 the server history never enters the browser ledger or its export');
+assert(!panelSrc.includes('useTenant') && !panelSrc.includes('/hooks/'), 'HS4 the panel is presentational');
+assert(
+  ['useToolRegister()', 'useVendorRegister()', 'useDocumentRegister()', 'useTeams()', 'historySubjectNames('].every((s) => sectionSrc.includes(s)) && !sectionSrc.includes('ApiClient'),
+  'HS5 the section names subjects through the register hooks, not its own requests'
+);
+assert(['ApiClient.getProgramHistory(', 'generation.current', 'olderBusy.current', "'program_required'"].every((s) => hookSrc.includes(s)), 'HS6 the hook guards stale pages and treats program_required as no program');
+for (const f of ['CMMC_L1', 'CMMC_L2', 'NIST_800_53_REV5', 'NIST_800_171_R3']) {
+  assert(Boolean(pageHelpView('audit', f)?.goodToKnow.some((l) => l.includes('not part of the hash chain'))), `HS7 the audit trail help mentions program history (${f})`);
+}
+
+console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
+if (passed !== total) process.exit(1);

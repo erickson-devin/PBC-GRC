@@ -1,7 +1,7 @@
 import { ControlState, EvidenceItem } from '../types/cmmc';
 import type { SspMetadataFields, SspMetadataRecord } from '../types/sspMetadata';
 import type { ControlPoamEvent, ControlPoamPatch, ControlPoamRecord } from '../types/controlPoam';
-import type { DeviceLifecycleEvent, DeviceLifecycleResponse, OsLifecycleDraftView, UnmanagedDeviceCount } from '../types/osLifecycle';
+import type { DeviceLifecycleResponse, OsLifecycleDraftView, UnmanagedDeviceCount } from '../types/osLifecycle';
 import type { SspProfile, SspProfileRecord, SspReviewsResponse, SspSectionReview, SspSectionReviewState } from '../types/sspProfile';
 import type { CatalogUpdateChanges, LoweredControl, ObjectiveEvent, ObjectiveImportResult, ObjectiveInput, ObjectiveRecord } from '../types/controlObjectives';
 import type { FrameworkCopyCommitBody, FrameworkCopyCommitResult, FrameworkCopyPreview, FrameworkCopyPreviewBody, FrameworkCopyRun, FrameworkCopySuggestions } from '../types/frameworkCopy';
@@ -45,6 +45,7 @@ import type { SoftwareItem, SoftwareItemInput } from '../types/software';
 import type { ProgramSummary } from '../types/programSummary';
 import type { ReviewQueueResponse } from '../types/reviewQueue';
 import { parseReviewQueue } from '../data/reviewQueue/reviewQueueView';
+import { PROGRAM_HISTORY_AREAS, type ProgramHistoryArea, type ProgramHistoryPage, type ProgramHistoryRow } from '../types/programHistory';
 import type { Assignment, AssignmentChange, ResponsibilitiesResponse, ResponsibilityItem, Team } from '../types/assignments';
 import type { SearchKind, SearchResponse } from '../types/search';
 import { MAX_TOOLS_PER_TENANT, MAX_VENDORS_PER_TENANT } from '../types/inventory';
@@ -851,6 +852,19 @@ export const ApiClient = {
     const parsed = parseReviewQueue(data);
     if (!parsed) throw new ApiError(502, 'The server returned an unexpected response.');
     return parsed;
+  },
+
+  /** GET /api/v1/program-history for the program (x-program-id), every member: one page of the server-side change history (device lifecycle, program inventory, POA&M and the registers), newest first. Ids, counts, flags and fixed tokens only; never cached. `before` is the `nextBefore` of the previous page. */
+  async getProgramHistory(tenantId: string, options: { area?: ProgramHistoryArea | null; before?: string | null; limit?: number } = {}, programId?: string | null): Promise<ProgramHistoryPage> {
+    const query = new URLSearchParams();
+    if (options.limit !== undefined) query.set('limit', String(options.limit));
+    if (options.area) query.set('area', options.area);
+    if (options.before) query.set('before', options.before);
+    const qs = query.toString();
+    const data = await authedJson<{ events?: unknown; nextBefore?: unknown }>('GET', `/program-history${qs ? `?${qs}` : ''}`, { tenantId, programId });
+    if (!Array.isArray(data?.events) || (data.nextBefore !== null && typeof data.nextBefore !== 'string')) throw new ApiError(502, 'The server returned an unexpected response.');
+    const events = (data.events as ProgramHistoryRow[]).filter((e) => e && typeof e.id === 'string' && typeof e.at === 'string' && (PROGRAM_HISTORY_AREAS as readonly string[]).includes(e.area));
+    return { events, nextBefore: data.nextBefore };
   },
 
   /** GET /api/v1/assignments (any member): every assignment of the program. */
@@ -1660,13 +1674,6 @@ export const ApiClient = {
     const data = await authedJson<{ entry?: UnmanagedDeviceCount | null; changed?: boolean }>('PUT', `/device-lifecycle/unmanaged/${encodeURIComponent(lifecycleId)}`, { tenantId, programId, body });
     if (typeof data?.changed !== 'boolean' || (data.entry !== null && (typeof data.entry !== 'object' || data.entry === undefined))) throw new ApiError(502, 'The server returned an unexpected response.');
     return { entry: data.entry, changed: data.changed };
-  },
-
-  /** GET /api/v1/device-lifecycle/events for the program (x-program-id): the history of unmanaged counts and drafts, newest first. Every role reads; digests and lengths only, never a note. */
-  async getDeviceLifecycleEvents(tenantId: string, programId?: string | null): Promise<DeviceLifecycleEvent[]> {
-    const data = await authedJson<{ events?: DeviceLifecycleEvent[] }>('GET', '/device-lifecycle/events', { tenantId, programId });
-    if (!Array.isArray(data?.events)) throw new ApiError(502, 'The server returned an unexpected response.');
-    return data.events;
   },
 
   /** GET /api/v1/responsibility-imports for the program (x-program-id): the provider responsibility matrix imports (#334), newest first. Every role reads; counts and ids only. */

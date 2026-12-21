@@ -12,6 +12,7 @@ import {
   X,
   RotateCw,
   Hash,
+  History,
 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
 import { AuditLogEntry, AuditVerificationResult, AuditActionType } from '../../types/audit';
@@ -24,8 +25,17 @@ import {
 import { DialogOverlay, DialogTitle } from '../common/DialogOverlay';
 import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
 import { cmmcStoredIds } from '../../data/cmmcGuide/displayId';
+import { ProgramHistorySection } from './ProgramHistorySection';
+import { PROGRAM_HISTORY_COPY } from '../../data/history/programHistoryView';
+
+// The view switch of DocumentsPage.tsx:9-12
+const segment = (pressed: boolean): string =>
+  `inline-flex items-center gap-1.5 min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+    pressed ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200' : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-800'
+  }`;
+
 export const AuditTrailViewer: React.FC = () => {
-  const { currentTenant, programs } = useTenant();
+  const { currentTenant, programs, activeProgram } = useTenant();
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [verification, setVerification] = useState<AuditVerificationResult | null>(null);
@@ -33,6 +43,10 @@ export const AuditTrailViewer: React.FC = () => {
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<AuditLogEntry | null>(null);
+  // Server-backed organizations can switch to the program's server-side history (#373); it is not part of this ledger
+  const [view, setView] = useState<'ledger' | 'history'>('ledger');
+  const serverBacked = Boolean(currentTenant.serverBacked);
+  const showHistory = serverBacked && view === 'history';
 
   // Filter States
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -144,6 +158,19 @@ export const AuditTrailViewer: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-fadeIn pb-12">
+      {serverBacked && (
+        <div role="group" aria-label={PROGRAM_HISTORY_COPY.viewGroup} className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={!showHistory} onClick={() => setView('ledger')} className={segment(!showHistory)}>
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            {PROGRAM_HISTORY_COPY.ledgerView}
+          </button>
+          <button type="button" aria-pressed={showHistory} onClick={() => setView('history')} className={segment(showHistory)}>
+            <History className="w-3.5 h-3.5" aria-hidden="true" />
+            {PROGRAM_HISTORY_COPY.historyView}
+          </button>
+        </div>
+      )}
+      <div hidden={showHistory} className="space-y-6">
       <span role="status" aria-live="polite" className="sr-only">{copyFailedKey ? COPY_FAILED_MESSAGE : ''}</span>
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900 to-slate-950 border border-slate-800 shadow-xl">
@@ -524,6 +551,8 @@ export const AuditTrailViewer: React.FC = () => {
           </div>
         </DialogOverlay>
       )}
+      </div>
+      {showHistory && <ProgramHistorySection key={`${currentTenant.id}|${activeProgram?.id ?? ''}`} />}
     </div>
   );
 };
