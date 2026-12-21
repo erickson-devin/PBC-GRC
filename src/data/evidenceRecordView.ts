@@ -33,7 +33,7 @@ export function evidenceHashText(fileHash: string | null | undefined, chars?: nu
 }
 
 // A file uploaded to one control of a framework is copied to the controls it maps to in other frameworks: `<id>__inh_<control>`.
-const INHERITED_COPY = '__inh_';
+export const INHERITED_COPY = '__inh_';
 
 export function isInheritedEvidenceCopy(id: string): boolean {
   return id.includes(INHERITED_COPY);

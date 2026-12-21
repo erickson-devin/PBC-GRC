@@ -16,6 +16,7 @@ import { loadAssigneeContext, programResponsibilities, teamsOfUser } from './ass
 import { logDetail } from './ssp/logDetail';
 import { readProgramDocuments } from './documents/programDocumentsStore';
 import { EXPECTED_CATALOG, expectedFor } from './documents/expectedCatalog';
+import { isInheritedEvidenceCopy } from '../src/data/evidenceRecordView';
 import { applicableExpected, expectedStatus, presentCounts } from '../src/data/documents/expectedDocuments';
 import { buildSspDocumentsCompletenessInput, buildSspDocumentsSnapshot } from '../src/data/documents/sspDocuments';
 import { buildSspInventoryCompletenessInput } from '../src/data/inventory/sspInventory';
@@ -203,6 +204,6 @@ export async function readProgramControlFacts(program: Program, today: string, o
 async function liveEvidence(scope: ProgramScope): Promise<{ id: string; name: string }[]> {
   const res = await queryWithProgram(scope, 'SELECT id, file_name, tenant_id, program_id FROM evidence_metadata WHERE tenant_id = $1 AND (program_id = $2 OR program_id IS NULL)', [scope.tenantId, scope.programId]);
   return res.rows
-    .filter((r) => r.tenant_id === scope.tenantId && !String(r.id).includes('__inh_'))
+    .filter((r) => r.tenant_id === scope.tenantId && !isInheritedEvidenceCopy(String(r.id)))
     .map((r) => ({ id: String(r.id), name: String(r.file_name ?? '') }));
 }

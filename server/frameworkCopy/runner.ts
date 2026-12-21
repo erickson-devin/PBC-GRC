@@ -27,6 +27,7 @@ import {
   type PlanSourceObjective,
 } from '../../src/data/frameworkCopy/plan';
 import { R2R3_PROVENANCE, newInR3, r2r3Mapping, r2r3MappingSha256 } from '../../src/data/frameworks/nist171r3/r2r3';
+import { isInheritedEvidenceCopy } from '../../src/data/evidenceRecordView';
 import { cmmcDisplayId } from '../../src/data/cmmcGuide/displayId';
 import { getControlObjectives } from '../../src/data/cmmcGuide/objectives';
 import type { ObjectiveRecord } from '../../src/types/controlObjectives';
@@ -140,7 +141,7 @@ interface Snapshot {
 
 /** Evidence the copy never carries: inherited copies (they follow the base row's own copy) and the vulnerability snapshots (system managed). */
 const isCopyableEvidence = (row: Record<string, unknown>): boolean =>
-  row.sync_status !== 'inherited' && row.uploaded_by !== VM_SNAPSHOT_ACTOR && !String(row.id).includes('__inh_');
+  row.sync_status !== 'inherited' && row.uploaded_by !== VM_SNAPSHOT_ACTOR && !isInheritedEvidenceCopy(String(row.id));
 
 /** The bytes of a source evidence file when it is there and its recorded hash matches; null otherwise. */
 async function readVerified(tenantId: string, row: EvidenceRow): Promise<{ bytes: Buffer; sha256: string } | null> {

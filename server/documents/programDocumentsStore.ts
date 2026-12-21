@@ -3,6 +3,7 @@ import { queryWithProgram, type ProgramScope } from '../db';
 import { inProgramTx, isMemory, type InventoryActor, type Q } from '../inventory/events';
 import { __pushProgramInventoryEventForMemory } from '../inventory/programInventoryStore';
 import { DocumentError, countTenantDocuments, memoryDocumentIds } from './registerStore';
+import { isInheritedEvidenceCopy } from '../../src/data/evidenceRecordView';
 import {
   MAX_ATTACHMENTS_PER_DOCUMENT,
   MAX_CONTROLS_PER_DOCUMENT,
@@ -387,7 +388,7 @@ const attachmentLimit = (): DocumentError => new DocumentError('limit', 'This do
 
 /**
  * Links an evidence record of this program to a document. The evidence id is checked against the program (evidence_not_found; an inherited copy,
- * whose id holds "__inh_", is refused as inherited_evidence), the document against the tenant (document_not_found) and the program's declared set
+ * whose id is one of an original's cross-framework copies, is refused as inherited_evidence), the document against the tenant (document_not_found) and the program's declared set
  * (document_not_in_program). `primary: true` makes it the document's one primary copy and demotes the old one in the same transaction. Linking the
  * same pair again is not a change (created false, changed false), unless it promotes the link to primary. At most 50 attachments per document (limit).
  */
@@ -397,7 +398,7 @@ export async function linkDocumentAttachment(
   input: { evidenceId: string; primary: boolean },
   who: InventoryActor
 ): Promise<{ attachment: DocumentAttachment; created: boolean; changed: boolean }> {
-  if (input.evidenceId.includes('__inh_')) throw new DocumentError('inherited_evidence', 'An inherited evidence copy cannot be attached: attach the original record');
+  if (isInheritedEvidenceCopy(input.evidenceId)) throw new DocumentError('inherited_evidence', 'An inherited evidence copy cannot be attached: attach the original record');
   const found = await queryWithProgram(scope, EVIDENCE_LOOKUP, [input.evidenceId, scope.tenantId, scope.programId]);
   if (!found.rows.some((r) => r.tenant_id === scope.tenantId)) throw new DocumentError('evidence_not_found', 'The evidence record was not found in this program');
   const eventDetail = (previous: string | null): Record<string, unknown> => ({ evidenceId: input.evidenceId, primary: input.primary, previousPrimary: previous });

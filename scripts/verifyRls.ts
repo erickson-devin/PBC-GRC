@@ -1329,6 +1329,16 @@ async function verifyProgramIsolation() {
       '8c. program A writes the size and hash onto the copy only (1 row; the uploaded record itself is untouched by this statement)',
       'updated ' + aUpdatesCopy.rowCount + ', rows ' + evAfterCopy.rows.map((r) => r.id + ':' + r.file_size).join(' ')
     );
+    // the global search statement (#399) takes the copy marker as a parameter: it finds the original and never its copy, and only in its own program
+    const { EVIDENCE_SEARCH_SQL } = await import('../server/search/searchStore');
+    const { INHERITED_COPY } = await import('../src/data/evidenceRecordView');
+    const { likePattern } = await import('../src/data/search/searchMatch');
+    const searchA = await queryWithProgram(scopeA, EVIDENCE_SEARCH_SQL, [TENANT_X, programA, likePattern('del.pdf'), 10, INHERITED_COPY]);
+    const searchAIds = searchA.rows.map((r) => String(r.id)).filter((id) => id.startsWith('rls_verify_del_ev'));
+    check(JSON.stringify(searchAIds) === JSON.stringify(['rls_verify_del_ev']), '8c. the evidence search statement finds the original and never its copy (#399)', JSON.stringify(searchAIds));
+    const searchB = await queryWithProgram(scopeB, EVIDENCE_SEARCH_SQL, [TENANT_X, programB, likePattern('del.pdf'), 10, INHERITED_COPY]);
+    const searchBIds = searchB.rows.map((r) => String(r.id)).filter((id) => id.startsWith('rls_verify_del_ev'));
+    check(searchBIds.length === 0, "8c. the evidence search statement of program B finds nothing of program A's evidence (#399)", JSON.stringify(searchBIds));
     await queryWithProgram(scopeA, "DELETE FROM evidence_metadata WHERE id = 'rls_verify_del_ev__inh_AC-2'", []);
     const evDeleteSql = "DELETE FROM evidence_metadata WHERE tenant_id = $1 AND (id = $2 OR starts_with(id, $3::text)) AND (program_id = $4 OR program_id IS NULL) RETURNING id, gcs_path";
     const bDeletesEv = await queryWithProgram(scopeB, evDeleteSql, [TENANT_X, 'rls_verify_del_ev', 'rls_verify_del_ev__inh_', programB]);
@@ -2851,7 +2861,7 @@ async function verifyProgramIsolation() {
  */
 async function verifyUpgrade() {
   const SCHEMA = 'rls_verify_upgrade';
-  const { buildSchemaSql } = await import('../server/schema');
+  const { buildSchemaSql, EVIDENCE_COPY_HASH_REPAIR_SQL } = await import('../server/schema');
   const { migrateTenantToPrograms } = await import('../server/programs');
   const setSearchPath = async (path: string | null) => {
     // every connection of the pool (max 10) takes the setting, so queryWithTenant and migrateTenantToPrograms run in the schema as well
@@ -2953,6 +2963,76 @@ async function verifyUpgrade() {
     check(third === 'resolved' && JSON.stringify(afterThird) === JSON.stringify(finalized), '8h4. a further run resolves, changes nothing and does not add the check back', third + ' ' + JSON.stringify(afterThird));
     const stillHidden = await queryWithProgram({ tenantId: T, programId: otherId }, 'SELECT 1 FROM control_assessments WHERE tenant_id = $1', [T]);
     check(stillHidden.rows.length === 0, '8e. the adopted row stays invisible to the other program', 'saw ' + stillHidden.rows.length);
+
+    // 8j. the one-time repair of cross-framework evidence copies stored with a placeholder hash (#396). Tenant Y and a second program of T hold originals the
+    // repair must treat as it does in a real database: a copy only takes the hash of the original of its own tenant, and the program does not matter.
+    const yProgram = await mkProgram(TENANT_Y, 'rls_verify_up_y', true);
+    const scopeDefault = { tenantId: T, programId: defaultId };
+    const scopeOther = { tenantId: T, programId: otherId };
+    const scopeY = { tenantId: TENANT_Y, programId: yProgram };
+    const putEvidence = (scope: ProgramScope, id: string, hash: string, size: number) =>
+      queryWithProgram(
+        scope,
+        "INSERT INTO evidence_metadata (id, tenant_id, control_id, file_name, file_size, mime_type, gcs_path, file_hash, sync_status, program_id) VALUES ($1, $2, 'AC-2', 'up.pdf', $3, 'application/pdf', $4, $5, $6, $7)",
+        [id, scope.tenantId, size, '/vault/' + id, hash, id.includes('__inh_') ? 'inherited' : 'local_storage', scope.programId]
+      );
+    const c64 = 'c'.repeat(64);
+    const d64 = 'd'.repeat(64);
+    const e64 = 'e'.repeat(64);
+    await putEvidence(scopeDefault, 'rls_verify_up_r1', c64, 11);
+    await putEvidence(scopeDefault, 'rls_verify_up_r1__inh_AC-2', 'sha256_1_x', 5);
+    await putEvidence(scopeDefault, 'rls_verify_up_r1__inh_SC-1', c64, 11);
+    await putEvidence(scopeDefault, 'rls_verify_up_r2__inh_AC-2', 'sha256-unavailable', 5);
+    await putEvidence(scopeDefault, 'rls_verify_up_r3', 'sha256-unavailable', 9);
+    await putEvidence(scopeDefault, 'rls_verify_up_r3__inh_AC-2', 'h', 5);
+    await putEvidence(scopeY, 'rls_verify_up_r4', d64, 4);
+    await putEvidence(scopeDefault, 'rls_verify_up_r4__inh_AC-2', 'h', 5);
+    await putEvidence(scopeOther, 'rls_verify_up_r5', e64, 8);
+    await putEvidence(scopeDefault, 'rls_verify_up_r5__inh_AC-2', 'h', 5);
+    // a database with RLS forced sees a row only inside its tenant and program, so each row is read from the scope it was written in
+    const readRepairRows = async (): Promise<Map<string, { hash: string; size: number; sync: string; path: string }>> => {
+      const rows = new Map<string, { hash: string; size: number; sync: string; path: string }>();
+      for (const scope of [scopeDefault, scopeOther, scopeY]) {
+        const res = await queryWithProgram(scope, "SELECT id, file_hash, file_size, sync_status, gcs_path FROM evidence_metadata WHERE tenant_id = $1 AND starts_with(id, 'rls_verify_up_r') ORDER BY id", [scope.tenantId]);
+        for (const r of res.rows) rows.set(String(r.id), { hash: String(r.file_hash), size: Number(r.file_size), sync: String(r.sync_status), path: String(r.gcs_path) });
+      }
+      return rows;
+    };
+    const beforeRepair = await readRepairRows();
+    await pool.query('COMMENT ON COLUMN evidence_metadata.file_hash IS NULL'); // the done marker is cleared, so the next run repairs
+    await pool.query(buildSchemaSql());
+    const afterRepair = await readRepairRows();
+    const isRow = (rows: Map<string, { hash: string; size: number }>, id: string, hash: string, size: number) => rows.get(id)?.hash === hash && rows.get(id)?.size === size;
+    check(
+      beforeRepair.size === 10 && isRow(afterRepair, 'rls_verify_up_r1__inh_AC-2', c64, 11) && isRow(afterRepair, 'rls_verify_up_r5__inh_AC-2', e64, 8),
+      '8j. #396: a copy with a placeholder hash takes the hash and size of its original, also an original in another program of the tenant',
+      JSON.stringify([...afterRepair.entries()].filter(([id]) => id.endsWith('AC-2')))
+    );
+    check(
+      isRow(afterRepair, 'rls_verify_up_r1__inh_SC-1', c64, 11) && isRow(afterRepair, 'rls_verify_up_r2__inh_AC-2', 'sha256-unavailable', 5) && isRow(afterRepair, 'rls_verify_up_r3__inh_AC-2', 'h', 5) && isRow(afterRepair, 'rls_verify_up_r4__inh_AC-2', 'h', 5),
+      '8j. #396: a copy that already matches, one with no original, one whose original has no SHA-256 and one whose original is another tenant stay as they were',
+      JSON.stringify([...afterRepair.entries()].filter(([id]) => id.includes('__inh_')))
+    );
+    check(
+      isRow(afterRepair, 'rls_verify_up_r1', c64, 11) && isRow(afterRepair, 'rls_verify_up_r3', 'sha256-unavailable', 9) && isRow(afterRepair, 'rls_verify_up_r4', d64, 4) && isRow(afterRepair, 'rls_verify_up_r5', e64, 8) &&
+        [...afterRepair.entries()].every(([id, r]) => r.sync === beforeRepair.get(id)?.sync && r.path === beforeRepair.get(id)?.path),
+      '8j. #396: the originals are not changed and no row changes its sync_status or gcs_path'
+    );
+    const marker = await pool.query("SELECT col_description('evidence_metadata'::regclass, a.attnum) AS c FROM pg_attribute a WHERE a.attrelid = 'evidence_metadata'::regclass AND a.attname = 'file_hash' AND NOT a.attisdropped");
+    check(marker.rows[0]?.c === 'SHA-256 of the file; cross-framework copies repaired from their original once (#396)', '8j. #396: the column comment marks the repair as done', JSON.stringify(marker.rows));
+    const repairClient = await pool.connect();
+    let repeated = -1;
+    try {
+      await repairClient.query('ALTER TABLE evidence_metadata NO FORCE ROW LEVEL SECURITY');
+      repeated = (await repairClient.query(EVIDENCE_COPY_HASH_REPAIR_SQL)).rowCount ?? -1;
+    } finally {
+      await repairClient.query('ALTER TABLE evidence_metadata FORCE ROW LEVEL SECURITY').catch(() => undefined);
+      repairClient.release();
+    }
+    check(repeated === 0, '8j. #396: the repair statement run again finds nothing to change (0 rows)', 'updated ' + repeated);
+    await pool.query(buildSchemaSql());
+    const afterAgain = await readRepairRows();
+    check(JSON.stringify([...afterAgain.entries()]) === JSON.stringify([...afterRepair.entries()]), '8j. #396: another run of the schema script leaves every one of these rows as it was');
   } catch (err) {
     check(false, '8e. the upgrade test ran to the end', String((err as Error).stack ?? err));
   } finally {

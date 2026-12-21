@@ -4,6 +4,7 @@ import type pg from 'pg';
 import { getDbMode, getTenantFrameworkPolicy, memoryTenantCheckpoint, queryWithProgram, type ProgramScope } from '../db';
 import { frameworksDefiningControl } from '../middleware/frameworkGuard';
 import { getEquivalentControlIds } from '../../src/data/frameworks/controlMappings';
+import { inheritedCopyId } from '../../src/data/evidenceRecordView';
 import { listAgentAssetCandidates, listAssets } from '../assets';
 import { memoryEventsCheckpoint, writeControlAssessment, type ControlChangeActor } from '../controlAssessments';
 import { getProgram, resolveVmTargetProgram } from '../programs';
@@ -214,7 +215,7 @@ export async function insertSnapshotEvidence(
 
       // Cross-framework inheritance, explicit as in the upload route so both database modes hold the same rows.
       for (const mappedId of getEquivalentControlIds(controlId)) {
-        const inhId = `${id}__inh_${mappedId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const inhId = inheritedCopyId(id, mappedId);
         await exec(INHERITED_INSERT, [
           inhId,
           tenantId,
