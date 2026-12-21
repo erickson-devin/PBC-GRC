@@ -96,6 +96,7 @@ import { recordAuditEvent, describeNotesForLedger } from '../data/audit/auditLog
 import { planStigNarratives } from '../utils/stigNarrativePlan';
 import { applyControlNext, planControlRole, planControlStatus, planStarterTemplate } from '../utils/controlEditPlan';
 import type { ControlDecisionOutcome } from '../data/telemetry/configResultsView';
+import { inheritedCopyId, storedEvidenceHash, withUploadedEvidence } from '../data/evidenceRecordView';
 
 export type NavigationTab =
   | 'dashboard'
@@ -278,6 +279,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     updateLiveObjectivesBulk,
     importLiveObjectives,
     createLiveEvidenceUploadUrl,
+    mergeLiveEvidence,
     deleteLiveEvidence,
     activeFramework,
     activeBaselineTier,
@@ -1820,13 +1822,16 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (uploadResp) {
         // Upload binary to the local evidence vault via the server-relative URL
-        await ApiClient.uploadEvidenceFile(uploadResp.uploadUrl, file, file.type, currentTenant.id, programId ?? null);
+        const stored = await ApiClient.uploadEvidenceFile(uploadResp.uploadUrl, file, file.type, currentTenant.id, programId ?? null);
+        // The server hashed the bytes it received: that hash is the record (the browser's may be a placeholder)
+        const storedHash = storedEvidenceHash(fileHash, stored.fileHash);
+        const primary: EvidenceItem = { ...uploadResp.evidence, fileHash: storedHash };
 
         // Cross-Framework Evidence Inheritance:
         // Associate upload with mapped controls in local state
         const mappedControlIds = getEquivalentControlIds(controlId);
         const inheritedItems: EvidenceItem[] = mappedControlIds.map(mappedId => ({
-          id: `${uploadResp.evidence.id}__inh_${mappedId.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+          id: inheritedCopyId(uploadResp.evidence.id, mappedId),
           tenantId: currentTenant.id,
           controlId: mappedId,
           name: file.name,
@@ -1836,18 +1841,21 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           description: `[Inherited from ${controlId}] ${description || `Audit evidence for ${controlId}`}`,
           hasBlob: true,
           gcsPath: uploadResp.gcsPath,
-          fileHash,
+          fileHash: storedHash,
           syncStatus: 'local_storage',
           uploadedBy: currentUser.name,
         }));
 
+        // The live list the index is rebuilt from holds the same records, so a rebuild keeps the server's hash
+        mergeLiveEvidence([primary, ...inheritedItems], programId ?? null);
+
         // Only into the program the upload was made for (the user may have switched while it ran; the server has the file either way)
         setState(prev => (programScopeKey(prev.tenantId, prev.programId) !== uploadScope ? prev : {
           ...prev,
-          evidenceIndex: [uploadResp.evidence, ...inheritedItems, ...prev.evidenceIndex],
+          evidenceIndex: withUploadedEvidence(prev.evidenceIndex, [primary, ...inheritedItems]),
         }));
 
-        return uploadResp.evidence;
+        return primary;
       }
     } catch {
       // Browser-only tenants fall back to the local vault below
@@ -1881,7 +1889,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // Cross-Framework Evidence Inheritance in local state
     const mappedControlIds = getEquivalentControlIds(controlId);
     const inheritedItems: EvidenceItem[] = mappedControlIds.map(mappedId => ({
-      id: `${newItem.id}__inh_${mappedId.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      id: inheritedCopyId(newItem.id, mappedId),
       tenantId: currentTenant.id,
       controlId: mappedId,
       name: file.name,
@@ -1914,7 +1922,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }).catch(() => {});
 
     return newItem;
-  }, [canEdit, currentTenant.id, currentTenant.serverBacked, programId, programScope, auditMetadata, currentUser.id, currentUser.email, currentUser.roles, currentUser.name, createLiveEvidenceUploadUrl]);
+  }, [canEdit, currentTenant.id, currentTenant.serverBacked, programId, programScope, auditMetadata, currentUser.id, currentUser.email, currentUser.roles, currentUser.name, createLiveEvidenceUploadUrl, mergeLiveEvidence]);
 
   // Action: Remove Evidence
   const removeEvidence = useCallback(async (evidenceId: string): Promise<boolean> => {

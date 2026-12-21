@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { evidenceCoverage } from '../src/data/evidenceCoverage';
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
-import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceStorageLine, evidenceUploadHint, evidenceUploadingText, recordedSha256 } from '../src/data/evidenceRecordView';
+import { EVIDENCE_RECORD_TEXT, distinctEvidenceFiles, evidenceHashSummary, evidenceHashText, evidenceStorageBadge, evidenceStorageLine, evidenceUploadHint, evidenceUploadingText, inheritedCopyId, inheritedCopyNote, isInheritedEvidenceCopy, recordedSha256, sourceEvidenceId } from '../src/data/evidenceRecordView';
 
 /** The Evidence Vault coverage tile: evidence counts only against the controls of the active program. No rendering. */
 let passed = 0;
@@ -45,7 +45,7 @@ assert(evidenceHashSummary([]) === 'No files uploaded yet', 'ER3 no files says s
 assert(evidenceHashSummary([{ fileHash: H }, { fileHash: H }]) === '2 of 2 files with a SHA-256 recorded at upload', 'ER4 the summary counts recorded hashes');
 assert(evidenceHashSummary([{ fileHash: H }, {}, { fileHash: 'sha256-unavailable' }]) === '1 of 3 files with a SHA-256 recorded at upload', 'ER5 a placeholder does not count');
 assert(evidenceHashSummary([{}]) === '0 of 1 file with a SHA-256 recorded at upload', 'ER6 one file is singular');
-const outputs = [evidenceStorageBadge(true), evidenceStorageBadge(false), evidenceStorageLine(true), evidenceStorageLine(false), evidenceUploadHint(true, 100 * 1024 * 1024), evidenceUploadHint(false), evidenceUploadingText(true), evidenceUploadingText(false), evidenceHashSummary([{ fileHash: H }]), ...Object.values(EVIDENCE_RECORD_TEXT)];
+const outputs = [evidenceStorageBadge(true), evidenceStorageBadge(false), evidenceStorageLine(true), evidenceStorageLine(false), evidenceUploadHint(true, 100 * 1024 * 1024), evidenceUploadHint(false), evidenceUploadingText(true), evidenceUploadingText(false), evidenceHashSummary([{ fileHash: H }]), inheritedCopyNote('AC.L1-3.1.1'), inheritedCopyNote(null), ...Object.values(EVIDENCE_RECORD_TEXT)];
 assert(evidenceStorageBadge(true) === 'Stored on the server' && evidenceStorageBadge(false) === 'Kept in this browser', 'ER7 the badges name where the files are');
 assert(evidenceStorageLine(true).startsWith("Files are stored on this organization's server") && evidenceStorageLine(false).startsWith('Files are kept in this browser only.') && [true, false].every((s) => evidenceStorageLine(s).endsWith('it does not re-check the files.')), 'ER7 the storage lines say where, and that the page does not re-check');
 assert(outputs.every((s) => !/verified|immutab|encrypt|CHECKED|enclave/i.test(s)), 'ER7 no helper text claims a check, encryption or an enclave');
@@ -62,9 +62,28 @@ const enclave = read('src/components/settings/EnclaveSettings.tsx');
 for (const [name, src] of [['EvidenceVaultView', vault], ['InspectDocumentModal', modal], ['EvidencePreviewModal', preview], ['ConfirmDeleteEvidenceDialog', confirmDelete], ['EnclaveSettings', enclave]] as const) {
   assert(FALSE_CLAIMS.every((s) => !src.includes(s)), `ER11 ${name} makes none of the false evidence claims`, FALSE_CLAIMS.filter((s) => src.includes(s)));
 }
-assert(['evidenceHashSummary(state.evidenceIndex)', 'EVIDENCE_RECORD_TEXT.hashColumn', 'recordedSha256(item.fileHash)', 'evidenceStorageLine('].every((s) => vault.includes(s)) && !vault.includes('<Shield'), 'ER12 the vault shows the recorded hash and where files are kept, with no shield');
+assert(['evidenceHashSummary(distinctFiles)', 'EVIDENCE_RECORD_TEXT.hashColumn', 'recordedSha256(item.fileHash)', 'evidenceStorageLine('].every((s) => vault.includes(s)) && !vault.includes('<Shield'), 'ER12 the vault shows the recorded hash and where files are kept, with no shield');
 assert(['recordedSha256(ev.fileHash)', 'evidenceUploadHint(Boolean(currentTenant.serverBacked), storageConfig.maxUploadSizeBytes)', 'evidenceStorageBadge('].every((s) => modal.includes(s)) && !modal.includes('storageConfig.provider') && !modal.includes('ShieldCheck'), 'ER13 the control dialog shows the recorded hash, the real limit and where files are kept');
 assert(['recordedSha256(previewEvidence.fileHash)', 'evidenceStorageBadge(serverBacked)'].every((s) => preview.includes(s)) && !preview.includes('CheckCircle2') && !preview.includes('<Shield'), 'ER14 the preview shows the recorded hash and where files are kept, with no check mark');
+
+// #386 / #389: a hash is shown only when it is a SHA-256; a file copied to other frameworks is one file
+assert(evidenceHashText(H, 8, '...') === 'aaaaaaaa...' && evidenceHashText(H, 8) === 'aaaaaaaa' && evidenceHashText(H) === H, 'EH1 a recorded hash is cut to the asked length and suffixed, or whole');
+assert(evidenceHashText('sha256-unavailable', 8, '...') === 'Not recorded' && evidenceHashText(undefined) === 'Not recorded' && evidenceHashText('sha256_18c2f_ab12cd34', 16) === 'Not recorded', 'EH1 a placeholder or nothing reads "Not recorded"');
+const base = { id: 'ev1', fileSize: 1048576, fileHash: H };
+const copyOf = (controlId: string, extra: Partial<typeof base> = {}) => ({ ...base, ...extra, id: inheritedCopyId('ev1', controlId) });
+const fileSet = distinctEvidenceFiles([base, copyOf('AC-2'), copyOf('AC-3'), copyOf('AC-4')]);
+assert(fileSet.length === 1 && fileSet[0].id === 'ev1' && fileSet.reduce((n, e) => n + e.fileSize, 0) === 1048576, 'EC1 an original and three copies are one file, counted once in size');
+assert(distinctEvidenceFiles([base, { ...base, id: 'ev2' }]).length === 2, 'EC2 two different files stay two');
+assert(distinctEvidenceFiles([copyOf('AC-2')]).length === 1, 'EC3 a copy whose original is absent still counts');
+assert(distinctEvidenceFiles([copyOf('AC-2'), base])[0].id === 'ev1', 'EC4 the original is kept over a copy that came first');
+assert(distinctEvidenceFiles([base, base]).length === 1 && distinctEvidenceFiles([copyOf('AC-2'), copyOf('AC-2')]).length === 1, 'EC4 exact duplicate ids collapse');
+assert(distinctEvidenceFiles([{ ...base, id: 'b' }, { ...base, id: 'a' }, copyOf('x')]).map((e) => e.id).join() === 'b,a,ev1__inh_x', 'EC4 first-seen order of the sources is kept');
+assert(evidenceHashSummary(distinctEvidenceFiles([base, copyOf('A'), copyOf('B')])) === '1 of 1 file with a SHA-256 recorded at upload', 'EC5 copies do not add to the hash summary');
+assert(evidenceHashSummary(distinctEvidenceFiles([{ ...base, fileHash: 'sha256-unavailable' }, copyOf('A'), copyOf('B')])) === '0 of 1 file with a SHA-256 recorded at upload', 'EC5 a placeholder original counts as one file without a hash');
+assert(inheritedCopyId('ev1', '164.308(a)(1)') === 'ev1__inh_164_308_a__1_' && isInheritedEvidenceCopy('ev1__inh_164_308_a__1_') && sourceEvidenceId('ev1__inh_164_308_a__1_') === 'ev1', 'EC6 a copy id is the source id, the marker and the cleaned control id');
+assert(!isInheritedEvidenceCopy('ev10') && sourceEvidenceId('ev10') === 'ev10' && sourceEvidenceId('ev1') === 'ev1', 'EC6 an original is not a copy and is its own source');
+assert(inheritedCopyNote('AC.L1-3.1.1') === 'Same file as the upload on AC.L1-3.1.1' && inheritedCopyNote(null) === 'Same file as an upload on another control', 'EC7 the copy note names the control, or says another control');
+assert(['distinctEvidenceFiles(state.evidenceIndex)', '{distinctFiles.length}', 'distinctFiles.reduce(', 'inheritedCopyNote('].every((s) => vault.includes(s)) && !vault.includes('state.evidenceIndex.reduce(') && !vault.includes('{state.evidenceIndex.length}'), 'EC8 the vault counts and sizes each file once and labels its copies');
 
 console.log('\n================================================================');
 console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);

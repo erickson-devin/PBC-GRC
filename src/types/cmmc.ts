@@ -54,7 +54,7 @@ export interface EvidenceItem {
   description?: string;
   hasBlob?: boolean; // stored in IndexedDB vault
   gcsPath?: string; // legacy field name: the path in the local vault, e.g. "tenants/tenant-1/controls/AC.L1-3.1.1/file_xyz.pdf"
-  fileHash?: string; // SHA-256 hex string for immutability verification
+  fileHash?: string; // SHA-256 recorded at upload (hex), or a placeholder when the page had no Web Crypto: read it with recordedSha256
   syncStatus?: EvidenceSyncStatus;
   uploadedBy?: string;
 }

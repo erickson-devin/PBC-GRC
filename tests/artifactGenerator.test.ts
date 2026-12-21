@@ -1085,6 +1085,46 @@ async function runArtifactGeneratorTests() {
     const roSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'data', 'reports', 'sspReportOptions.ts'), 'utf8');
     assert(!roSrc.includes('console.') && !roSrc.includes('localStorage') && !roSrc.includes('sessionStorage'), 'RO-S the options helper logs and stores nothing');
 
+    // #386 / #389: a document says "Not recorded" for a placeholder hash, never a slice of it or N/A; the remediation step claims nothing
+    const hashReal = mockEvidence[0].fileHash as string;
+    const phEvidence: EvidenceItem[] = [{ ...mockEvidence[0], fileHash: 'sha256_18c2f_ab12cd34' }];
+    const evidenceCellsOf = (doc: CompiledDocument): string[] => {
+      const found: string[] = [];
+      const tables = doc.sections.flatMap((s) => [s.table, ...(s.subsections ?? []).map((sub) => sub.table)]);
+      for (const table of tables) {
+        for (const row of table?.rows ?? []) {
+          const cells = Array.isArray(row) ? row : row.cells;
+          for (const cell of cells) if (typeof cell === 'string' && cell.includes(mockEvidence[0].name)) found.push(cell);
+        }
+      }
+      return found;
+    };
+    const rName = mockEvidence[0].name;
+    const sspReal = evidenceCellsOf(compileNistSSP(mockMetadata, cmmcL1Controls, mockControlStates, mockEvidence));
+    const sspPh = evidenceCellsOf(compileNistSSP(mockMetadata, cmmcL1Controls, mockControlStates, phEvidence));
+    assert(sspReal.length === 1 && sspReal[0] === `${rName} [SHA-256: ${hashReal.substring(0, 8)}...]`, 'R1 the compiled SSP prints the first 8 characters of a real hash');
+    assert(sspPh.length === 1 && sspPh[0] === `${rName} [SHA-256: Not recorded]`, 'R1 the compiled SSP prints "Not recorded" for a placeholder');
+    const soc2Real = evidenceCellsOf(compileSoc2SystemDescription(soc2Meta, soc2Controls, mockSoc2States, [{ ...mockEvidence[0], controlId: soc2Controls[0].id }]));
+    const soc2Ph = evidenceCellsOf(compileSoc2SystemDescription(soc2Meta, soc2Controls, mockSoc2States, [{ ...phEvidence[0], controlId: soc2Controls[0].id }]));
+    assert(soc2Real.length === 1 && soc2Real[0] === `${rName} (SHA-256: ${hashReal.substring(0, 8)})`, 'R2 the SOC 2 document prints the first 8 characters of a real hash');
+    assert(soc2Ph.length === 1 && soc2Ph[0] === `${rName} (SHA-256: Not recorded)`, 'R2 the SOC 2 document prints "Not recorded" for a placeholder');
+    const hipaaReal = evidenceCellsOf(compileHipaaAssessment(hipaaMeta, hipaaControls, mockHipaaStates, [{ ...mockEvidence[0], controlId: hipaaControls[0].id }]));
+    const hipaaPh = evidenceCellsOf(compileHipaaAssessment(hipaaMeta, hipaaControls, mockHipaaStates, [{ ...phEvidence[0], controlId: hipaaControls[0].id }]));
+    assert(hipaaReal.length === 1 && hipaaReal[0] === `${rName} [SHA-256: ${hashReal.substring(0, 8)}]`, 'R3 the HIPAA document prints the first 8 characters of a real hash');
+    assert(hipaaPh.length === 1 && hipaaPh[0] === `${rName} [SHA-256: Not recorded]`, 'R3 the HIPAA document prints "Not recorded" for a placeholder');
+    const mdEvState = { ...sspMdState, evidenceIndex: [mockEvidence[0]] } as AssessmentState;
+    const mdReal = buildSspMarkdown(mdEvState, sspMdControls, 'CMMC_L1');
+    const mdPh = buildSspMarkdown({ ...mdEvState, evidenceIndex: phEvidence }, sspMdControls, 'CMMC_L1');
+    assert(mdReal.includes(`| SHA-256: \`${hashReal}\``), 'R4 the Markdown SSP prints a real hash in full, in backticks');
+    assert(mdPh.includes(`${rName}** (1024 KB) | SHA-256: Not recorded`) && !mdPh.includes('SHA-256: N/A') && !mdPh.includes('sha256_18c2f'), 'R4 the Markdown SSP prints "Not recorded" for a placeholder');
+    const poamR = compilePOAM(mockMetadata, cmmcL1Controls, mockControlStates).poamEntries ?? [];
+    assert(poamR.length > 0 && poamR.every((e) => e.remediationPlan.includes('4. Upload the evidence files for this control; the SHA-256 of each file is recorded when it is uploaded.') && !/immutable|verification artifacts/i.test(e.remediationPlan)), 'R5 every POA&M remediation plan has the new step 4 and no immutability claim');
+    const compilersSrcR = normSrc('src/data/reports/documentCompilers.ts');
+    const builderSrcR = normSrc('src/components/ssp/SSPBuilder.tsx');
+    const storageSrcR = normSrc('src/services/storageService.ts');
+    assert([compilersSrcR, builderSrcR, storageSrcR].every((s) => !s.includes("'N/A').substring") && !s.includes("fileHash || 'N/A'")), 'R6 no compiler, builder or export slices or defaults a hash to N/A');
+    assert(builderSrcR.includes('evidenceHashText(e.fileHash)') && builderSrcR.includes("evidenceHashText(e.fileHash, 16, '...')") && !builderSrcR.includes('{e.fileHash && ('), 'R6 the SSP builder always shows the hash line through evidenceHashText');
+
     // -------------------------------------------------------------
     // Summary
     // -------------------------------------------------------------

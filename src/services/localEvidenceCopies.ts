@@ -4,6 +4,7 @@
  * result ever carries a file name.
  */
 import { decideBlobAction, VerifyResult } from './evidenceBlobScrub';
+import { isInheritedEvidenceCopy, sourceEvidenceId } from '../data/evidenceRecordView';
 
 const STORE_PREFIX = 'pbc_evidence_';
 
@@ -95,10 +96,9 @@ export function remapEvidenceLinks<T extends { linkedEvidenceIds?: string[] }>(
   if (Object.keys(idMap).length === 0) return objectives;
   const mapId = (id: string): string => {
     if (Object.prototype.hasOwnProperty.call(idMap, id)) return idMap[id];
-    const at = id.indexOf('__inh_');
-    if (at > 0) {
-      const base = id.slice(0, at);
-      if (Object.prototype.hasOwnProperty.call(idMap, base)) return `${idMap[base]}${id.slice(at)}`;
+    if (isInheritedEvidenceCopy(id)) {
+      const base = sourceEvidenceId(id);
+      if (base && Object.prototype.hasOwnProperty.call(idMap, base)) return `${idMap[base]}${id.slice(base.length)}`;
     }
     return id;
   };
@@ -122,7 +122,7 @@ export interface MoveDeps {
     fileHash: string;
     description?: string;
   }) => Promise<{ uploadUrl: string; evidenceId: string }>;
-  uploadFile: (uploadUrl: string, blob: Blob, mimeType: string) => Promise<void>;
+  uploadFile: (uploadUrl: string, blob: Blob, mimeType: string) => Promise<unknown>;
   verify: (evidenceId: string) => Promise<VerifyResult>;
   /** Only used when there is no local hash: the server copy is downloaded and compared byte for byte. */
   fetchServerBytes?: (evidenceId: string) => Promise<ArrayBuffer>;

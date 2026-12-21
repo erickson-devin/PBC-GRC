@@ -24,7 +24,7 @@ import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { EvidenceItem } from '../../types/cmmc';
 import { EvidenceVault } from '../../services/evidenceVault';
 import { evidenceCoverage } from '../../data/evidenceCoverage';
-import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceStorageLine, evidenceUploadingText, recordedSha256 } from '../../data/evidenceRecordView';
+import { EVIDENCE_RECORD_TEXT, distinctEvidenceFiles, evidenceHashSummary, evidenceStorageBadge, evidenceStorageLine, evidenceUploadingText, inheritedCopyNote, isInheritedEvidenceCopy, recordedSha256, sourceEvidenceId } from '../../data/evidenceRecordView';
 import { ApiClient } from '../../services/apiClient';
 import { ConfirmDeleteEvidenceDialog } from '../common/ConfirmDeleteEvidenceDialog';
 import { ConfirmDiscardLocalCopyDialog } from './ConfirmDiscardLocalCopyDialog';
@@ -90,9 +90,12 @@ export const EvidenceVaultView: React.FC = () => {
   }, [frameworkControls, targetControlId]);
 
   // Storage calculation
+  // A file uploaded to one control is copied to the controls it maps to in other frameworks: count and size each file once
+  const distinctFiles = useMemo(() => distinctEvidenceFiles(state.evidenceIndex), [state.evidenceIndex]);
+  const evidenceById = useMemo(() => new Map(state.evidenceIndex.map((e) => [e.id, e])), [state.evidenceIndex]);
   const totalBytes = useMemo(() => {
-    return state.evidenceIndex.reduce((acc, curr) => acc + curr.fileSize, 0);
-  }, [state.evidenceIndex]);
+    return distinctFiles.reduce((acc, curr) => acc + curr.fileSize, 0);
+  }, [distinctFiles]);
 
   // Only evidence on a control of this program counts, out of the program's own controls
   const coverage = useMemo(
@@ -172,7 +175,7 @@ export const EvidenceVaultView: React.FC = () => {
     if (currentTenant.serverBacked) {
       // The server is the only home of this file; an inherited row downloads the file it was inherited from
       try {
-        blob = (await ApiClient.getEvidenceFileBlob(currentTenant.id, item.id.split('__inh_')[0], activeProgram?.id ?? null)).blob;
+        blob = (await ApiClient.getEvidenceFileBlob(currentTenant.id, sourceEvidenceId(item.id), activeProgram?.id ?? null)).blob;
       } catch {
         alert('This file could not be loaded from the server.');
         return;
@@ -249,7 +252,7 @@ export const EvidenceVaultView: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800">
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Tenant Evidence Files</span>
-          <p className="text-3xl font-extrabold text-white font-mono mt-1">{state.evidenceIndex.length}</p>
+          <p className="text-3xl font-extrabold text-white font-mono mt-1">{distinctFiles.length}</p>
           <p className="text-xs text-slate-400 mt-1">Tenant Scoped: <span className="font-mono text-brand-300">{currentTenant.id}</span></p>
         </div>
 
@@ -264,7 +267,7 @@ export const EvidenceVaultView: React.FC = () => {
           <p className="text-3xl font-extrabold text-purple-400 font-mono mt-1">
             {(totalBytes / (1024 * 1024)).toFixed(2)} MB
           </p>
-          <p className="text-xs text-slate-400 mt-1">{evidenceHashSummary(state.evidenceIndex)}</p>
+          <p className="text-xs text-slate-400 mt-1">{evidenceHashSummary(distinctFiles)}</p>
         </div>
       </div>
 
@@ -452,6 +455,7 @@ export const EvidenceVaultView: React.FC = () => {
               <tbody className="divide-y divide-slate-800/80 text-slate-300">
                 {filteredItems.map((item) => {
                   const ctrl = findControlDefinition(item.controlId);
+                  const copyOf = isInheritedEvidenceCopy(item.id) ? evidenceById.get(sourceEvidenceId(item.id)) : undefined;
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-850/60 transition-colors">
@@ -461,6 +465,9 @@ export const EvidenceVaultView: React.FC = () => {
                           {getFileIcon(item.mimeType, item.name)}
                           <div>
                             <p className="font-semibold text-white truncate max-w-xs" title={item.name}>{item.name}</p>
+                            {isInheritedEvidenceCopy(item.id) && (
+                              <p className="text-xs text-slate-400">{inheritedCopyNote(copyOf ? cmmcDisplayId(copyOf.controlId, activeFramework) : null)}</p>
+                            )}
                           </div>
                         </div>
                       </td>

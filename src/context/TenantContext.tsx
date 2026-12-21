@@ -46,6 +46,7 @@ import {
   programScopeKey,
 } from '../data/programSync';
 import { programBaselineToCia, scopingToOverlays } from '../data/programScope';
+import { withUploadedEvidence } from '../data/evidenceRecordView';
 import { isOverlayConflict, overlayLockReason } from '../data/overlayScoping';
 import { overlayFiltersStorageKey, readBrowserOverlayFilters } from '../data/browserOverlays';
 import {
@@ -431,6 +432,8 @@ interface TenantContextType {
     fileHash: string;
     description?: string;
   }, programId?: string | null) => Promise<UploadUrlResponse | null>;
+  /** Puts uploaded records (and their copies) into the live list, replacing any with the same id. */
+  mergeLiveEvidence: (items: EvidenceItem[], programId?: string | null) => void;
   /** Deletes an evidence record (and its cross-framework copies) on the server and drops them from the list. Rejects on failure. */
   deleteLiveEvidence: (evidenceId: string, programId?: string | null) => Promise<{ removedIds: string[]; fileRemoved: boolean }>;
   // Multi-Framework & Baseline Architecture (framework, baseline and CIA triad are derived from the active program)
@@ -1454,6 +1457,13 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [currentTenant.id, scopeNow, programIdFor]);
 
+  const mergeLiveEvidence = useCallback((items: EvidenceItem[], programId?: string | null): void => {
+    // `programId` is the program the caller started the upload for (default: the active one now)
+    const program = programId !== undefined ? programId : programIdFor(currentTenant.id);
+    const scope = programScopeKey(currentTenant.id, program);
+    if (scopeNow(currentTenant.id) === scope) setLiveEvidence(prev => withUploadedEvidence(prev || [], items));
+  }, [currentTenant.id, scopeNow, programIdFor]);
+
   const deleteLiveEvidence = useCallback(async (evidenceId: string, programId?: string | null): Promise<{ removedIds: string[]; fileRemoved: boolean }> => {
     // `programId` is the program the caller started the delete for (default: the active one now)
     const program = programId !== undefined ? programId : programIdFor(currentTenant.id);
@@ -2368,6 +2378,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateLiveObjectivesBulk,
     importLiveObjectives,
     createLiveEvidenceUploadUrl,
+    mergeLiveEvidence,
     deleteLiveEvidence,
     activeFramework,
     setActiveFramework,
@@ -2466,6 +2477,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateLiveObjectivesBulk,
     importLiveObjectives,
     createLiveEvidenceUploadUrl,
+    mergeLiveEvidence,
     deleteLiveEvidence,
     activeFramework,
     setActiveFramework,

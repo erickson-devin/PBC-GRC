@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { webcrypto } from 'crypto';
 import { decideBlobAction, previewKind, runEvidenceBlobScrub, ScrubDeps, VerifyResult } from '../src/services/evidenceBlobScrub';
+import { storedEvidenceHash, withUploadedEvidence } from '../src/data/evidenceRecordView';
 
 /**
  * Evidence files of a server-backed tenant: the browser copy is removed only after the server verifies the same bytes, and what a
@@ -214,6 +215,22 @@ async function main() {
   assert(!/dangerouslySetInnerHTML/.test(modal), 'S9 the preview never uses dangerouslySetInnerHTML');
   const hook = read('src/hooks/useEvidenceBlobScrub.ts');
   assert(/liveScopeKey !== scope/.test(hook) && /serverBacked/.test(hook), 'S10 the scrub waits for the live data of the scope on screen and only runs for server-backed tenants');
+
+  // #388: the hash the server computed is what the record keeps, in the state and in the live list the state is rebuilt from
+  assert(['storedEvidenceHash(fileHash, stored.fileHash)', 'mergeLiveEvidence(', 'withUploadedEvidence(prev.evidenceIndex', 'inheritedCopyId('].every((s) => upload.includes(s)), 'U1 uploadEvidence keeps the server hash, merges the live list and builds copy ids with the helper');
+  const H = 'b'.repeat(64);
+  const H2 = 'c'.repeat(64);
+  assert(storedEvidenceHash('sha256_18c2f_ab12cd34', H) === H && storedEvidenceHash(H2, H) === H && storedEvidenceHash(H2, null) === H2 && storedEvidenceHash(H2, 'garbage') === H2 && storedEvidenceHash(H2, undefined) === H2, 'U2 the server hash wins; a missing or unusable one leaves the browser hash');
+  const recA = { id: 'a', fileHash: H2 };
+  const recB = { id: 'b', fileHash: 'sha256-unavailable' };
+  const index = [recA, recB];
+  const added = [{ id: 'b', fileHash: H }, { id: 'c', fileHash: H }];
+  const merged = withUploadedEvidence(index, added);
+  assert(merged.map((e) => e.id).join() === 'b,c,a' && merged[0].fileHash === H, 'U3 the uploaded records come first and replace the ones with the same id');
+  assert(index.length === 2 && index[1].fileHash === 'sha256-unavailable' && added.length === 2 && merged !== index, 'U3 neither input is changed');
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]));
+  const withMarker = walk('src').filter((f) => fs.readFileSync(f, 'utf8').includes('__inh_')).map((f) => path.relative('.', f).split(path.sep).join('/'));
+  assert(JSON.stringify(withMarker) === JSON.stringify(['src/data/evidenceRecordView.ts']), 'U4 only src/data/evidenceRecordView.ts knows the copy marker', withMarker);
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);

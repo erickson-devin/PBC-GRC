@@ -81,6 +81,7 @@ import { useSspDiagramImages } from '../../hooks/useSspDiagramImages';
 import { sspDiagramSubsections, sspDiagramsPlainText } from '../../data/ssp/sspDiagrams';
 import { SSP_DIAGRAMS_COPY, diagramChecklistApplies, sspDiagramFilesOf } from '../../data/ssp/sspDiagramsPanelView';
 import { SspMaintenanceSection } from './SspMaintenanceSection';
+import { evidenceHashText, recordedSha256 } from '../../data/evidenceRecordView';
 
 export const SSPBuilder: React.FC = () => {
   const {
@@ -285,7 +286,7 @@ export const SSPBuilder: React.FC = () => {
       const statement = composeImplementationStatement(ctrl.id, cState?.implementationNotes, state.objectives, activeFramework, { providerNames }).text;
       text += `Implementation Statement:\n${statement.trim() !== '' ? statement : 'No implementation notes provided.'}\n`;
       if (evidence.length > 0) {
-        text += `Evidence Artifacts: ${evidence.map(e => `${e.name} (SHA-256: ${e.fileHash || 'N/A'})`).join(', ')}\n`;
+        text += `Evidence Artifacts: ${evidence.map(e => `${e.name} (SHA-256: ${evidenceHashText(e.fileHash)})`).join(', ')}\n`;
       }
     }
 
@@ -1034,9 +1035,7 @@ export const SSPBuilder: React.FC = () => {
                               className="px-2.5 py-1 bg-slate-100 border border-slate-200 text-slate-800 rounded-lg font-mono text-[10px] flex items-center justify-between flex-wrap gap-2"
                             >
                               <span className="font-bold">{e.name}</span>
-                              {e.fileHash && (
-                                <span className="text-emerald-700 font-semibold">SHA-256: {e.fileHash.substring(0, 16)}...</span>
-                              )}
+                              <span className={recordedSha256(e.fileHash) ? 'text-emerald-700 font-semibold' : 'text-slate-500 font-semibold'}>SHA-256: {evidenceHashText(e.fileHash, 16, '...')}</span>
                             </div>
                           ))}
                         </div>

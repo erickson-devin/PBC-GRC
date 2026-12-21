@@ -18,6 +18,7 @@ import { appendRemediationPolicyParagraph } from '../vmRemediation';
 import { statusDisplayLabel } from '../statusLabels';
 import { localDateIso } from '../../utils/localDate';
 import { sspRequirementLine } from '../ssp/requirementLine';
+import { evidenceHashText } from '../evidenceRecordView';
 import { FRAMEWORK_REGISTRY } from '../frameworks';
 import { computeDomainStats } from '../frameworks/domainStats';
 import { CATEGORY_INFO, CMMC_ASSET_CATEGORIES, boundaryNarrative } from '../telemetry/assetScope';
@@ -227,7 +228,7 @@ export function generatePOAMEntries(
       // Remediation action plan
       const primaryObjective = ctrl.assessmentObjectives?.[0] || 'Verify technical and administrative safeguards satisfy baseline.';
       const validateStep = objectiveWeakness ? `${objectiveWeakness.validate}.` : `Validate objective: "${primaryObjective}".`;
-      const remediationPlan = `1. Complete procedural policy for ${ctrl.title}.\n2. Configure automated technical baseline or identity enforcement.\n3. ${validateStep}\n4. Collect and upload immutable SHA-256 verification artifacts into GRC Vault.`;
+      const remediationPlan = `1. Complete procedural policy for ${ctrl.title}.\n2. Configure automated technical baseline or identity enforcement.\n3. ${validateStep}\n4. Upload the evidence files for this control; the SHA-256 of each file is recorded when it is uploaded.`;
 
       const rec = recorded && Object.prototype.hasOwnProperty.call(recorded, ctrl.id) ? recorded[ctrl.id] : undefined;
       poamEntries.push({
@@ -415,7 +416,7 @@ export function compileNistSSP(
       const role = recordedRole(cState?.responsibleRole);
       const ctrlEvidence = evidence.filter(e => e.controlId === ctrl.id);
       const evidenceSummary = ctrlEvidence.length > 0
-        ? ctrlEvidence.map(e => `${e.name} [SHA-256: ${(e.fileHash || 'N/A').substring(0, 8)}...]`).join('; ')
+        ? ctrlEvidence.map(e => `${e.name} [SHA-256: ${evidenceHashText(e.fileHash, 8, '...')}]`).join('; ')
         : 'No files attached';
 
       return [
@@ -761,7 +762,7 @@ export function compileSoc2SystemDescription(
       const role = recordedRole(cState?.responsibleRole);
       const ctrlEvidence = evidence.filter(e => e.controlId === ctrl.id);
       const evidenceSummary = ctrlEvidence.length > 0
-        ? ctrlEvidence.map(e => `${e.name} (SHA-256: ${(e.fileHash || 'N/A').substring(0, 8)})`).join(', ')
+        ? ctrlEvidence.map(e => `${e.name} (SHA-256: ${evidenceHashText(e.fileHash, 8)})`).join(', ')
         : 'No files attached';
 
       return [
@@ -895,7 +896,7 @@ export function compileHipaaAssessment(
       const role = recordedRole(cState?.responsibleRole);
       const ctrlEvidence = evidence.filter(e => e.controlId === ctrl.id);
       const evidenceSummary = ctrlEvidence.length > 0
-        ? ctrlEvidence.map(e => `${e.name} [SHA-256: ${(e.fileHash || 'N/A').substring(0, 8)}]`).join(', ')
+        ? ctrlEvidence.map(e => `${e.name} [SHA-256: ${evidenceHashText(e.fileHash, 8)}]`).join(', ')
         : 'No files attached';
 
       return [

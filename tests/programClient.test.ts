@@ -777,6 +777,14 @@ async function headers() {
     stub(200, {});
     await ApiClient.uploadEvidenceFile('/api/v1/evidence/x', new Blob(['x']), 'text/plain', 't1', 'p1');
     assert(headerOf(calls[0], 'x-program-id') === 'p1' && headerOf(calls[0], 'x-tenant-id') === 't1', 'H10 uploadEvidenceFile sends x-program-id');
+    // #388: the hash the server computed comes back; nothing else of the response (never the storage path) does
+    const serverHash = 'a'.repeat(64);
+    stub(200, { fileHash: serverHash, storagePath: '/v/x.txt' });
+    const withHash = await ApiClient.uploadEvidenceFile('/api/v1/evidence/x', new Blob(['x']), 'text/plain', 't1', 'p1');
+    assert(JSON.stringify(withHash) === JSON.stringify({ fileHash: serverHash }) && !('storagePath' in withHash), 'H10b uploadEvidenceFile resolves to the server hash only');
+    stub(200, {});
+    const noHash = await ApiClient.uploadEvidenceFile('/api/v1/evidence/x', new Blob(['x']), 'text/plain', 't1', 'p1');
+    assert(JSON.stringify(noHash) === JSON.stringify({ fileHash: null }), 'H10c a response without a hash resolves to a null hash');
 
     stub(200, { evidence: [] });
     await ApiClient.getEvidence('t1', 'p1');

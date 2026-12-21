@@ -341,7 +341,7 @@ console.log('--- DU20 DocumentAttachmentsDialog source ---');
   const call = at >= 0 ? src.slice(at, src.indexOf(');', at) + 2) : '';
   assert(at >= 0 && call.includes("'Governance document'") && !call.includes('doc.title') && !call.includes('.title'), 'DU20a: the upload description is the fixed text, never the title', call);
   assert(src.includes('<EvidenceAttachFieldset'), 'DU20b: the shared attach fieldset');
-  assert(src.includes("e.id.includes('__inh_')"), 'DU20c: copies shared from another control are not offered');
+  assert(src.includes('!isInheritedEvidenceCopy(e.id)'), 'DU20c: copies shared from another control are not offered');
 }
 
 console.log('--- DU21 DocumentRegisterPanel source ---');

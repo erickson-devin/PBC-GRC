@@ -2683,8 +2683,9 @@ export const ApiClient = {
   /**
    * Uploads a binary file to the local evidence vault through the server-relative URL returned by requestUploadUrl.
    * Only our own API receives the file and credentials, so any other URL is refused.
+   * Resolves to the SHA-256 the server computed from the bytes it received (null when the response carries none).
    */
-  async uploadEvidenceFile(uploadUrl: string, file: File | Blob, mimeType: string, tenantId?: string, programId?: string | null): Promise<void> {
+  async uploadEvidenceFile(uploadUrl: string, file: File | Blob, mimeType: string, tenantId?: string, programId?: string | null): Promise<{ fileHash: string | null }> {
     if (!uploadUrl.startsWith('/') || uploadUrl.startsWith('//')) {
       throw new Error('Evidence upload URL must be a server-relative path.');
     }
@@ -2712,5 +2713,7 @@ export const ApiClient = {
     if (!res.ok) {
       throw new Error(`Evidence upload failed with status ${res.status}: ${res.statusText}`);
     }
+    const body = await res.json().catch(() => null);
+    return { fileHash: typeof body?.fileHash === 'string' ? body.fileHash : null };
   },
 };

@@ -5,7 +5,7 @@ import { ErrorNotice } from './ErrorNotice';
 import type { EvidenceItem } from '../../types/cmmc';
 import { useTenant } from '../../context/TenantContext';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
-import { recordedSha256 } from '../../data/evidenceRecordView';
+import { isInheritedEvidenceCopy, recordedSha256, sourceEvidenceId } from '../../data/evidenceRecordView';
 
 /** What a delete removes, from ids only (never names): is the row itself a cross-framework copy, and how many copies go or stay with it. */
 export interface EvidenceDeletionSummary {
@@ -19,9 +19,8 @@ export function summarizeEvidenceDeletion(
   evidenceIndex: ReadonlyArray<Pick<EvidenceItem, 'id'>>,
   serverBacked: boolean
 ): EvidenceDeletionSummary {
-  if (itemId.includes('__inh_')) return { isCopy: true, copiesRemoved: 0, copiesKept: 0 };
-  const prefix = `${itemId}__inh_`;
-  const copies = evidenceIndex.filter((e) => e.id.startsWith(prefix)).length;
+  if (isInheritedEvidenceCopy(itemId)) return { isCopy: true, copiesRemoved: 0, copiesKept: 0 };
+  const copies = evidenceIndex.filter((e) => isInheritedEvidenceCopy(e.id) && sourceEvidenceId(e.id) === itemId).length;
   // The server deletes a base record with its copies; the browser-only vault removes the exact row only
   return serverBacked ? { isCopy: false, copiesRemoved: copies, copiesKept: 0 } : { isCopy: false, copiesRemoved: 0, copiesKept: copies };
 }
