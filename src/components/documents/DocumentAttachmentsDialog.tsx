@@ -4,6 +4,7 @@ import { DialogOverlay, DialogTitle } from '../common/DialogOverlay';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { useAssessment } from '../../context/AssessmentContext';
 import { frameworkLabel } from '../../data/tenantFrameworkPolicy';
+import { isInheritedEvidenceCopy } from '../../data/evidenceRecordView';
 import {
   DOCUMENT_UI_TEXT,
   attachLinkFailedText,
@@ -60,7 +61,7 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
   const titles = useMemo(() => Object.fromEntries(frameworkControls.map((c) => [c.id, c.title])), [frameworkControls]);
   const choices = useMemo(() => uploadControlChoices(controlLinks, doc.id, displayId, titles), [controlLinks, doc.id, displayId, titles]);
   // A copy shared from another control cannot be linked: the server asks for the original
-  const attachable = useMemo(() => state.evidenceIndex.filter((e) => !e.id.includes('__inh_')), [state.evidenceIndex]);
+  const attachable = useMemo(() => state.evidenceIndex.filter((e) => !isInheritedEvidenceCopy(e.id)), [state.evidenceIndex]);
   const makePrimary = primaryChoice ?? !rows.some((r) => r.isPrimary);
 
   const open = (evId: string): void => {

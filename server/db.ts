@@ -495,6 +495,21 @@ function executeInMemoryWithTenant(tenantId: string, text: string, params: any[]
     return { rows: [], command: 'UPDATE', rowCount: 0, oid: 0, fields: [] };
   }
 
+  // 3d. UPDATE evidence_metadata SET file_size = $1, file_hash = $2 WHERE tenant_id = $3 AND starts_with(id, $4) AND (program_id = $5 OR program_id IS NULL)
+  // (the upload PUT writing the verified size and hash onto the cross-framework copies of the record). Same program policy as the DELETE.
+  if (/^UPDATE\s+evidence_metadata\s+SET\s+file_size\s*=\s*\$1\s*,\s*file_hash\s*=\s*\$2\s+WHERE\s+tenant_id\s*=\s*\$3\s+AND\s+starts_with\(id,\s*\$4(::text)?\)/i.test(normalized)) {
+    let updated = 0;
+    if (programId !== undefined && params[2] === tenantId && typeof params[3] === 'string') {
+      for (const item of memoryEvidence.values()) {
+        if (item.tenant_id !== tenantId || !inProgram(item.program_id) || !item.id.startsWith(params[3])) continue;
+        item.file_size = params[0];
+        item.file_hash = params[1];
+        updated++;
+      }
+    }
+    return { rows: [], command: 'UPDATE', rowCount: updated, oid: 0, fields: [] };
+  }
+
   // 4. INSERT into evidence_metadata (with Cross-Framework Evidence Inheritance)
   if (/INSERT\s+INTO\s+evidence_metadata/i.test(normalized)) {
     // A statement that names the program_id column passes it as its LAST parameter; the slots before it keep their meaning.

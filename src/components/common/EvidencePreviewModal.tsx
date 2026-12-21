@@ -15,7 +15,7 @@ import { EvidenceVault } from '../../services/evidenceVault';
 import { ApiClient } from '../../services/apiClient';
 import { previewKind, PreviewKind } from '../../services/evidenceBlobScrub';
 import { findControlDefinition } from '../../data/frameworks';
-import { EVIDENCE_RECORD_TEXT, evidenceStorageBadge, recordedSha256 } from '../../data/evidenceRecordView';
+import { EVIDENCE_RECORD_TEXT, evidenceStorageBadge, recordedSha256, sourceEvidenceId } from '../../data/evidenceRecordView';
 
 import { DialogOverlay, DialogTitle } from './DialogOverlay';
 import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
@@ -56,7 +56,7 @@ const EvidencePreviewModalContent: React.FC = () => {
       let name: string;
       if (serverBacked) {
         // An inherited row shows the file of the evidence it was inherited from
-        const serverId = previewEvidence.id.split('__inh_')[0];
+        const serverId = sourceEvidenceId(previewEvidence.id);
         const result = await ApiClient.getEvidenceFileBlob(currentTenant.id, serverId, programId ?? null);
         buffer = await result.blob.arrayBuffer();
         type = result.contentType;

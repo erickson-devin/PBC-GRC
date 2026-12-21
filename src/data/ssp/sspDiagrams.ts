@@ -8,6 +8,7 @@ import type { EvidenceItem } from '../../types/cmmc';
 import type { GovernanceDocument, ProgramDocuments } from '../../types/documents';
 import type { ReportFigure, ReportSubsection } from '../../types/report';
 import { previewKind } from '../../services/evidenceBlobScrub';
+import { isInheritedEvidenceCopy, recordedSha256 } from '../evidenceRecordView';
 import { hasUsableCopy, type ExpectedDocument } from '../documents/expectedDocuments';
 import { primarySource } from '../documents/documentRegisterView';
 import { oneLine } from '../reports/subsectionText';
@@ -95,8 +96,6 @@ export function diagramCountsNote(s: Pick<SspDiagramSlotState, 'notPresentCount'
 
 // ---------------------------------------------------------------------------------------------------------------- the snapshot
 
-const SHA256 = /^[0-9a-f]{64}$/i;
-
 function byTitle(a: GovernanceDocument, b: GovernanceDocument): number {
   return a.title.toLowerCase().localeCompare(b.title.toLowerCase()) || a.title.localeCompare(b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
@@ -104,7 +103,7 @@ function byTitle(a: GovernanceDocument, b: GovernanceDocument): number {
 /**
  * The diagram slots of a program. A slot exists only when one of its checklist entries is among `entries` (the program's applicable entries); null when
  * none does (no checklist for the framework). A file is an approved document linked to the entry with a usable copy (the checklist's own rule), inherited
- * evidence copies (`__inh_`) being ignored; retired documents are ignored.
+ * cross-framework evidence copies being ignored; retired documents are ignored.
  */
 export function buildSspDiagramsSnapshot(a: {
   entries: Pick<ExpectedDocument, 'id'>[];
@@ -112,7 +111,7 @@ export function buildSspDiagramsSnapshot(a: {
   program: ProgramDocuments;
   evidence: Pick<EvidenceItem, 'id' | 'name' | 'mimeType' | 'fileSize' | 'fileHash'>[];
 }): SspDiagramsSnapshot | null {
-  const own = a.evidence.filter((e) => !e.id.includes('__inh_'));
+  const own = a.evidence.filter((e) => !isInheritedEvidenceCopy(e.id));
   const live = new Set(own.map((e) => e.id));
   const evidenceById = new Map(own.map((e) => [e.id, e]));
   const docById = new Map(a.documents.map((d) => [d.id, d]));
@@ -146,7 +145,7 @@ export function buildSspDiagramsSnapshot(a: {
           evidenceId: ev.id,
           fileName: ev.name,
           fileSize: ev.fileSize,
-          sha256: ev.fileHash && SHA256.test(ev.fileHash) ? ev.fileHash.toLowerCase() : null,
+          sha256: recordedSha256(ev.fileHash)?.toLowerCase() ?? null,
           display: image && !tooLarge ? 'image' : 'listed',
           reason: !image ? 'not_image' : tooLarge ? 'too_large' : null,
         });

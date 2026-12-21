@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTenant } from '../context/TenantContext';
 import { ApiClient } from '../services/apiClient';
+import { sourceEvidenceId } from '../data/evidenceRecordView';
 import { MAX_EMBEDDED_DIAGRAM_TOTAL_BYTES, toDiagramDataUri, type SspDiagramFile } from '../data/ssp/sspDiagrams';
 
 /** 'unsupported': a browser-only organization (no file to fetch); 'partial': some image was left out (a failed fetch, a failed check, or the total limit). */
@@ -55,7 +56,7 @@ export function useSspDiagramImages(files: readonly SspDiagramFile[], enabled: b
         }
         try {
           // An inherited row shows the file of the evidence it was inherited from, as the preview does
-          const result = await ApiClient.getEvidenceFileBlob(tenantId, evidenceId.split('__inh_')[0], programId);
+          const result = await ApiClient.getEvidenceFileBlob(tenantId, sourceEvidenceId(evidenceId), programId);
           const bytes = new Uint8Array(await result.blob.arrayBuffer());
           const uri = toDiagramDataUri(bytes, result.contentType, f.fileName);
           if (cancelled) return;

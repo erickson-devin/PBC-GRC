@@ -7,6 +7,7 @@ import type { EvidenceItem } from '../../types/cmmc';
 import type { FedrampStatus, InventoryTool, InventoryVendor, VendorDocumentKind, VendorDocumentLink, VendorKind } from '../../types/inventory';
 import type { VendorInput } from './inventorySchema';
 import { isRealDate } from './inventoryUiView';
+import { isInheritedEvidenceCopy } from '../evidenceRecordView';
 
 export const VENDOR_UI_TEXT = {
   title: 'Vendors and External Service Providers',
@@ -246,10 +247,10 @@ export function removeVendorConfirmText(toolCount: number, docCount: number): st
 
 type EvidenceLike = Pick<EvidenceItem, 'id' | 'name' | 'controlId'>;
 
-/** The files of the open program that can be linked: inherited copies (`__inh_`) are left out; sorted by name. */
+/** The files of the open program that can be linked: cross-framework copies are left out; sorted by name. */
 export function evidenceChoices(ev: EvidenceLike[]): { id: string; name: string; controlId: string }[] {
   return ev
-    .filter((e) => !e.id.includes('__inh_'))
+    .filter((e) => !isInheritedEvidenceCopy(e.id))
     .map((e) => ({ id: e.id, name: e.name, controlId: e.controlId }))
     .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
 }

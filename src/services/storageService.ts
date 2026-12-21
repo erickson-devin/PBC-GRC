@@ -14,6 +14,7 @@ import {
 import { activeProgramStorageKey } from '../data/programSync';
 import { NOT_RECORDED } from '../data/reports/documentDefaults';
 import { cmmcDisplayId } from '../data/cmmcGuide/displayId';
+import { recordedSha256 } from '../data/evidenceRecordView';
 import { composeImplementationStatement } from '../data/cmmcGuide/sspStatement';
 import { statusDisplayLabel } from '../data/statusLabels';
 import { sspRequirementLine } from '../data/ssp/requirementLine';
@@ -177,7 +178,8 @@ export function buildSspMarkdown(
     if (ctrlEvidence.length > 0) {
       md += `**Audit Evidence Artifacts:**\n\n`;
       ctrlEvidence.forEach(e => {
-        md += `- **${e.name}** (${Math.round(e.fileSize / 1024)} KB) | SHA-256: \`${e.fileHash || 'N/A'}\`\n`;
+        const h = recordedSha256(e.fileHash);
+        md += `- **${e.name}** (${Math.round(e.fileSize / 1024)} KB) | SHA-256: ${h ? `\`${h}\`` : NOT_RECORDED}\n`;
       });
     } else {
       md += `_No evidence files attached._\n`;

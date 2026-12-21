@@ -145,6 +145,17 @@ async function run() {
   const ver9 = await call('GET', `/evidence/${E9}/verify-integrity`, owner, T);
   assert(up9.status === 201 && put9.status === 200 && put9.body?.fileHash === sha256('hello'), 'D9 a placeholder hash at upload-url: the PUT re-computes the real SHA-256', [up9.status, put9.status, put9.body]);
   assert(ver9.status === 200 && ver9.body?.verified === true && ver9.body?.currentHash === sha256('hello'), 'D9 verify-integrity: verified, and currentHash is the SHA-256 of hello', ver9.body);
+  // #388: the cross-framework copies carry the hash and size the server computed, not the placeholder the browser sent
+  const listAfter = await call('GET', '/evidence', owner, T);
+  const copiesOf = (id: string) => ((listAfter.body?.evidence ?? []) as Json[]).filter((e) => String(e.id).startsWith(`${id}__inh_`));
+  const copies9 = copiesOf(E9);
+  assert(copies9.length > 0 && copies9.every((c) => c.fileHash === sha256('hello') && c.fileSize === 5), 'D11 the copies of a placeholder-hash upload get the server hash and size', copies9.map((c) => [c.fileHash, c.fileSize]));
+  const copiesE = copiesOf(E);
+  assert(copiesE.length > 0 && copiesE.every((c) => c.fileHash === sha256('hello') && c.fileSize === 5), 'D11 the copies of a normal upload keep the right hash and size', copiesE.map((c) => [c.fileHash, c.fileSize]));
+  const verCopy = await call('GET', `/evidence/${copies9[0]?.id}/verify-integrity`, owner, T);
+  assert(verCopy.status === 200 && verCopy.body?.verified === true, 'D11 verify-integrity on a copy is verified', [verCopy.status, verCopy.body]);
+  const origin9 = ((listAfter.body?.evidence ?? []) as Json[]).find((e) => e.id === E9);
+  assert(origin9?.fileHash === sha256('hello') && copies9.every((c) => c.syncStatus === 'inherited'), 'D11 the original has the server hash and the copies keep their status', [origin9?.fileHash, copies9.map((c) => c.syncStatus)]);
   // A fresh orphan (E2 is deleted by X8 below)
   const up10 = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'orphan.txt', fileHash: sha256('orphan') });
   const E10 = up10.body?.evidenceId as string;

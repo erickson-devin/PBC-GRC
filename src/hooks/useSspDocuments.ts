@@ -7,6 +7,7 @@ import { expectedStatus, presentCounts } from '../data/documents/expectedDocumen
 import { NOT_SUPPORTED_DOCUMENTS, buildSspDocumentsCompletenessInput, buildSspDocumentsSnapshot, type SspDocumentsCompletenessInput, type SspDocumentsSnapshot } from '../data/documents/sspDocuments';
 import { buildSspDiagramsSnapshot } from '../data/ssp/sspDiagrams';
 import { localDateIso } from '../data/inventory/inventoryUiView';
+import { isInheritedEvidenceCopy } from '../data/evidenceRecordView';
 
 /** 'unsupported': a browser-only organization or no open program (1.3.2 says "not available"); 'loading' also covers a disabled hook. */
 export type SspDocumentsStatus = 'unsupported' | 'loading' | 'ready' | 'error';
@@ -46,7 +47,7 @@ export function useSspDocuments(options?: { enabled?: boolean }): UseSspDocument
     : 'loading';
 
   const today = localDateIso(new Date());
-  const evidence = useMemo(() => state.evidenceIndex.filter((e) => !e.id.includes('__inh_')).map((e) => ({ id: e.id, name: e.name })), [state.evidenceIndex]);
+  const evidence = useMemo(() => state.evidenceIndex.filter((e) => !isInheritedEvidenceCopy(e.id)).map((e) => ({ id: e.id, name: e.name })), [state.evidenceIndex]);
   const { documents } = register;
   const { documentIds, declared, controlLinks, attachments, expectations, programId } = program;
   const programDocs = useMemo(
@@ -67,7 +68,7 @@ export function useSspDocuments(options?: { enabled?: boolean }): UseSspDocument
             entries: expected.entries,
             documents,
             program: programDocs,
-            evidence: state.evidenceIndex.filter((e) => !e.id.includes('__inh_')),
+            evidence: state.evidenceIndex.filter((e) => !isInheritedEvidenceCopy(e.id)),
           })
         : null,
     [ready, expected.status, expected.entries, documents, programDocs, state.evidenceIndex]

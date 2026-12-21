@@ -10,6 +10,7 @@ import { ensureControlInFrameworkPolicy } from '../middleware/frameworkGuard';
 import { VM_SNAPSHOT_ACTOR } from '../vm/snapshot';
 import { localStorageRoot, resolveWithin, resolveTenantLocalPath } from '../evidence/storage';
 import { isPlatformAdminUser } from '../auth/platformAdmin';
+import { inheritedCopyId, inheritedCopyPrefix, isInheritedEvidenceCopy } from '../../src/data/evidenceRecordView';
 
 const router = Router();
 
@@ -169,7 +170,7 @@ router.post('/upload-url', async (req: Request, res: Response): Promise<void> =>
     try {
       const mappedControlIds = getEquivalentControlIds(controlId);
       for (const mappedId of mappedControlIds) {
-        const inhId = `${evidenceId}__inh_${mappedId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const inhId = inheritedCopyId(evidenceId, mappedId);
         const inhDesc = `[Inherited from ${controlId}] ${description || `Audit Evidence for ${controlId}`}`;
         const inhInsert = `
           INSERT INTO evidence_metadata (
@@ -286,6 +287,15 @@ const handleLocalBinaryUpload = async (req: Request, res: Response): Promise<voi
       'UPDATE evidence_metadata SET file_size = $1, file_hash = $2, gcs_path = $3, sync_status = $4 WHERE id = $5 AND tenant_id = $6 AND (program_id = $7 OR program_id IS NULL)',
       [buffer.length, computedHash, targetFilePath, 'local_storage', evidenceId, tenantId, req.programId!]
     );
+
+    // The cross-framework copies were made with the browser's size and hash: they get the verified ones (their status and path stay)
+    if (!isInheritedEvidenceCopy(evidenceId)) {
+      await queryWithProgram(
+        scopeOf(req),
+        'UPDATE evidence_metadata SET file_size = $1, file_hash = $2 WHERE tenant_id = $3 AND starts_with(id, $4::text) AND (program_id = $5 OR program_id IS NULL)',
+        [buffer.length, computedHash, tenantId, inheritedCopyPrefix(evidenceId), req.programId!]
+      );
+    }
 
     res.status(200).json({
       success: true,
@@ -506,7 +516,7 @@ router.delete('/:evidenceId', async (req: Request, res: Response): Promise<void>
     const deleted = await queryWithProgram(
       scopeOf(req),
       EVIDENCE_DELETE,
-      [tenantId, evidenceId, evidenceId.includes('__inh_') ? null : `${evidenceId}__inh_`, req.programId!]
+      [tenantId, evidenceId, isInheritedEvidenceCopy(evidenceId) ? null : inheritedCopyPrefix(evidenceId), req.programId!]
     );
     const removedIds: string[] = deleted.rows.map((r) => String(r.id));
     const paths = [...new Set(deleted.rows.map((r) => r.gcs_path).filter((p): p is string => typeof p === 'string' && p !== ''))];

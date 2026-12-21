@@ -25,6 +25,60 @@ export function recordedSha256(fileHash: string | null | undefined): string | nu
   return SHA256_HEX.test(value) ? value : null;
 }
 
+/** The recorded SHA-256 for a document or screen (the first `chars` characters then `suffix`, or all of it), else "Not recorded". */
+export function evidenceHashText(fileHash: string | null | undefined, chars?: number, suffix = ''): string {
+  const hash = recordedSha256(fileHash);
+  if (hash === null) return EVIDENCE_RECORD_TEXT.notRecorded;
+  return chars === undefined ? hash : `${hash.substring(0, chars)}${suffix}`;
+}
+
+// A file uploaded to one control of a framework is copied to the controls it maps to in other frameworks: `<id>__inh_<control>`.
+const INHERITED_COPY = '__inh_';
+
+export function isInheritedEvidenceCopy(id: string): boolean {
+  return id.includes(INHERITED_COPY);
+}
+
+/** The id of the uploaded record a copy was made from (an original's own id comes back unchanged). */
+export function sourceEvidenceId(id: string): string {
+  return id.split(INHERITED_COPY)[0];
+}
+
+/** What every copy of `sourceId` starts with. */
+export function inheritedCopyPrefix(sourceId: string): string {
+  return `${sourceId}${INHERITED_COPY}`;
+}
+
+export function inheritedCopyId(sourceId: string, controlId: string): string {
+  return `${inheritedCopyPrefix(sourceId)}${controlId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
+/** One entry per uploaded file: the original record when it is present, otherwise the first copy; first-seen order. */
+export function distinctEvidenceFiles<T extends { id: string }>(items: T[]): T[] {
+  const bySource = new Map<string, T>();
+  for (const item of items) {
+    const source = sourceEvidenceId(item.id);
+    const kept = bySource.get(source);
+    if (!kept || (isInheritedEvidenceCopy(kept.id) && !isInheritedEvidenceCopy(item.id))) bySource.set(source, item);
+  }
+  return Array.from(bySource.values());
+}
+
+export function inheritedCopyNote(sourceControl: string | null): string {
+  return sourceControl ? `Same file as the upload on ${sourceControl}` : 'Same file as an upload on another control';
+}
+
+/** `added` first, then the rest of `index` without any record `added` already holds. Neither input is changed. */
+export function withUploadedEvidence<T extends { id: string }>(index: T[], added: T[]): T[] {
+  const ids = new Set(added.map((item) => item.id));
+  return [...added, ...index.filter((item) => !ids.has(item.id))];
+}
+
+/** The hash to keep for an upload: the one the server computed, else the browser's. */
+export function storedEvidenceHash(browserHash: string, serverHash: string | null | undefined): string {
+  return recordedSha256(serverHash) ?? browserHash;
+}
+
 /** "2 of 5 files with a SHA-256 recorded at upload"; no files: says so. */
 export function evidenceHashSummary(items: ReadonlyArray<{ fileHash?: string }>): string {
   const total = items.length;
