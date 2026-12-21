@@ -224,7 +224,16 @@ console.log('\n--- S: source pins on the wiring ---');
   const hookAt = builder.indexOf('useSspDiagramImages(');
   assert(hookAt > 0 && hookAt < builder.indexOf('  return (\n'), 'S1 the hook is called before the first return');
   const devicesAt = builder.indexOf('{userDevicesSub && (');
-  assert(builder.includes("useDeviceLifecycle({ enabled: viewMode === 'document' })") && builder.includes('userDevicesSubsection(deviceLc.summary, activeFramework)') && devicesAt > builder.indexOf('2.1 System Boundary') && devicesAt < blockAt && builder.indexOf('useDeviceLifecycle(') < builder.indexOf('  return (\n') && !builder.includes("'2.1.3 User Devices"), 'S1b the on-screen document shows 2.1.3 from the same helper as the export, between 2.1 and the diagrams, fed by a hook called before the first return');
+  assert(builder.includes('const deviceLc = useDeviceLifecycle();') && builder.includes('userDevicesSubsection(deviceLc.summary, activeFramework)') && devicesAt > builder.indexOf('2.1 System Boundary') && devicesAt < blockAt && builder.indexOf('useDeviceLifecycle(') < builder.indexOf('  return (\n') && !builder.includes("'2.1.3 User Devices"), 'S1b the on-screen document shows 2.1.3 from the same helper as the export, between 2.1 and the diagrams, fed by a hook called before the first return');
+
+  // S1c (#372): Copy Plaintext and Download MD carry 2.1.3 too, and the hook is loaded in both views
+  const copyAt = builder.indexOf('reportSubsectionPlainText(userDevicesSub)');
+  assert(copyAt > builder.indexOf('SYSTEM BOUNDARY & SCOPE:') && copyAt < plainAt, 'S1c Copy Plaintext adds 2.1.3 after the boundary and before the diagrams');
+  assert(builder.includes('providerNames, deviceLc.summary)'), 'S1c Download MD passes the summary');
+  const storage = read('src/services/storageService.ts');
+  const mdFn = storage.slice(storage.indexOf('export function buildSspMarkdown('));
+  const mdAt = mdFn.indexOf('reportSubsectionMarkdown(userDevicesSubsection(userDevices, framework))');
+  assert(mdAt > 0 && mdAt < mdFn.indexOf('sspDiagramsMarkdown(documents.diagrams)'), 'S1c the Markdown builds 2.1.3 before the diagrams');
 
   const env = read('src/components/ssp/SspEnvironmentSection.tsx');
   assert(!/diagram/i.test(env), 'S2 the environment section does not mention diagrams');

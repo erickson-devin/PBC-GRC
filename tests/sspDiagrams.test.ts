@@ -29,6 +29,7 @@ import { getFrameworkControls } from '../src/data/frameworks';
 import type { GovernanceDocument, ProgramDocuments } from '../src/types/documents';
 import type { ReportMetadata } from '../src/types/report';
 import type { AssessmentState } from '../src/types/cmmc';
+import type { UserDeviceSummary } from '../src/types/osLifecycle';
 
 /**
  * #244: the network and data flow diagram slots of the SSP (2.1.4 and 2.1.5). Pure suite: hand-built fixtures, no server, no browser.
@@ -367,6 +368,16 @@ console.log('\n--- D6 Markdown ---');
   assert(md.includes('printable SSP only'), 'D6 the note that images are embedded in the printable SSP only');
   assert(md.replace(sspDiagramsMarkdown(imageSnap), '') === without, 'D6 apart from the diagram blocks the Markdown is unchanged');
   assert(sspDiagramsMarkdown(emptySnap).includes('Not recorded'), 'D6 an empty slot says not recorded');
+
+  // D6c (#372): with the user-device summary, 2.1.3 comes right before the diagrams
+  const userDevices: UserDeviceSummary = { asOf: '2026-07-15', tableVersion: 't', tableVerified: false, rows: [], unrecognisedCount: 0, nonUserDeviceCount: 0, observedStatus: 'not_loaded' };
+  const both = buildSspMarkdown(state, l2, 'CMMC_L2', null, null, { ...docsBase, diagrams: imageSnap }, undefined, userDevices);
+  const x21 = both.indexOf('## 2.1 ');
+  const x213 = both.indexOf('### 2.1.3');
+  const x214 = both.indexOf('### 2.1.4');
+  const x215 = both.indexOf('### 2.1.5');
+  const x22 = both.indexOf('## 2.2 ');
+  assert(x21 >= 0 && x21 < x213 && x213 < x214 && x214 < x215 && x215 < x22, 'D6c 2.1.3 comes before 2.1.4 and 2.1.5, all between 2.1 and 2.2', [x21, x213, x214, x215, x22]);
 }
 
 // ------------------------------------------------------------------------------------------------------------------ D6b

@@ -7,6 +7,8 @@ import { compileNistSSP, compilePOAM } from '../src/data/reports/documentCompile
 import { generateMachineReadablePackage, generatePoamCsv, generatePrintableHtml } from '../src/data/reports/reportExporters';
 import { getFrameworkControls } from '../src/data/frameworks';
 import { cmmcDisplayId } from '../src/data/cmmcGuide/displayId';
+import { buildSspMarkdown } from '../src/services/storageService';
+import { markdownTable, reportSubsectionMarkdown, reportSubsectionPlainText } from '../src/data/reports/subsectionText';
 
 /**
  * #245: SSP section 2.1.3 (user devices by operating system) and the POA&M block for accepted end-of-life drafts.
@@ -122,6 +124,45 @@ console.log('\n--- UD4 no asset identifiers ---');
     const t = textOf(userDevicesSubsection(summary(), fw));
     assert(!t.includes('asset-id-'), `UD4 no asset id in ${fw}`);
   }
+}
+
+console.log('\n--- UD8 subsection text helpers ---');
+{
+  assert(markdownTable(['A', 'B'], [['x|y', 'l1\nl2'], [3, 'z']]) === '| A | B |\n| --- | --- |\n| x\\|y | l1 l2 |\n| 3 | z |\n', 'UD8a a table escapes pipes, flattens line breaks and takes numbers');
+  assert(reportSubsectionMarkdown({ title: 'T\nU', content: 'one\n\ntwo' }) === '### T U\n\none\n\ntwo\n\n', 'UD8b a heading on one line and each content line its own paragraph');
+  assert(reportSubsectionMarkdown({ title: 'T' }) === '### T\n\n', 'UD8c a title alone');
+  assert(reportSubsectionMarkdown({ title: 'T', table: { headers: ['H'], rows: [{ cells: ['v'] }] } }) === '### T\n\n| H |\n| --- |\n| v |\n\n', 'UD8d a table of row objects');
+  assert(reportSubsectionPlainText({ title: 't', content: 'a\r\nb', table: { headers: ['H1', 'H2'], rows: [{ cells: ['p\nq', 2] }] } }) === 'T:\na\nb\n- H1: p q; H2: 2\n\n', 'UD8e plain text: upper-case title, content lines, one line per row');
+  assert(reportSubsectionPlainText({ title: 't', table: { headers: [], rows: [['x']] } }) === 'T:\n\n', 'UD8f a table without headers prints nothing');
+}
+
+console.log('\n--- UD6 Markdown SSP ---');
+{
+  const state = {
+    version: '2.0.0', tenantId: 't', controls: {}, evidenceIndex: [], lastSaved: '2026-01-01T00:00:00Z',
+    sspMetadata: { version: '1', organizationName: 'Org', cageCode: '', samStatus: '', systemName: 'Sys', systemOwner: 'Own', authorName: 'Auth', assessmentDate: '2026-01-01', systemBoundaryScope: 'Scope text', systemEnvironment: 'Env', cloudServiceProviders: 'CSP' },
+  } as unknown as AssessmentState;
+  const base = buildSspMarkdown(state, l2, 'CMMC_L2', null, null, null);
+  const md = buildSspMarkdown(state, l2, 'CMMC_L2', null, null, null, undefined, summary());
+  const sub = userDevicesSubsection(summary(), 'CMMC_L2');
+  const table = sub.table!;
+  const unmanagedRow = `| ${(table.rows[0] as (string | number)[]).join(' | ')} |`;
+  assert(md.includes('### 2.1.3 User Devices and Operating System Support\n\n') && md.includes(`| ${table.headers.join(' | ')} |\n`) && md.includes(`${unmanagedRow}\n`) && /\| Test Client OS R1 \| 3 \| 1 \|/.test(md), 'UD6a the heading, the table header and the row of the unmanaged device', unmanagedRow);
+  const at21 = md.indexOf('## 2.1 ');
+  const at213 = md.indexOf('### 2.1.3');
+  assert(at21 >= 0 && at21 < at213 && at213 < md.indexOf('## 2.2 '), 'UD6b 2.1.3 sits between 2.1 and 2.2');
+  assert(md.includes(reportSubsectionMarkdown(sub)) && md.replace(reportSubsectionMarkdown(sub), '') === base, 'UD6c apart from the subsection the Markdown is unchanged');
+  const contentLines = (sub.content ?? '').split(/\r?\n|\r/).filter((l) => l.trim() !== '');
+  assert(contentLines.length > 0 && contentLines.every((l) => md.includes(`${l}\n\n`)), 'UD6d every content line is a paragraph', contentLines);
+  assert(buildSspMarkdown(state, l2, 'CMMC_L2', null, null, null, undefined, null) === base && buildSspMarkdown(state, l2, 'CMMC_L2', null, null, null, undefined, undefined) === base && !base.includes('2.1.3'), 'UD6e no summary: no 2.1.3, and null equals undefined');
+  assert(!md.includes('asset-id-'), 'UD6f no asset identifier');
+  const none = buildSspMarkdown(state, l2, 'CMMC_L2', null, null, null, undefined, summary({ rows: [], unrecognisedCount: 0, nonUserDeviceCount: 0 }));
+  assert(none.includes('### 2.1.3') && none.includes(NO_USER_DEVICES) && !none.includes('| Operating System |'), 'UD6g a summary with no rows says so and prints no table');
+  const unv = buildSspMarkdown(state, l2, 'CMMC_L2', null, null, null, undefined, summary({ tableVerified: false, rows: [row({ endOfLife: null, verdict: 'unverified' })] }));
+  assert(unv.includes(LIFECYCLE_TABLE_UNVERIFIED) && unv.includes('| Operating System | Devices in Inventory | Unmanaged Devices |\n') && !unv.includes('End of Life |') && !unv.includes('| Status |') && !unv.includes(EOL), 'UD6h an unverified table prints the notice and no end-of-life date or status column');
+  const l1 = buildSspMarkdown(state, l2, 'CMMC_L1', null, null, null, undefined, summary());
+  const l1Display = cmmcDisplayId('SI.L1-3.14.1', 'CMMC_L1');
+  assert(l1.includes(`POA&Ms are not permitted for this framework: upgrade or replace the operating system to meet ${l1Display}.`) && !l1.includes('A POA&M item belongs'), 'UD6i the framework is passed through: Level 1 wording');
 }
 
 console.log('\n--- UD5 POA&M block ---');
