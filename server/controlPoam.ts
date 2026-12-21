@@ -4,6 +4,7 @@ import type { PoamMilestone } from '../src/types/poamMilestone';
 import { canonicalMilestones, milestoneCounts, newMilestoneId, normalizeStoredMilestones, PoamMilestoneError, resolveMilestones, sameMilestones } from '../src/data/poamMilestones';
 import { getDbMode, nextStamp, pool, queryWithProgram, type ProgramScope } from './db';
 import { matchesExpected, notesDigest, readControlAssessments, StaleWriteError } from './controlAssessments';
+import { compareHistoryDesc, historyBoundSql, historyOrderSql, inHistoryBound, type HistoryBound } from './history/historyPage';
 
 /**
  * Read and write access to the POA&M fields of a program's controls (#304): the owner, scheduled completion, required resources, plan and
@@ -348,25 +349,37 @@ export async function writeControlPoam(
   return getDbMode() === 'memory' ? memoryTransaction(scope, run) : pgTransaction(scope, run);
 }
 
-/** The control's history, newest first (at most `limit`). Flags, dates, status, lengths and counts only: never any text. */
-export async function listControlPoamEvents(scope: ProgramScope, controlId: string, limit: number): Promise<ControlPoamEvent[]> {
+/** The control's history (null = every control of the program), newest first (at most `limit`). Flags, dates, status, lengths and counts only: never any text. */
+export async function listControlPoamEvents(scope: ProgramScope, controlId: string | null, limit: number, page?: { bound: HistoryBound | null }): Promise<ControlPoamEvent[]> {
   if (!hasScope(scope)) return [];
   if (getDbMode() === 'memory') {
-    return memoryEvents
-      .filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId && e.controlId === controlId)
-      .reverse()
+    const mine = memoryEvents.filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId && (controlId === null || e.controlId === controlId));
+    const ordered = page
+      ? mine.filter((e) => inHistoryBound(page.bound, e.createdAt, e.id)).sort((a, b) => compareHistoryDesc({ at: a.createdAt, id: a.id }, { at: b.createdAt, id: b.id }))
+      : mine.reverse();
+    return ordered
       .slice(0, limit)
       .map(({ tenantId: _t, programId: _p, ...event }) => ({ ...event }));
   }
+  const params: Array<string | number> = [scope.tenantId, scope.programId];
+  let controlSql = '';
+  if (controlId !== null) {
+    params.push(controlId);
+    controlSql = ` AND control_id = $${params.length}::text`;
+  }
+  params.push(limit);
+  const limitIndex = params.length;
+  const bound = historyBoundSql(page?.bound ?? null, limitIndex + 1);
+  params.push(...bound.params);
   const res = await queryWithProgram(
     scope,
     `SELECT id, control_id, actor, control_status, old_scheduled_completion, new_scheduled_completion, owner_changed, resources_changed, plan_changed,
             milestones_changed, new_milestone_count, new_milestones_completed, created_at
        FROM control_poam_events
-      WHERE tenant_id = $1::text AND program_id = $2::text AND control_id = $3::text
-      ORDER BY created_at DESC, id DESC
-      LIMIT $4::integer`,
-    [scope.tenantId, scope.programId, controlId, limit]
+      WHERE tenant_id = $1::text AND program_id = $2::text${controlSql}${bound.sql}
+      ORDER BY ${page ? historyOrderSql() : 'created_at DESC, id DESC'}
+      LIMIT $${limitIndex}::integer`,
+    params
   );
   return res.rows.map((r): ControlPoamEvent => ({
     id: r.id,

@@ -4,6 +4,7 @@ import { nextStamp, queryWithProgram, type ProgramScope } from '../db';
 import { matchesExpected, StaleWriteError } from '../controlAssessments';
 import { inProgramTx, isMemory, type InventoryActor, type Q } from './events';
 import { InventoryError, memoryToolIds, memoryVendorIds } from './registerStore';
+import { compareHistoryDesc, historyBoundSql, historyOrderSql, inHistoryBound, type HistoryBound } from '../history/historyPage';
 import type { DataInventoryInput, ToolControlLinkInput } from '../../src/data/inventory/inventorySchema';
 import {
   MAX_DOCS_PER_VENDOR_PER_PROGRAM,
@@ -659,18 +660,24 @@ export async function recordProgramInventoryEvent(scope: ProgramScope, action: s
 export const recordProgramInventoryEventTx = insertEventTx;
 
 /** The program's inventory history, newest first (at most `limit`, 1 to 200, 100 by default). */
-export async function listProgramInventoryEvents(scope: ProgramScope, limit?: number): Promise<ProgramInventoryEvent[]> {
+export async function listProgramInventoryEvents(scope: ProgramScope, limit?: number, page?: { bound: HistoryBound | null }): Promise<ProgramInventoryEvent[]> {
   const n = Math.max(1, Math.min(200, Math.floor(Number.isFinite(limit) ? (limit as number) : 100)));
   if (!hasScope(scope)) return [];
   if (isMemory()) {
-    return memoryEvents
-      .filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId)
-      .reverse()
+    const mine = memoryEvents.filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId);
+    const ordered = page
+      ? mine.filter((e) => inHistoryBound(page.bound, e.createdAt, e.id)).sort((a, b) => compareHistoryDesc({ at: a.createdAt, id: a.id }, { at: b.createdAt, id: b.id }))
+      : mine.reverse();
+    return ordered
       .slice(0, n)
       .map(({ tenantId: _t, programId: _p, ...e }) => ({ ...e, detail: { ...e.detail } }));
   }
   return inProgramTx(scope, async (q) => {
-    const res = await q('SELECT * FROM program_inventory_events WHERE tenant_id = $1 AND program_id = $2 ORDER BY created_at DESC, id DESC LIMIT $3', [scope.tenantId, scope.programId, n]);
+    const bound = historyBoundSql(page?.bound ?? null, 4);
+    const res = await q(
+      `SELECT id, action, entity_id, actor, detail, created_at FROM program_inventory_events WHERE tenant_id = $1 AND program_id = $2${bound.sql} ORDER BY ${page ? historyOrderSql() : 'created_at DESC, id DESC'} LIMIT $3`,
+      [scope.tenantId, scope.programId, n, ...bound.params]
+    );
     return res.rows.map((r) => ({ id: String(r.id), action: String(r.action), entityId: r.entity_id ?? null, actor: String(r.actor), createdAt: iso(r.created_at), detail: (r.detail ?? {}) as Record<string, unknown> }));
   });
 }

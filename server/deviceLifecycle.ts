@@ -10,6 +10,7 @@ import { matchesExpected, notesDigest, StaleWriteError } from './controlAssessme
 import { getProgramBoundary } from './programAssets';
 import { listAssets } from './assets';
 import { listObservedHostsForAssets } from './vm/inventoryStore';
+import { compareHistoryDesc, historyBoundSql, historyOrderSql, inHistoryBound, type HistoryBound } from './history/historyPage';
 
 /**
  * User devices by operating system (#245): the counts of unmanaged devices a person records per lifecycle row, the end-of-life POA&M drafts
@@ -458,23 +459,26 @@ export async function writeUnmanagedCount(
 }
 
 /** The history of the program's counts and drafts, newest first (at most `limit`). Digests and lengths only: never the note. */
-export async function listDeviceLifecycleEvents(scope: ProgramScope, limit: number): Promise<DeviceLifecycleEvent[]> {
+export async function listDeviceLifecycleEvents(scope: ProgramScope, limit: number, page?: { bound: HistoryBound | null }): Promise<DeviceLifecycleEvent[]> {
   if (!hasScope(scope)) return [];
   if (getDbMode() === 'memory') {
-    return memoryEvents
-      .filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId)
-      .reverse()
+    const mine = memoryEvents.filter((e) => e.tenantId === scope.tenantId && e.programId === scope.programId);
+    const ordered = page
+      ? mine.filter((e) => inHistoryBound(page.bound, e.createdAt, e.id)).sort((a, b) => compareHistoryDesc({ at: a.createdAt, id: a.id }, { at: b.createdAt, id: b.id }))
+      : mine.reverse();
+    return ordered
       .slice(0, limit)
       .map(({ tenantId: _t, programId: _p, ...event }) => ({ ...event }));
   }
+  const bound = historyBoundSql(page?.bound ?? null, 4);
   const res = await queryWithProgram(
     scope,
     `SELECT id, action, lifecycle_id, draft_id, old_count, new_count, note_sha256, note_length, actor, created_at
        FROM program_device_lifecycle_events
-      WHERE tenant_id = $1::text AND program_id = $2::text
-      ORDER BY created_at DESC, id DESC
+      WHERE tenant_id = $1::text AND program_id = $2::text${bound.sql}
+      ORDER BY ${page ? historyOrderSql() : 'created_at DESC, id DESC'}
       LIMIT $3::integer`,
-    [scope.tenantId, scope.programId, limit]
+    [scope.tenantId, scope.programId, limit, ...bound.params]
   );
   return res.rows.map((r): DeviceLifecycleEvent => ({
     id: r.id,

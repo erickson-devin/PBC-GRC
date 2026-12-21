@@ -28,6 +28,7 @@
  *   18. SSP versions and SPRS submissions (#361, #362): 8am program_ssp_versions, program_sprs_submissions and program_ssp_record_events (program isolation and the WITH CHECK, the cascade from a program); 8an program_ssp_versions (the digest, length and score / status CHECKs, the unique number, the composite program key); 8ao program_sprs_submissions and program_ssp_record_events (the CHECKs, the composite version and submission keys, one event per action, the append-only guard refusing every UPDATE); 8ap the store functions (createSspVersion, approveSspVersion, deleteSspVersion, listSspVersions, createSprsSubmission, voidSprsSubmission, listSprsSubmissions) against the live database: the numbering under the program-row lock (two saves started together), the status read from the events, the SspRecordError codes, a date and an array through pg. Rows are prefixed rls_verify.
  *   19. Review queue (#365): 8aq the store function countPendingStaged against the live database (the PENDING count per job under the program row policy, another program sees none, no query for an empty list). Rows are prefixed rls_verify.
  *   20. SSP report options (#363): 8ar programs.ssp_report_options (the inline CHECK: exactly the six known booleans, the all-on object refused, NULL and a tailored object accepted; tenant isolation; updateProgram stores it and records an ssp_report_options_changed inventory event of option keys). Rows are prefixed rls_verify.
+ *   21. Program history (#373): 8as the five paged store readers behind GET /program-history against the live database (rows of one millisecond whose microseconds differ read in the same order in one page or in eight: date_trunc('milliseconds') then area then id; the area filter; another program and another tenant). Rows use the actor rls_verify_actor.
  * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
@@ -2751,6 +2752,52 @@ async function verifyProgramIsolation() {
         '8ar. program_inventory_events: one ssp_report_options_changed event holding the option keys that are off, before and after (no text)', JSON.stringify(roEvents.rows.map((r) => r.detail))
       );
       await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
+
+      // 8as. the program history timeline (#373): the five paged store readers against the live database. Eight rows in one millisecond (their microseconds differ) must read in
+      // the same order in one page or in eight: the ORDER BY and the cursor compare date_trunc('milliseconds', created_at), then the area, then the id in byte order
+      const { readProgramHistory } = await import('../server/history/programHistory');
+      const hProgram = await createSmProgram(TENANT_X, { name: 'rls_verify_history', frameworkId: 'CMMC_L2' }, null);
+      const hYProgram = await createSmProgram(TENANT_Y, { name: 'rls_verify_history_y', frameworkId: 'CMMC_L2' }, null);
+      const scopeH = { tenantId: TENANT_X, programId: hProgram.id };
+      const hAt = (micro: string): string => '2030-01-01T00:00:00.' + micro + 'Z';
+      const hDl = 'INSERT INTO program_device_lifecycle_events (tenant_id, program_id, action, lifecycle_id, actor, created_at) VALUES ($1, $2, $3, $4, $5, $6::timestamptz) RETURNING id';
+      const hDlIds: string[] = [];
+      for (const micro of ['123456', '123456', '123456', '123999']) hDlIds.push(String((await queryWithProgram(scopeH, hDl, [TENANT_X, hProgram.id, 'unmanaged_set', 'rls_verify_row', 'rls_verify_actor', hAt(micro)])).rows[0].id));
+      const hVm = String((await queryWithProgram(scopeH, "INSERT INTO vm_poam_item_events (tenant_id, program_id, item_id, source, actor, new_status, created_at) VALUES ($1, $2, 'rls_verify_item', 'human', 'rls_verify_actor', 'OPEN', $3::timestamptz) RETURNING id", [TENANT_X, hProgram.id, hAt('123000')])).rows[0].id);
+      const hCp = String((await queryWithProgram(scopeH, "INSERT INTO control_poam_events (tenant_id, program_id, control_id, actor, created_at) VALUES ($1, $2, 'AC.L2-3.1.1', 'rls_verify_actor', $3::timestamptz) RETURNING id", [TENANT_X, hProgram.id, hAt('123500')])).rows[0].id);
+      const hPi = String((await queryWithProgram(scopeH, "INSERT INTO program_inventory_events (tenant_id, program_id, action, actor, detail, created_at) VALUES ($1, $2, 'tools_changed', 'rls_verify_actor', '{\"addedCount\":1}'::jsonb, $3::timestamptz) RETURNING id", [TENANT_X, hProgram.id, hAt('123200')])).rows[0].id);
+      const hReg = String((await queryWithTenant(TENANT_X, "INSERT INTO inventory_events (tenant_id, entity_kind, action, actor, created_at) VALUES ($1, 'tool', 'updated', 'rls_verify_actor', $2::timestamptz) RETURNING id", [TENANT_X, hAt('123300')])).rows[0].id);
+      // all eight are the same millisecond once truncated: then the area (descending), then the id in byte order (descending)
+      const hExpected = [hVm, hReg, hPi, ...[...hDlIds].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)), hCp];
+      const hOpts = { area: null, limit: 100, before: null, canSeeCost: true };
+      const hFull = await readProgramHistory(scopeH, hOpts);
+      const hFirst = hFull.events.slice(0, 8);
+      check(JSON.stringify(hFirst.map((e) => e.id)) === JSON.stringify(hExpected), '8as. readProgramHistory: the eight rows of one millisecond come first (2030) in the order vm_poam, register, program_inventory, device_lifecycle (id descending), control_poam', hFirst.map((e) => e.area + ':' + e.id).join(' '));
+      check(hFirst.every((e) => e.at === '2030-01-01T00:00:00.123Z'), '8as. readProgramHistory: every row of that millisecond reports at 2030-01-01T00:00:00.123Z (microseconds truncated, none rounded up)', hFirst.map((e) => e.at).join(' '));
+      const hWalked: string[] = [];
+      let hBefore: string | null = null;
+      for (let i = 0; i < 8; i++) {
+        const page = await readProgramHistory(scopeH, { ...hOpts, limit: 1, before: hBefore });
+        hWalked.push(...page.events.map((e) => e.id));
+        hBefore = page.nextBefore;
+      }
+      check(JSON.stringify(hWalked) === JSON.stringify(hExpected), '8as. readProgramHistory: eight pages of one row give the same eight ids in the same order (no row skipped or repeated at the same millisecond)', hWalked.join(' '));
+      const hSmall = await readProgramHistory(scopeH, { ...hOpts, limit: 3 });
+      const hSmallNext = await readProgramHistory(scopeH, { ...hOpts, limit: 3, before: hSmall.nextBefore });
+      check(JSON.stringify([...hSmall.events, ...hSmallNext.events].map((e) => e.id)) === JSON.stringify(hExpected.slice(0, 6)) && hSmall.nextBefore !== null, '8as. readProgramHistory: pages of three continue from the cursor through the ties', JSON.stringify([...hSmall.events, ...hSmallNext.events].map((e) => e.id)));
+      const hDlOnly = await readProgramHistory(scopeH, { ...hOpts, area: 'device_lifecycle' });
+      check(hDlOnly.events.length === 4 && hDlOnly.nextBefore === null, '8as. readProgramHistory: the device_lifecycle filter returns its four rows and no cursor', 'saw ' + hDlOnly.events.length);
+      const hOther = await readProgramHistory({ tenantId: TENANT_X, programId: programB }, hOpts);
+      const hOtherIds = hOther.events.map((e) => e.id);
+      check(hOtherIds.includes(hReg) && ![hVm, hCp, hPi, ...hDlIds].some((id) => hOtherIds.includes(id)), "8as. readProgramHistory: another program of the tenant sees the tenant-wide register row and none of this program's seven rows", hOtherIds.join(' '));
+      const hY = await readProgramHistory({ tenantId: TENANT_Y, programId: hYProgram.id }, hOpts);
+      check(!hY.events.some((e) => hExpected.includes(e.id)), "8as. readProgramHistory: another tenant sees none of the eight rows", 'saw ' + hY.events.length);
+      for (const table of ['program_device_lifecycle_events', 'vm_poam_item_events', 'control_poam_events', 'program_inventory_events']) {
+        await queryWithProgram(scopeH, 'DELETE FROM ' + table + " WHERE actor = 'rls_verify_actor'", []).catch(() => undefined);
+      }
+      await queryWithTenant(TENANT_X, "DELETE FROM inventory_events WHERE actor = 'rls_verify_actor'", []).catch(() => undefined);
+      await queryWithTenant(TENANT_X, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_X, hProgram.id]);
+      await queryWithTenant(TENANT_Y, 'DELETE FROM programs WHERE tenant_id = $1 AND id = $2', [TENANT_Y, hYProgram.id]);
     }
 
     await verifyUpgrade();
