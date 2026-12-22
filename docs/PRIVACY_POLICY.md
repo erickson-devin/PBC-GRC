@@ -53,7 +53,8 @@ We process customer data exclusively to deliver and secure our compliance enclav
 ## 4. Multi-Tenant Data Isolation & Security Architecture
 
 PBC-GRC employs defense-in-depth architectural safeguards to maintain rigorous tenant boundaries:
-- **Cryptographic Evidence Integrity:** Every evidence file uploaded to the customer's on-premises evidence storage is hashed client-side with SHA-256 before transit. Integrity hashes are verified upon retrieval to prevent tampering.
+- **Evidence File Hashes:** For an organization kept on the on-premises server, the server computes the SHA-256 of each evidence file it receives and records it with the file. The server can check a stored file against its recorded SHA-256 when a user asks for it. Opening or downloading a file does not run that check.
+- **Organizations Kept Only in a Browser:** Evidence files stay in that browser unless the organization is moved to the server. The browser records a file's SHA-256 only when the page is opened over HTTPS, or as localhost on the computer that runs PBC-GRC; otherwise none is recorded. The check on request is not available for these files.
 - **Tenant Partitioning:** Database records are partitioned using PostgreSQL Row-Level Security (RLS) ensuring strict logical segregation between contractor enclaves.
 - **Encryption in Transit & at Rest:** All data in transit is encrypted using TLS 1.3. Persistent data is stored on the customer's own infrastructure, where encryption at rest is provided by the customer's disk or volume encryption and managed with customer-controlled keys.
 - **On-Premises Hosting:** PBC-GRC is hosted on the customer's own infrastructure. Documents and CUI never leave the customer's enclave, and no cloud provider processes customer data.

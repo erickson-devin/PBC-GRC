@@ -349,6 +349,21 @@ console.log('\n--- Unbacked verification claims (#277) ---');
   assert(oc277.includes('SCAP rule (reference): {obj.scapRuleId}'), 'S277-3: a mapped SCAP rule is shown as a reference');
 }
 
+console.log('\n--- Evidence hash wording in the legal text (#385) ---');
+{
+  const legal385 = (text.get('src/components/common/LegalModal.tsx') ?? '').replace(/\r\n/g, '\n');
+  const policy385 = fs.readFileSync(path.join(root, 'docs/PRIVACY_POLICY.md'), 'utf8').replace(/\r\n/g, '\n').replace(/\*\*/g, '');
+  const OLD_385 = ['hashed client-side', 'verified upon retrieval'];
+  const offenders = [...text].filter(([k, body]) => k.startsWith('src/') && OLD_385.some((s) => body.includes(s))).map(([k]) => k);
+  assert(offenders.length === 0 && OLD_385.every((s) => !policy385.includes(s)), 'S385-1: no screen and no privacy policy says files are hashed client-side or verified upon retrieval', offenders);
+  assert([legal385, policy385].every((s) => !s.includes('Cryptographic Evidence Integrity') && !s.includes('to prevent tampering')), 'S385-2: the old heading and the tampering claim are gone');
+  const NEW_385 = [
+    'Evidence File Hashes: For an organization kept on the on-premises server, the server computes the SHA-256 of each evidence file it receives and records it with the file. The server can check a stored file against its recorded SHA-256 when a user asks for it. Opening or downloading a file does not run that check.',
+    "Organizations Kept Only in a Browser: Evidence files stay in that browser unless the organization is moved to the server. The browser records a file's SHA-256 only when the page is opened over HTTPS, or as localhost on the computer that runs PBC-GRC; otherwise none is recorded. The check on request is not available for these files.",
+  ];
+  assert(NEW_385.every((s) => legal385.includes(s) && policy385.includes(s)), 'S385-3: the Legal Center and docs/PRIVACY_POLICY.md carry the same signed-off wording', NEW_385.filter((s) => !legal385.includes(s) || !policy385.includes(s)).map((s) => s.slice(0, 40)));
+}
+
 // ----------------------------------------------------------------------------- Part 2: container and config shape
 
 console.log('\n--- docker-compose.yml ---');
