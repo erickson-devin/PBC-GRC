@@ -96,7 +96,7 @@ import { recordAuditEvent, describeNotesForLedger } from '../data/audit/auditLog
 import { planStigNarratives } from '../utils/stigNarrativePlan';
 import { applyControlNext, planControlRole, planControlStatus, planStarterTemplate } from '../utils/controlEditPlan';
 import type { ControlDecisionOutcome } from '../data/telemetry/configResultsView';
-import { evidenceHashMismatch, inheritedCopyId, storedEvidenceHash, withUploadedEvidence } from '../data/evidenceRecordView';
+import { evidenceHashMismatch, inheritedCopyId, recordedSha256, storedEvidenceHash, withUploadedEvidence } from '../data/evidenceRecordView';
 
 export type NavigationTab =
   | 'dashboard'
@@ -1825,7 +1825,14 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (uploadResp) {
         // Upload binary to the local evidence vault via the server-relative URL
-        const stored = await ApiClient.uploadEvidenceFile(uploadResp.uploadUrl, file, file.type, currentTenant.id, programId ?? null);
+        let stored: { fileHash: string | null };
+        try {
+          stored = await ApiClient.uploadEvidenceFile(uploadResp.uploadUrl, file, file.type, currentTenant.id, programId ?? null);
+        } catch (putErr) {
+          // The record was made before the bytes were sent: remove it (and its copies), best effort, so a failed upload leaves none
+          await deleteLiveEvidence(uploadResp.evidence.id, programId ?? null).catch(() => undefined);
+          throw putErr;
+        }
         // The server hashed the bytes it received: that hash is the record (the browser's may be a placeholder)
         const storedHash = storedEvidenceHash(fileHash, stored.fileHash);
         const primary: EvidenceItem = { ...uploadResp.evidence, fileHash: storedHash };
@@ -1920,11 +1927,11 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       actorRole: currentUser.roles[currentTenant.id] || 'Operator',
       actionType: 'EVIDENCE_UPLOADED',
       targetEntity: newItem.id,
-      newState: { controlId, sha256: fileHash, sizeBytes: file.size, fileName: fileNameDescriptor },
+      newState: { controlId, sha256: recordedSha256(fileHash), sizeBytes: file.size, fileName: fileNameDescriptor },
     }).catch(() => {});
 
     return { ...newItem, hashMismatch: false };
-  }, [canEdit, currentTenant.id, currentTenant.serverBacked, programId, programScope, auditMetadata, currentUser.id, currentUser.email, currentUser.roles, currentUser.name, createLiveEvidenceUploadUrl, mergeLiveEvidence]);
+  }, [canEdit, currentTenant.id, currentTenant.serverBacked, programId, programScope, auditMetadata, currentUser.id, currentUser.email, currentUser.roles, currentUser.name, createLiveEvidenceUploadUrl, mergeLiveEvidence, deleteLiveEvidence]);
 
   // Action: Remove Evidence
   const removeEvidence = useCallback(async (evidenceId: string): Promise<boolean> => {

@@ -1,3 +1,5 @@
+import { NO_SHA256 } from '../data/evidenceRecordView';
+
 /**
  * Compute a cryptographic SHA-256 hex digest for any file/blob/buffer
  * using the standard Web Crypto API (supported natively in modern browsers)
@@ -16,7 +18,7 @@ export async function computeSha256(data: File | Blob | ArrayBuffer): Promise<st
     return hashHex;
   } catch (err) {
     console.error('Failed to compute SHA-256 hash:', err);
-    // Fallback pseudo-hash if crypto.subtle is unavailable
-    return `sha256_${Date.now().toString(16)}_${Math.random().toString(16).substring(2, 10)}`;
+    // No crypto.subtle on this page: say so, never a made-up value
+    return NO_SHA256;
   }
 }
