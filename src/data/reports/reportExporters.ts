@@ -6,6 +6,7 @@ import { csvCell } from './csv';
 import { generateInventoryCsv, isInventoryDocumentType } from './inventoryDocuments';
 import { osLifecyclePoamEntries } from '../ssp/sspUserDevices';
 import { IMAGE_NOT_EMBEDDED_NOTE, isSafeImageDataUri } from '../ssp/sspDiagrams';
+import { recordedSha256 } from '../evidenceRecordView';
 
 export { computeSha256 };
 
@@ -770,7 +771,8 @@ export async function generateMachineReadablePackage(
     fileSize: e.fileSize,
     mimeType: e.mimeType,
     uploadedAt: e.uploadedAt,
-    fileHash: e.fileHash,
+    // #397: null when no SHA-256 was recorded (a placeholder is not a hash); the key is always present
+    fileHash: recordedSha256(e.fileHash),
     // #402: a server-backed organization's evidence carries no path (also strips one an older tab still holds); browser-only keeps its vault key
     ...(options.serverBacked ? {} : { gcsPath: e.gcsPath }),
   }));
