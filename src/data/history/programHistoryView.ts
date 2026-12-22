@@ -39,7 +39,7 @@ export const PROGRAM_HISTORY_COPY = {
   errorNotFound: 'This program could not be found. It may have been deleted: choose another program from the program menu in the header.',
   noProgram: 'No program is open, so there is no program history to show. Open or create a program from the program menu in the header.',
   browserOnly: 'Program history is kept on the server, so it needs a server-backed organization. This organization is stored only in this browser.',
-  emptyHelp: 'Saved changes to boundary tools, the data inventory, program documents, assignments, the device lifecycle, POA&M entries and the registers appear here.',
+  emptyHelp: 'Saved changes to boundary tools, the data inventory, program documents, evidence hash mismatches, assignments, the device lifecycle, POA&M entries and the registers appear here.',
   cols: ['When (UTC)', 'Who', 'Area', 'What', 'Subject'],
   noSubjectProgram: 'Whole program',
   noSubjectOrg: 'Whole organization',
@@ -222,6 +222,7 @@ function programInventoryWhat(kind: string, f: Facts): string | null {
     case 'assignment_changed': return assignmentWhat(f);
     case 'sprs_goal_changed': return `SPRS goal: ${num(f, 'oldGoal') ?? 'None'} to ${num(f, 'newGoal') ?? 'None'}`;
     case 'ssp_report_options_changed': return 'SSP report options changed';
+    case 'evidence_hash_mismatch': return "Evidence upload: the server's SHA-256 differed from the browser's. The server's value is recorded.";
     default: return null;
   }
 }

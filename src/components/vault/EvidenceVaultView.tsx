@@ -30,6 +30,7 @@ import { ConfirmDeleteEvidenceDialog } from '../common/ConfirmDeleteEvidenceDial
 import { ConfirmDiscardLocalCopyDialog } from './ConfirmDiscardLocalCopyDialog';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { useLocalEvidenceCopies } from '../../hooks/useLocalEvidenceCopies';
+import { programScopeKey } from '../../data/programSync';
 import type { LocalEvidenceCopy } from '../../services/localEvidenceCopies';
 
 import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
@@ -57,6 +58,8 @@ export const EvidenceVaultView: React.FC = () => {
   const [selectedDomain, setSelectedDomain] = useState<string>('ALL');
   const [targetControlId, setTargetControlId] = useState<string>(() => frameworkControls[0]?.id || '');
   const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [hashMismatchScope, setHashMismatchScope] = useState<string | null>(null);
+  const uploadScope = programScopeKey(currentTenant.id, activeProgram?.id);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -157,9 +160,11 @@ export const EvidenceVaultView: React.FC = () => {
     if (!files || files.length === 0) return;
 
     setIsUploading(true);
+    setHashMismatchScope(null);
     try {
       for (let i = 0; i < files.length; i++) {
-        await uploadEvidence(targetControlId, files[i]);
+        const uploaded = await uploadEvidence(targetControlId, files[i]);
+        if (uploaded.hashMismatch === true) setHashMismatchScope(uploadScope);
       }
     } catch (err) {
       console.error('Upload failed:', err);
@@ -372,6 +377,7 @@ export const EvidenceVaultView: React.FC = () => {
               <span>{isUploading ? evidenceUploadingText(Boolean(currentTenant.serverBacked)) : 'Choose Files to Upload'}</span>
             </button>
           </div>
+          <ErrorNotice tone="warning" message={hashMismatchScope === uploadScope ? EVIDENCE_RECORD_TEXT.hashMismatch : null} />
         </div>
       ) : (
         <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 text-center text-xs text-slate-400">

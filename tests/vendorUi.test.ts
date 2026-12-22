@@ -184,6 +184,8 @@ const upCall = docs.slice(upStart, docs.indexOf(')', upStart) + 1);
 assert(upStart > 0 && upCall.includes("'Vendor document'") && docs.includes('linkDocument('), 'VU9 upload goes through uploadEvidence with a fixed description, then linkDocument', upCall);
 assert(!upCall.includes('vendor.name') && !upCall.includes('file.name'), 'VU9 neither the vendor name nor the file name goes into the upload description');
 assert(docs.indexOf('uploadEvidence(controlId') < docs.indexOf('inv.linkDocument('), 'VU9 the upload comes before the link');
+const flagAt = docs.indexOf('setHashMismatch(ev.hashMismatch === true)');
+assert(flagAt > upStart && flagAt < docs.indexOf('inv.linkDocument(vendor.id, ev.id') && docs.includes('<ErrorNotice tone="warning"'), 'VU12 a hash mismatch is shown as a warning, set before the link so it shows even when linking fails');
 
 // VU10 privacy and dialog cap for the vendor files
 const files = [
