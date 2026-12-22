@@ -245,6 +245,7 @@ export interface MachineReadablePackage {
     mimeType: string;
     uploadedAt: string;
     fileHash?: string;
+    // browser-only organizations: the key in this browser's vault; absent for a server-backed organization (#402)
     gcsPath?: string;
   }[];
   poamEntries?: POAMEntry[];

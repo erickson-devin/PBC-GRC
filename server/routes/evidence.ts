@@ -48,6 +48,7 @@ const scopeOf = (req: Request): ProgramScope => ({ tenantId: req.tenantId!, prog
 const CONTROL_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const EVIDENCE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
+// #402: gcs_path is the server's absolute disk path: it never leaves the server
 function mapRowToEvidence(row: pg.QueryResultRow) {
   return {
     id: row.id,
@@ -56,7 +57,6 @@ function mapRowToEvidence(row: pg.QueryResultRow) {
     name: row.file_name,
     fileSize: typeof row.file_size === 'number' ? row.file_size : parseInt(row.file_size, 10) || 0,
     mimeType: row.mime_type || 'application/octet-stream',
-    gcsPath: row.gcs_path,
     fileHash: row.file_hash,
     syncStatus: row.sync_status || 'local_storage',
     description: row.description || '',
@@ -202,7 +202,6 @@ router.post('/upload-url', async (req: Request, res: Response): Promise<void> =>
     res.status(201).json({
       message: 'Evidence record created for local enclave storage',
       uploadUrl: signedUploadUrl,
-      gcsPath: storedStoragePath,
       storageProvider,
       evidenceId,
       evidence: savedRecord,
@@ -528,9 +527,9 @@ router.delete('/:evidenceId', async (req: Request, res: Response): Promise<void>
         [tenantId, req.programId!]
       );
       const stillUsed = new Set(remaining.rows.map((r) => r.gcs_path));
-      for (const gcsPath of paths) {
-        if (stillUsed.has(gcsPath)) continue;
-        const filePath = resolveTenantLocalPath(tenantId, gcsPath);
+      for (const storedPath of paths) {
+        if (stillUsed.has(storedPath)) continue;
+        const filePath = resolveTenantLocalPath(tenantId, storedPath);
         if (!filePath) continue;
         try {
           await fs.promises.unlink(filePath);

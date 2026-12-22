@@ -163,6 +163,9 @@ async function run() {
   await queryWithProgram(scopeOf(SRC), 'INSERT INTO evidence_metadata (id, tenant_id, control_id, file_name, file_size, mime_type, gcs_path, file_hash, sync_status, description, uploaded_by, uploaded_at, program_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), $12) RETURNING *', [VMROW, T, AC2, 'snapshot.json', 5, 'application/json', path.join(EVIDENCE_TEST_VAULT, 'tenants', T, 'vm', 'none.json'), sha256('x'), 'local_storage', 'vm desc', VM_SNAPSHOT_ACTOR, SRC]);
   const evidenceSrc = (await call('GET', '/evidence', owner, T, undefined, SRC)).body?.evidence as Json[];
   const e1src = evidenceSrc.find((e) => e.id === E1) as Json;
+  // #402: the list carries no stored path, so the paths are read from the rows (the source row is gone after the delete below)
+  const storedPathOf = async (program: string, id: string) => String((await queryWithProgram(scopeOf(program), 'SELECT * FROM evidence_metadata WHERE id = $1 AND tenant_id = $2 AND (program_id = $3 OR program_id IS NULL)', [id, T, program])).rows[0]?.gcs_path ?? '');
+  const e1srcPath = await storedPathOf(SRC, E1);
   assert(Boolean(E1) && Boolean(E2) && Boolean(e1src) && evidenceSrc.some((e) => e.syncStatus === 'inherited'), 'evidence: one file, one record without bytes, one vulnerability snapshot row, and inherited copies exist in the source');
   const mkTool = async (name: string) => (await call('POST', `/tenants/${T}/inventory/tools`, owner, T, { name })).body?.tool?.id as string;
   const T1 = await mkTool('Copy Tool One');
@@ -247,8 +250,10 @@ async function run() {
   console.log('\n--- Evidence, tools and documents ---');
   const evT = (await call('GET', '/evidence', owner, T, undefined, R3A)).body?.evidence as Json[];
   const copied = evT.find((e) => e.controlId === '03.01.01') as Json;
-  assert(evT.length === 1 && Boolean(copied) && copied.fileHash === e1src.fileHash && copied.fileHash === sha256(FILE_BYTES) && copied.gcsPath !== e1src.gcsPath && copied.id !== E1 && copied.syncStatus === 'local_storage' && String(copied.description).startsWith(`[Copied from Rev. 2 ${AC1_SHOWN}] `), 'the target holds one new evidence row: same hash, a different path, an id of its own (inherited, snapshot and missing-file rows were not copied)', evT);
-  assert(fs.existsSync(copied.gcsPath) && fs.readFileSync(copied.gcsPath, 'utf8') === FILE_BYTES && copied.gcsPath.startsWith(path.join(EVIDENCE_TEST_VAULT, 'tenants', T, 'controls', '03.01.01')), 'its bytes are a physical copy under the tenant vault, in the layout of an upload');
+  const copiedPath = await storedPathOf(R3A, String(copied?.id));
+  assert(copiedPath !== '' && e1srcPath !== '' && copiedPath !== e1srcPath && !('gcsPath' in copied) && !('gcsPath' in e1src), 'the stored paths of the copy and its source are different, and neither record in the list carries one (#402)', [copiedPath !== '', e1srcPath !== '']);
+  assert(evT.length === 1 && Boolean(copied) && copied.fileHash === e1src.fileHash && copied.fileHash === sha256(FILE_BYTES) && copied.id !== E1 && copied.syncStatus === 'local_storage' && String(copied.description).startsWith(`[Copied from Rev. 2 ${AC1_SHOWN}] `), 'the target holds one new evidence row: same hash, a different path, an id of its own (inherited, snapshot and missing-file rows were not copied)', evT);
+  assert(fs.existsSync(copiedPath) && fs.readFileSync(copiedPath, 'utf8') === FILE_BYTES && copiedPath.startsWith(path.join(EVIDENCE_TEST_VAULT, 'tenants', T, 'controls', '03.01.01')), 'its bytes are a physical copy under the tenant vault, in the layout of an upload');
   const del = await call('DELETE', `/evidence/${E1}`, owner, T, undefined, SRC);
   const dl = await call('GET', `/evidence/${copied.id}/file`, owner, T, undefined, R3A);
   assert(del.status === 200 && dl.status === 200 && dl.text === FILE_BYTES, 'deleting the source evidence leaves the target file downloadable');

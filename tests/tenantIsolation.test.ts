@@ -1,6 +1,7 @@
 import './testEnv';
 import app, { server } from '../server/index';
 import { firstProgram } from './programFixture';
+import { queryWithProgram } from '../server/db';
 import http from 'http';
 
 // Helper to make HTTP requests against local Express test instance
@@ -96,7 +97,7 @@ async function runTests() {
     const tokenA = generateMockJwt(tenantA, 'security@companya.mil');
     const tokenB = generateMockJwt(tenantB, 'audit@companyb.com');
     // a tenant starts with no program: the first one is its organization default
-    await firstProgram(tenantA);
+    const programA = await firstProgram(tenantA);
     await firstProgram(tenantB);
 
     // 2. Fetch Controls for Company A
@@ -184,7 +185,19 @@ async function runTests() {
     assert(uploadUrlRes.status === 201, 'Evidence upload URL generated (HTTP 201)');
     assert(Boolean(uploadUrlRes.body?.uploadUrl), 'Upload URL contains valid presigned endpoint');
     assert(
-      uploadUrlRes.body?.gcsPath?.replace(/\\/g, '/').includes(`tenants/${tenantA}/controls/AC.L1-3.1.1/`),
+      !Object.prototype.hasOwnProperty.call(uploadUrlRes.body ?? {}, 'gcsPath') && !Object.prototype.hasOwnProperty.call(uploadUrlRes.body?.evidence ?? {}, 'gcsPath'),
+      'The upload response carries no server storage path (#402)'
+    );
+    // The stored path is read from the row: no response carries it
+    const storedRow = (
+      await queryWithProgram(
+        { tenantId: tenantA, programId: programA.id },
+        'SELECT * FROM evidence_metadata WHERE id = $1 AND tenant_id = $2 AND (program_id = $3 OR program_id IS NULL)',
+        [uploadUrlRes.body?.evidenceId, tenantA, programA.id]
+      )
+    ).rows[0];
+    assert(
+      String(storedRow?.gcs_path).replace(/\\/g, '/').includes(`tenants/${tenantA}/controls/AC.L1-3.1.1/`),
       'Evidence path is partitioned strictly under Company A tenant folder'
     );
     assert(

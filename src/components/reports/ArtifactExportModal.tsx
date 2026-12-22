@@ -503,7 +503,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     setJsonExportError(null);
     setIsExportingJson(true);
     try {
-      await downloadJsonPackage(compiledDoc, state);
+      await downloadJsonPackage(compiledDoc, state, { serverBacked: Boolean(currentTenant.serverBacked) });
     } catch {
       // Fixed text only: the error is never shown or logged
       setJsonExportError('The JSON package could not be created, so nothing was downloaded. Try again; if it keeps failing, use Download Official Document or Print / Save PDF instead.');
