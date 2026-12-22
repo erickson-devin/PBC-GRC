@@ -1840,7 +1840,6 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           uploadedAt: new Date().toISOString(),
           description: `[Inherited from ${controlId}] ${description || `Audit evidence for ${controlId}`}`,
           hasBlob: true,
-          gcsPath: uploadResp.gcsPath,
           fileHash: storedHash,
           syncStatus: 'local_storage',
           uploadedBy: currentUser.name,

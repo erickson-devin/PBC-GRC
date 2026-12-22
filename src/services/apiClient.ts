@@ -13,7 +13,6 @@ const API_BASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VIT
 export interface UploadUrlResponse {
   message: string;
   uploadUrl: string;
-  gcsPath: string;
   evidenceId: string;
   evidence: EvidenceItem;
 }

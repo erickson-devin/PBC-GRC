@@ -515,6 +515,15 @@ async function runArtifactGeneratorTests() {
     assert(pkg.evidenceIndex.length === 1, 'Package contains evidence index with hashes');
     assert(pkg.evidenceIndex[0].fileHash === mockEvidence[0].fileHash, 'Evidence SHA-256 hash preserved');
 
+    // #402: a server-backed organization's package carries no stored path
+    const serverPkg = await generateMachineReadablePackage(sspDoc, mockAssessmentState, { serverBacked: true });
+    assert(serverPkg.evidenceIndex.length === mockEvidence.length && serverPkg.evidenceIndex.every(entry => !('gcsPath' in entry)) && serverPkg.evidenceIndex[0].id === mockEvidence[0].id && serverPkg.evidenceIndex[0].fileHash === mockEvidence[0].fileHash, 'P402-E1 a server-backed package lists every evidence item without a gcsPath key, keeping id and hash');
+    assert(pkg.evidenceIndex[0].gcsPath === mockEvidence[0].gcsPath, 'P402-E2 a package built without options (browser-only) still carries the vault key');
+    const diskPath = '/app/data/evidence/tenants/t1/controls/AC.L1-3.1.1/ev_1_a.pdf';
+    const pathState: AssessmentState = { ...mockAssessmentState, evidenceIndex: [{ ...mockEvidence[0], gcsPath: diskPath }] };
+    const pathPkg = await generateMachineReadablePackage(sspDoc, pathState, { serverBacked: true });
+    assert(!JSON.stringify(pathPkg).includes('/app/data/evidence') && pathPkg.integrityChecksum.length === 64, 'P402-E3 a stale disk path in the state never reaches a server-backed package, and the checksum is still a SHA-256');
+
     // Verify SHA-256 computation utility
     const testHash = await computeSha256('EVENT_HORIZON_GRC_AUDIT_PAYLOAD');
     assert(testHash.length === 64, `SHA-256 hex digest has exact 64 character length (found: ${testHash.length})`);

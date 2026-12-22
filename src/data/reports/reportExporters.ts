@@ -746,7 +746,8 @@ function canonicalJson(value: unknown): string {
  */
 export async function generateMachineReadablePackage(
   doc: CompiledDocument,
-  state: AssessmentState
+  state: AssessmentState,
+  options: { serverBacked?: boolean } = {}
 ): Promise<MachineReadablePackage> {
   const controlMap: MachineReadablePackage['controls'] = {};
 
@@ -770,7 +771,8 @@ export async function generateMachineReadablePackage(
     mimeType: e.mimeType,
     uploadedAt: e.uploadedAt,
     fileHash: e.fileHash,
-    gcsPath: e.gcsPath,
+    // #402: a server-backed organization's evidence carries no path (also strips one an older tab still holds); browser-only keeps its vault key
+    ...(options.serverBacked ? {} : { gcsPath: e.gcsPath }),
   }));
 
   const osEntries = osLifecyclePoamEntries(doc.metadata.osLifecyclePoam, doc.framework);
@@ -814,9 +816,10 @@ export async function generateMachineReadablePackage(
  */
 export async function downloadJsonPackage(
   doc: CompiledDocument,
-  state: AssessmentState
+  state: AssessmentState,
+  options: { serverBacked?: boolean } = {}
 ): Promise<void> {
-  const pkg = await generateMachineReadablePackage(doc, state);
+  const pkg = await generateMachineReadablePackage(doc, state, options);
   const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
   const safeName = (doc.metadata.systemName || 'compliance_package')
     .toLowerCase()
