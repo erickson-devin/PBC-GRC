@@ -29,6 +29,7 @@ import type { ControlPoamRecord } from '../../types/controlPoam';
 import { browserTenantOverlays } from '../browserOverlays';
 import { purgeTenantData, downloadCertificateOfDestruction } from './retentionPolicy';
 import { EvidenceVault } from '../../services/evidenceVault';
+import { recordedSha256 } from '../evidenceRecordView';
 
 export interface EnclaveHandoverPackage {
   schemaVersion: '2.0.0';
@@ -64,7 +65,8 @@ export interface EnclaveHandoverPackage {
     systemSecurityPlan: CompiledDocument;
     poamMatrix: POAMEntry[];
   };
-  evidenceIndex: EvidenceItem[];
+  /** fileHash: the SHA-256 recorded at upload, null when none was (#408). */
+  evidenceIndex: (Omit<EvidenceItem, 'fileHash'> & { fileHash: string | null })[];
   auditLedger: AuditLogEntry[];
   /** The Shared and Inherited objectives (#252) with their provider's name from the vendor register (null when none is chosen or the name is unknown). Own objectives are not listed. Absent when there are none. Inside the checksummed payload. */
   objectiveResponsibilities?: { objectiveId: string; controlId: string; responsibility: 'SHARED' | 'INHERITED'; provider: string | null }[];
@@ -255,7 +257,8 @@ export async function generateEnclaveHandoverPackage(
       systemSecurityPlan: sspDocument,
       poamMatrix,
     },
-    evidenceIndex: [...evidenceForPackage],
+    // #408: a placeholder is not a hash; the key is always present
+    evidenceIndex: evidenceForPackage.map((e) => ({ ...e, fileHash: recordedSha256(e.fileHash) })),
     auditLedger: ledger,
     ...(objectiveResponsibilities.length > 0 ? { objectiveResponsibilities } : {}),
     ...(program

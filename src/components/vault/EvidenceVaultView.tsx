@@ -24,9 +24,10 @@ import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 import { EvidenceItem } from '../../types/cmmc';
 import { EvidenceVault } from '../../services/evidenceVault';
 import { evidenceCoverage } from '../../data/evidenceCoverage';
-import { EVIDENCE_RECORD_TEXT, distinctEvidenceFiles, evidenceHashSummary, evidenceStorageBadge, evidenceStorageLine, evidenceUploadingText, inheritedCopyNote, isInheritedEvidenceCopy, recordedSha256, sourceEvidenceId } from '../../data/evidenceRecordView';
+import { EVIDENCE_RECORD_TEXT, distinctEvidenceFiles, evidenceHashSummary, evidenceStorageBadge, evidenceStorageLine, evidenceUploadFailedText, evidenceUploadingText, inheritedCopyNote, isInheritedEvidenceCopy, recordedSha256, sourceEvidenceId } from '../../data/evidenceRecordView';
 import { ApiClient } from '../../services/apiClient';
 import { ConfirmDeleteEvidenceDialog } from '../common/ConfirmDeleteEvidenceDialog';
+import { EvidenceFileCheck } from '../common/EvidenceFileCheck';
 import { ConfirmDiscardLocalCopyDialog } from './ConfirmDiscardLocalCopyDialog';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { useLocalEvidenceCopies } from '../../hooks/useLocalEvidenceCopies';
@@ -59,6 +60,8 @@ export const EvidenceVaultView: React.FC = () => {
   const [targetControlId, setTargetControlId] = useState<string>(() => frameworkControls[0]?.id || '');
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [hashMismatchScope, setHashMismatchScope] = useState<string | null>(null);
+  const [uploadFailure, setUploadFailure] = useState<{ scope: string; message: string } | null>(null);
+  const [downloadFailure, setDownloadFailure] = useState<{ id: string; message: string } | null>(null);
   const uploadScope = programScopeKey(currentTenant.id, activeProgram?.id);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
@@ -73,7 +76,7 @@ export const EvidenceVaultView: React.FC = () => {
   const programLabel = activeProgram?.name ?? 'the default program';
 
   // A tenant or program switch closes a pending confirmation: it named another boundary's file
-  useEffect(() => { setPendingDelete(null); setPendingDiscard(null); setLocalMessage(null); }, [currentTenant.id, activeProgram?.id]);
+  useEffect(() => { setPendingDelete(null); setPendingDiscard(null); setLocalMessage(null); setDownloadFailure(null); }, [currentTenant.id, activeProgram?.id]);
 
   const handleUploadLocal = async (copy: LocalEvidenceCopy, controlId: string) => {
     setLocalMessage(null);
@@ -141,7 +144,7 @@ export const EvidenceVaultView: React.FC = () => {
         const matchesName = item.name.toLowerCase().includes(q);
         const matchesCtrl = item.controlId.toLowerCase().includes(q) || cmmcDisplayId(item.controlId, activeFramework).toLowerCase().includes(q);
         const matchesDesc = (item.description || '').toLowerCase().includes(q);
-        const matchesHash = (item.fileHash || '').toLowerCase().includes(q);
+        const matchesHash = (recordedSha256(item.fileHash) ?? '').toLowerCase().includes(q);
         if (!matchesName && !matchesCtrl && !matchesDesc && !matchesHash) {
           return false;
         }
@@ -151,44 +154,44 @@ export const EvidenceVaultView: React.FC = () => {
   }, [state.evidenceIndex, selectedDomain, searchQuery]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!canEdit) {
-      alert('Read-Only access: You do not have permission to upload evidence.');
-      return;
-    }
-
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    if (!canEdit) return; // the uploader is not rendered for a read-only role; the panel in its place says why
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
 
     setIsUploading(true);
     setHashMismatchScope(null);
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const uploaded = await uploadEvidence(targetControlId, files[i]);
+    setUploadFailure(null);
+    // One file failing does not stop the others; the notice counts the failures and never names a file
+    let failed = 0;
+    for (const file of files) {
+      try {
+        const uploaded = await uploadEvidence(targetControlId, file);
         if (uploaded.hashMismatch === true) setHashMismatchScope(uploadScope);
+      } catch {
+        failed++;
       }
-    } catch (err) {
-      console.error('Upload failed:', err);
-      alert('Failed to upload evidence file.');
-    } finally {
-      setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
+    const message = evidenceUploadFailedText(failed, files.length);
+    if (message) setUploadFailure({ scope: uploadScope, message });
+    setIsUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleDownloadFile = async (item: EvidenceItem) => {
+    setDownloadFailure(null);
     let blob: Blob;
     if (currentTenant.serverBacked) {
       // The server is the only home of this file; an inherited row downloads the file it was inherited from
       try {
         blob = (await ApiClient.getEvidenceFileBlob(currentTenant.id, sourceEvidenceId(item.id), activeProgram?.id ?? null)).blob;
       } catch {
-        alert('This file could not be loaded from the server.');
+        setDownloadFailure({ id: item.id, message: EVIDENCE_RECORD_TEXT.downloadFailed });
         return;
       }
     } else {
       const fileData = await EvidenceVault.getFile(currentTenant.id, item.id);
       if (!fileData) {
-        alert('This evidence file does not have local binary storage attached (metadata reference only).');
+        setDownloadFailure({ id: item.id, message: EVIDENCE_RECORD_TEXT.downloadNotInBrowser });
         return;
       }
       blob = fileData.blob;
@@ -377,6 +380,7 @@ export const EvidenceVaultView: React.FC = () => {
               <span>{isUploading ? evidenceUploadingText(Boolean(currentTenant.serverBacked)) : 'Choose Files to Upload'}</span>
             </button>
           </div>
+          <ErrorNotice message={uploadFailure?.scope === uploadScope ? uploadFailure.message : null} />
           <ErrorNotice tone="warning" message={hashMismatchScope === uploadScope ? EVIDENCE_RECORD_TEXT.hashMismatch : null} />
         </div>
       ) : (
@@ -474,6 +478,7 @@ export const EvidenceVaultView: React.FC = () => {
                             {isInheritedEvidenceCopy(item.id) && (
                               <p className="text-xs text-slate-400">{inheritedCopyNote(copyOf ? cmmcDisplayId(copyOf.controlId, activeFramework) : null)}</p>
                             )}
+                            <ErrorNotice message={downloadFailure?.id === item.id ? downloadFailure.message : null} className="mt-2 max-w-xs" />
                           </div>
                         </div>
                       </td>
@@ -500,7 +505,7 @@ export const EvidenceVaultView: React.FC = () => {
                         )}
                       </td>
 
-                      {/* SHA-256 recorded at upload (never re-checked here) */}
+                      {/* SHA-256 recorded at upload; the file is compared with it only on request */}
                       <td className="py-3 px-4 font-mono text-xs">
                         {recordedSha256(item.fileHash) ? (
                           <div className="flex items-center gap-2">
@@ -519,6 +524,7 @@ export const EvidenceVaultView: React.FC = () => {
                         ) : (
                           <span className="text-slate-400">{EVIDENCE_RECORD_TEXT.notRecorded}</span>
                         )}
+                        <EvidenceFileCheck item={item} className="mt-1.5 max-w-[18rem]" />
                       </td>
 
                       {/* Size */}

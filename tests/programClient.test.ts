@@ -824,6 +824,23 @@ async function headers() {
       delErr = e as { status?: number; message?: string };
     }
     assert(delErr?.status === 409 && delErr.message === 'This program is archived', 'H16b a 409 rejects with its status and the server message', delErr);
+    stub(200, { result: 'match', checkedAt: 'x', fileName: 'f' });
+    const checked = await ApiClient.checkEvidenceFile('t1', 'ev 1', 'p1');
+    assert(
+      calls[0].url === '/api/v1/evidence/ev%201/check' && calls[0].init.method === 'POST' && headerOf(calls[0], 'x-program-id') === 'p1' && headerOf(calls[0], 'x-tenant-id') === 't1'
+        && JSON.stringify(checked) === '{"result":"match","checkedAt":"x"}',
+      'H17 checkEvidenceFile is POST /check on the encoded id with both headers and returns the result and time only',
+      { url: calls[0].url, checked }
+    );
+    stub(200, { result: 'other', checkedAt: 'x' });
+    const badResult = await ApiClient.checkEvidenceFile('t1', 'ev1', 'p1');
+    stub(200, { result: 'match' });
+    const noTime = await ApiClient.checkEvidenceFile('t1', 'ev1', 'p1');
+    assert(badResult === null && noTime === null, 'H17a an unknown result or a missing time is no answer', [badResult, noTime]);
+    for (const status of [404, 409, 500]) {
+      stub(status, { error: 'x' });
+      assert((await ApiClient.checkEvidenceFile('t1', 'ev1', 'p1')) === null, `H17b a ${status} is null, without a throw`);
+    }
     // B2: the programs routes send { error, code }; the ApiError carries the code as its reason
     stub(400, { error: 'Unknown scoping key', code: 'invalid_scoping' });
     let scopeErr: { status?: number; reason?: string } | null = null;
@@ -1133,7 +1150,7 @@ async function main() {
   console.log('\n--- Static checks ---');
   const root = process.cwd();
   const api = fs.readFileSync(path.join(root, 'src/services/apiClient.ts'), 'utf8').replace(/\r\n/g, '\n');
-  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getProgramHistory', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives','getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument','getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'getReviewQueue', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions', 'listResponsibilityImports', 'createResponsibilityImport', 'getResponsibilityImport', 'acceptResponsibilitySuggestion', 'rejectResponsibilitySuggestion', 'deleteResponsibilityImport', 'listSspVersions', 'createSspVersion', 'approveSspVersion', 'deleteSspVersion', 'listSprsSubmissions', 'createSprsSubmission', 'voidSprsSubmission'];
+  const scoped = ['getControls', 'updateControl', 'getEvidence', 'requestUploadUrl', 'uploadEvidenceFile', 'sspCapabilities', 'sspListJobs', 'sspUpload', 'sspGetStaged', 'sspGetJob', 'sspReview', 'sspCommit', 'sspCancel', 'sspDelete', 'sspDownloadUrl', 'getSspMetadata', 'putSspMetadata', 'getSspProfile', 'putSspProfile', 'getSspReviews', 'postSspReview', 'listControlPoam', 'updateControlPoam', 'getControlPoamEvents', 'getDeviceLifecycle', 'putUnmanagedDeviceCount', 'getProgramHistory', 'stageEolDrafts', 'acceptEolDraft', 'dismissEolDraft', 'getObjectives', 'putObjective', 'putObjectivesBulk', 'importObjectives','getCatalogUpdateChanges', 'getEvidenceFileBlob', 'verifyEvidenceIntegrity', 'checkEvidenceFile', 'deleteEvidence', 'getConfigSuggestions', 'getVmPoam', 'updateVmPoamItem', 'getVmPoamItemEvents', 'getVmPoamItem', 'getProgramObservedHosts', 'listProgramObservedSoftware', 'getProgramInventory', 'patchProgramTools', 'putToolControls', 'getDataInventory', 'putDataInventory', 'linkVendorDocument', 'unlinkVendorDocument','getProgramDocuments', 'patchProgramDocuments', 'putDocumentControls', 'linkDocumentAttachment', 'setDocumentAttachmentPrimary', 'unlinkDocumentAttachment', 'putDocumentExpectation', 'getProgramSummary', 'getReviewQueue', 'listAssignments', 'putAssignments', 'listMyAssignments', 'searchProgram', 'previewFrameworkCopy', 'commitFrameworkCopy', 'getFrameworkCopyRuns', 'getFrameworkCopySuggestions', 'listResponsibilityImports', 'createResponsibilityImport', 'getResponsibilityImport', 'acceptResponsibilitySuggestion', 'rejectResponsibilitySuggestion', 'deleteResponsibilityImport', 'listSspVersions', 'createSspVersion', 'approveSspVersion', 'deleteSspVersion', 'listSprsSubmissions', 'createSprsSubmission', 'voidSprsSubmission'];
   const methods: { name: string; params: string; body: string }[] = [];
   const re = /^ {2}(?:async )?(\w+)\(([\s\S]*?)\)\s*:\s*[A-Za-z]/gm;
   let m: RegExpExecArray | null;

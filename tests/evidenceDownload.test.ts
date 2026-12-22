@@ -334,6 +334,84 @@ async function run() {
   const x12list = await listOf();
   assert(x12.status === 409 && x12.body?.code === 'evidence_system_managed' && x12list.some((e) => e.id === E5), 'X12 VM snapshot evidence -> 409 evidence_system_managed and the row stays', [x12.status, x12.body]);
 
+  console.log('\n--- K387: "Check file now" ---');
+  const assessor = person('u_ed_assessor');
+  await call('POST', `/tenants/${T}/members`, owner, T, { userId: 'u_ed_assessor', email: 'u_ed_assessor@test.mil', role: 'ASSESSOR' });
+  const upK = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'check-secret.txt', fileSize: 11, mimeType: 'text/plain', fileHash: sha256('check-bytes') });
+  const EC = upK.body?.evidenceId as string;
+  const putK = await call('PUT', `/evidence/upload-local/${EC}`, owner, T, undefined, 'check-bytes');
+  const checksIn = (r: { body: Json | null }) => ((r.body?.events ?? []) as Json[]).filter((e) => e.kind === 'evidence_file_checked');
+  const checkCount = async () => checksIn(await historyOf()).length;
+  assert(upK.status === 201 && putK.status === 200 && (await checkCount()) === 0, 'K387-0 a file to check is uploaded and no check is recorded yet', [upK.status, putK.status]);
+
+  const kLogged: string[] = [];
+  const kConsole = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+  const checkOf = async (id: string, token: string | null, program?: string) => {
+    try {
+      for (const k of ['log', 'info', 'warn', 'error'] as const) console[k] = (...args: unknown[]) => void kLogged.push(args.map(String).join(' '));
+      return await call('POST', `/evidence/${id}/check`, token, T, undefined, undefined, program);
+    } finally {
+      Object.assign(console, kConsole);
+    }
+  };
+  const gave = (r: Awaited<ReturnType<typeof call>>, result: string) => r.status === 200 && r.body?.result === result;
+
+  const k1 = await checkOf(EC, owner);
+  assert(
+    gave(k1, 'match') && JSON.stringify(Object.keys(k1.body ?? {}).sort()) === '["checkedAt","result"]' && !Number.isNaN(Date.parse(k1.body?.checkedAt)) && k1.headers.get('cache-control') === 'no-store',
+    'K387-1 the owner: 200 match with the result and the time only, no-store',
+    [k1.status, k1.body]
+  );
+  const k2v = await checkOf(EC, viewer);
+  const k2a = await checkOf(EC, assessor);
+  const k2up = await call('POST', '/evidence/upload-url', viewer, T, { controlId: AC1, fileName: 'no.txt', fileHash: sha256('no') });
+  assert(gave(k2v, 'match') && gave(k2a, 'match') && k2up.status === 403, 'K387-2 a VIEWER and an ASSESSOR may check, and a VIEWER still cannot upload', [k2v.status, k2a.status, k2up.status]);
+  const before3 = await checkCount();
+  const k3 = await call('GET', `/evidence/${EC}/verify-integrity`, owner, T);
+  assert(k3.status === 200 && (await checkCount()) === before3, 'K387-3 verify-integrity records no check', [k3.status, before3]);
+  fs.writeFileSync(pathOf(EC, 'check-secret.txt'), 'changed');
+  const k4 = await checkOf(EC, owner);
+  assert(gave(k4, 'mismatch'), 'K387-4 a changed file -> mismatch', [k4.status, k4.body]);
+  fs.unlinkSync(pathOf(EC, 'check-secret.txt'));
+  const k5 = await checkOf(EC, owner);
+  assert(gave(k5, 'missing'), 'K387-5 a file that is gone -> 200 missing', [k5.status, k5.body]);
+  const noHashPath = pathOf('ev_no_hash_row', 'nohash-secret.txt');
+  fs.writeFileSync(noHashPath, 'nohash');
+  await queryWithProgram({ tenantId: T, programId: defaultProgram }, insertRow, ['ev_no_hash_row', T, AC1, 'nohash-secret.txt', 6, 'text/plain', noHashPath, 'sha256-unavailable', 'local_storage', 'no recorded hash', 'Assessor', defaultProgram]);
+  const k6 = await checkOf('ev_no_hash_row', owner);
+  assert(gave(k6, 'no_hash'), 'K387-6 no recorded SHA-256 -> no_hash', [k6.status, k6.body]);
+  const k7 = await checkOf(String(copies9[0]?.id), owner);
+  const k7events = checksIn(await historyOf());
+  assert(gave(k7, 'match') && k7events.some((e) => e.subjectId === copies9[0]?.controlId), 'K387-7 an inherited copy can be checked and the event names its control', [k7.status, k7.body]);
+  const before8 = await checkCount();
+  const k8unknown = await checkOf('ev_0_zzzzz', owner);
+  const k8program = await checkOf(EC, owner, P);
+  const k8anon = await checkOf(EC, null);
+  assert(k8unknown.status === 404 && k8program.status === 404 && k8anon.status === 401 && (await checkCount()) === before8, 'K387-8 an unknown id and another program are 404, no token is 401, and none adds an event', [k8unknown.status, k8program.status, k8anon.status]);
+  await call('POST', `/tenants/${T}/programs/${P}/archive`, owner, T);
+  const k9 = await checkOf(EC, owner, P);
+  const k9un = await call('POST', `/tenants/${T}/programs/${P}/unarchive`, owner, T);
+  assert(k9.status === 409 && k9.body?.code === 'program_archived' && k9un.status === 200, 'K387-9 an archived program refuses the check -> 409 program_archived', [k9.status, k9.body, k9un.status]);
+  const kHistory = await historyOf();
+  const kEvents = checksIn(kHistory);
+  assert(
+    kEvents.length === 7 && kEvents.every((e) => e.subjectType === 'control' && JSON.stringify(Object.keys(e.facts)) === '["result"]') && kEvents.some((e) => e.actor === 'u_ed_viewer') && kEvents.some((e) => e.actor === 'u_ed_assessor'),
+    'K387-10 seven checks are in the history: the control, the result only, and who checked',
+    kEvents
+  );
+  const kRaw = await call('GET', '/program-inventory/events', owner, T);
+  const kSecrets = ['check-secret', 'nohash-secret', EC, sha256('check-bytes'), sha256('changed')];
+  assert(
+    kRaw.status === 200 && kSecrets.every((s) => !kHistory.text.includes(s) && !kRaw.text.includes(s) && !kLogged.some((line) => line.includes(s))),
+    'K387-11 neither history response nor a log line holds a file name, the evidence id or a hash',
+    [kRaw.status, kLogged]
+  );
+  assert(
+    evidenceSrc.indexOf("router.post('/:evidenceId/check'") >= 0 && evidenceSrc.indexOf("router.post('/:evidenceId/check'") < evidenceSrc.indexOf('router.use(requireWriteRole)') &&
+      /'evidence_file_checked'[\s\S]{0,200}\.catch\(/.test(evidenceSrc) && evidenceSrc.split("'evidence_file_checked'").length === 2,
+    'K387-12 source: the check is registered above the write guard, written once, and a failed history write does not fail it'
+  );
+
   console.log('\n--- P400: no response carries the server storage path ---');
   // Storage-info is left out: it shows the root to a platform administrator by design.
   const listNow = await call('GET', '/evidence', owner, T);
@@ -346,6 +424,7 @@ async function run() {
     ['delete in another program', x9], ['delete archived', x10], ['delete after unarchive', x10b], ['delete shared file', x11], ['delete last shared row', x11b], ['delete system managed', x12],
     ['upload-url', up], ['upload-url (no bytes)', up2], ['upload-url (placeholder hash)', up9], ['upload-url (orphan)', up10], ['upload-url (program)', up3], ['upload-url (shared)', up4],
     ['list', list], ['list (after copies)', listAfter], ['list (now)', listNow], ['list (program)', listInP], ['single record', oneOriginal], ['single record (inherited copy)', oneCopy],
+    ['check', k1], ['check as a VIEWER', k2v], ['check as an ASSESSOR', k2a], ['check mismatch', k4], ['check missing', k5], ['check no hash', k6], ['check a copy', k7], ['check unknown id', k8unknown], ['check in another program', k8program], ['check without a token', k8anon], ['check archived', k9],
   ];
   const leaking = noVault.filter(([, r]) => vaultInBody(r.body)).map(([name]) => name);
   assert(leaking.length === 0, 'P400-2 no upload, verify-integrity, delete or error response holds the vault path', leaking);

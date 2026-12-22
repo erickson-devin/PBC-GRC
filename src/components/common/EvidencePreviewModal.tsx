@@ -11,6 +11,7 @@ import {
 import { useAssessment } from '../../context/AssessmentContext';
 import { useTenant } from '../../context/TenantContext';
 import { ErrorBoundary } from './ErrorBoundary';
+import { EvidenceFileCheck } from './EvidenceFileCheck';
 import { EvidenceVault } from '../../services/evidenceVault';
 import { ApiClient } from '../../services/apiClient';
 import { previewKind, PreviewKind } from '../../services/evidenceBlobScrub';
@@ -177,25 +178,26 @@ const EvidencePreviewModalContent: React.FC = () => {
         </div>
 
         {/* SHA-256 recorded at upload */}
-        {recordedSha256(previewEvidence.fileHash) && (
-          <div className="px-6 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="flex items-center gap-1.5 font-mono text-xs text-slate-300 bg-slate-900 px-2 py-0.5 rounded-lg border border-slate-800">
-                <span>{EVIDENCE_RECORD_TEXT.recordedPrefix} {recordedSha256(previewEvidence.fileHash)!.substring(0, 12)}…</span>
-                <button
-                  type="button"
-                  onClick={handleCopyHash}
-                  title={EVIDENCE_RECORD_TEXT.copyHash}
-                  aria-label={EVIDENCE_RECORD_TEXT.copyHash}
-                  className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
-                >
-                  {copiedHash ? <Check className="w-3 h-3 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
-                </button>
-                <span role="status" aria-live="polite" className={copyFailed ? 'text-xs text-amber-300' : 'sr-only'}>{copyFailed ? COPY_FAILED_MESSAGE : ''}</span>
-              </div>
+        <div className="px-6 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+          {recordedSha256(previewEvidence.fileHash) ? (
+            <div className="flex items-center gap-1.5 font-mono text-xs text-slate-300 bg-slate-900 px-2 py-0.5 rounded-lg border border-slate-800">
+              <span>{EVIDENCE_RECORD_TEXT.recordedPrefix} {recordedSha256(previewEvidence.fileHash)!.substring(0, 12)}…</span>
+              <button
+                type="button"
+                onClick={handleCopyHash}
+                title={EVIDENCE_RECORD_TEXT.copyHash}
+                aria-label={EVIDENCE_RECORD_TEXT.copyHash}
+                className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+              >
+                {copiedHash ? <Check className="w-3 h-3 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
+              </button>
+              <span role="status" aria-live="polite" className={copyFailed ? 'text-xs text-amber-300' : 'sr-only'}>{copyFailed ? COPY_FAILED_MESSAGE : ''}</span>
             </div>
-          </div>
-        )}
+          ) : (
+            <span className="text-slate-400">{EVIDENCE_RECORD_TEXT.noHash}</span>
+          )}
+          <EvidenceFileCheck item={previewEvidence} />
+        </div>
 
         {/* Preview Content */}
         <div className="p-6 overflow-y-auto flex-1 flex items-center justify-center bg-slate-950 min-h-[300px]">

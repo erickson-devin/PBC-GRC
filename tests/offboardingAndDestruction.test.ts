@@ -181,6 +181,17 @@ async function runTests() {
       withoutList.evidenceIndex.length === 0 && withoutList.complianceSummary.evidenceItemsCount === 0,
       'OB-E2: a server tenant without a passed list gets none of the cached items'
     );
+    // #408: a placeholder is not a hash, so the package carries null
+    const hashes = ['sha256-unavailable', 'sha256_18c2f_ab12cd34', undefined, 'a'.repeat(64)];
+    const hashItems = hashes.map((fileHash, i) => ({ id: `ev-hash-${i}`, tenantId: srvTenant.id, controlId: 'AC.L1-3.1.1', name: `h${i}.pdf`, fileHash }) as any);
+    const hashPkg = await generateEnclaveHandoverPackage(srvTenant.id, srvTenant, undefined, undefined, hashItems, { download: false });
+    assert(
+      JSON.stringify(hashPkg.evidenceIndex.map((e) => e.fileHash)) === JSON.stringify([null, null, null, 'a'.repeat(64)]) && !JSON.stringify(hashPkg).includes('sha256-unavailable') && !JSON.stringify(hashPkg).includes('sha256_18c2f_ab12cd34'),
+      'OB-E4: the package evidence index holds a SHA-256 or null, never a placeholder'
+    );
+    const { integrityChecksum, ...hashRest } = hashPkg;
+    assert((await computeSha256(canonicalJson(hashRest))) === integrityChecksum, 'OB-E5: the checksum covers the package as exported');
+    assert(JSON.stringify(hashItems.map((e) => e.fileHash)) === JSON.stringify(hashes), 'OB-E6: the items passed in keep their hashes');
     const dashSrc = readFileSync(join(process.cwd(), 'src/components/admin/SuperAdminDashboard.tsx'), 'utf8').replace(/\r\n/g, '\n');
     assert(
       /ApiClient\.getEvidence\(\s*\w+,\s*\w+\)/.test(dashSrc) && /getControls\(\s*\w+,\s*undefined,\s*\w+\)/.test(dashSrc) && dashSrc.includes('generateEnclaveHandoverPackage(tenant.id, tenant, assets, undefined, undefined, { overlays: readBrowserOverlayFilters(tenant.id) })'),

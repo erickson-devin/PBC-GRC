@@ -68,6 +68,7 @@ const KINDS: ProgramHistoryRow[] = [
   mk('program_inventory', 'sprs_goal_changed', { oldGoal: null, newGoal: 88 }),
   mk('program_inventory', 'ssp_report_options_changed', { offBefore: 0, offAfter: 2 }),
   mk('program_inventory', 'evidence_hash_mismatch', {}, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
+  mk('program_inventory', 'evidence_file_checked', { result: 'match' }, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
   mk('control_poam', 'entry_changed', { controlStatus: 'PARTIALLY_IMPLEMENTED', ownerChanged: true, milestonesChanged: true, milestoneCount: 2, milestonesCompleted: 1 }, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
   mk('vm_poam', 'item_changed', { source: 'human', oldStatus: 'OPEN', newStatus: 'IN_PROGRESS', ownerChanged: true }, { subjectType: 'poam_item', subjectId: 'i1' }),
   mk('register', 'created', {}, { subjectType: 'tool', subjectId: 't1' }),
@@ -99,6 +100,20 @@ assert(byKind('program_inventory', 'sprs_goal_changed').what === 'SPRS goal: Non
 
 const mismatch = byKind('program_inventory', 'evidence_hash_mismatch');
 assert(mismatch.what === "Evidence upload: the server's SHA-256 differed from the browser's. The server's value is recorded." && mismatch.subject === cmmcDisplayId('AC.L2-3.1.1', 'CMMC_L2') && mismatch.subjectMono === true, 'V1k evidence_hash_mismatch text, with the control as its subject', mismatch);
+
+const checkRow = KINDS.find((r) => r.kind === 'evidence_file_checked')!;
+const checkTexts = ['match', 'mismatch', 'missing', 'no_hash', 'other'].map((result) => view({ ...checkRow, facts: { result } }).what);
+assert(
+  JSON.stringify(checkTexts) === JSON.stringify([
+    'Evidence file check: the file matches its recorded SHA-256.',
+    'Evidence file check: the file does not match its recorded SHA-256.',
+    'Evidence file check: the file was not found on the server.',
+    'Evidence file check: no SHA-256 is recorded, so nothing was compared.',
+    'Evidence file check: the result was not recorded.',
+  ]) && checkTexts.every((t) => !/verified/i.test(t)),
+  'V1l evidence_file_checked text per result, an unknown result says it was not recorded',
+  checkTexts
+);
 
 const odd = [
   view(mk('nope', 'zzz', {})),

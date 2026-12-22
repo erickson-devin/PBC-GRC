@@ -4,7 +4,7 @@
  * result ever carries a file name.
  */
 import { decideBlobAction, VerifyResult } from './evidenceBlobScrub';
-import { isInheritedEvidenceCopy, sourceEvidenceId } from '../data/evidenceRecordView';
+import { NO_SHA256, isInheritedEvidenceCopy, sourceEvidenceId } from '../data/evidenceRecordView';
 
 const STORE_PREFIX = 'pbc_evidence_';
 
@@ -171,7 +171,7 @@ export async function moveLocalEvidenceCopy(deps: MoveDeps, input: MoveInput): P
         fileName,
         fileSize: data.byteLength,
         mimeType,
-        fileHash: h ?? 'sha256-unavailable',
+        fileHash: h ?? NO_SHA256,
         description: input.description || `Audit evidence for control ${input.controlId}`,
       });
       uploadUrl = resp.uploadUrl;

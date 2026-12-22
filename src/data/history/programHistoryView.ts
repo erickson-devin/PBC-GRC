@@ -39,7 +39,7 @@ export const PROGRAM_HISTORY_COPY = {
   errorNotFound: 'This program could not be found. It may have been deleted: choose another program from the program menu in the header.',
   noProgram: 'No program is open, so there is no program history to show. Open or create a program from the program menu in the header.',
   browserOnly: 'Program history is kept on the server, so it needs a server-backed organization. This organization is stored only in this browser.',
-  emptyHelp: 'Saved changes to boundary tools, the data inventory, program documents, evidence hash mismatches, assignments, the device lifecycle, POA&M entries and the registers appear here.',
+  emptyHelp: 'Saved changes to boundary tools, the data inventory, program documents, evidence hash mismatches and file checks, assignments, the device lifecycle, POA&M entries and the registers appear here.',
   cols: ['When (UTC)', 'Who', 'Area', 'What', 'Subject'],
   noSubjectProgram: 'Whole program',
   noSubjectOrg: 'Whole organization',
@@ -152,6 +152,12 @@ const words = (token: string): string => token.replace(/([a-z0-9])([A-Z])/g, '$1
 const addedRemoved = (f: Facts): string => `${num(f, 'addedCount') ?? 0} added, ${num(f, 'removedCount') ?? 0} removed`;
 
 const DOC_STATUS_LABEL: Readonly<Record<string, string>> = { DRAFT: 'Draft', APPROVED: 'Approved', RETIRED: 'Retired' };
+const FILE_CHECK_WHAT: Readonly<Record<string, string>> = {
+  match: 'Evidence file check: the file matches its recorded SHA-256.',
+  mismatch: 'Evidence file check: the file does not match its recorded SHA-256.',
+  missing: 'Evidence file check: the file was not found on the server.',
+  no_hash: 'Evidence file check: no SHA-256 is recorded, so nothing was compared.',
+};
 const DUTY_LABEL: Readonly<Record<string, string>> = { OWNER: 'Owner', REVIEWER: 'Reviewer' };
 const REGISTER_NOUN: Readonly<Record<string, string>> = { tool: 'Tool', vendor: 'Vendor', document: 'Document', team: 'Team' };
 
@@ -223,6 +229,7 @@ function programInventoryWhat(kind: string, f: Facts): string | null {
     case 'sprs_goal_changed': return `SPRS goal: ${num(f, 'oldGoal') ?? 'None'} to ${num(f, 'newGoal') ?? 'None'}`;
     case 'ssp_report_options_changed': return 'SSP report options changed';
     case 'evidence_hash_mismatch': return "Evidence upload: the server's SHA-256 differed from the browser's. The server's value is recorded.";
+    case 'evidence_file_checked': return FILE_CHECK_WHAT[str(f, 'result') ?? ''] ?? 'Evidence file check: the result was not recorded.';
     default: return null;
   }
 }
