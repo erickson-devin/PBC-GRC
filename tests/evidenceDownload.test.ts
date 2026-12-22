@@ -209,8 +209,9 @@ async function run() {
 
   console.log('\n--- X: DELETE /evidence/:id ---');
   const listOf = async (program?: string) => (((await call('GET', '/evidence', owner, T, undefined, undefined, program)).body?.evidence ?? []) as Json[]);
-  const pathOf = async (id: string, program?: string) => String((await listOf(program)).find((e) => e.id === id)?.gcsPath ?? '');
-  const gcsE = await pathOf(E);
+  // The list no longer carries the stored path (#402): it is derived from the upload layout the D55-2 pin checks
+  const pathOf = (id: string, fileName: string) => path.resolve(EVIDENCE_TEST_VAULT, 'tenants', T, 'controls', AC1, `${id}_${fileName}`);
+  const gcsE = pathOf(E, 'hello.txt');
   assert(gcsE !== '' && fs.existsSync(gcsE), 'X0 the uploaded file is on disk before the deletes', gcsE === '' ? 'no path' : fs.existsSync(gcsE));
 
   const x1 = await call('DELETE', `/evidence/${E}`, viewer, T);
@@ -259,7 +260,7 @@ async function run() {
   const up3 = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'program.txt', fileSize: 7, mimeType: 'text/plain', fileHash: sha256('program') }, undefined, P);
   const E3 = up3.body?.evidenceId as string;
   const put3 = await call('PUT', `/evidence/upload-local/${E3}`, owner, T, undefined, 'program', P);
-  const gcs3 = await pathOf(E3, P);
+  const gcs3 = pathOf(E3, 'program.txt');
   assert(up3.status === 201 && put3.status === 200 && gcs3 !== '' && fs.existsSync(gcs3), 'X9 evidence uploaded under the program', [up3.status, put3.status]);
   const x9 = await call('DELETE', `/evidence/${E3}`, owner, T);
   assert(x9.status === 404 && fs.existsSync(gcs3), 'X9 deleting it in the default program (no x-program-id) -> 404 and the file stays', [x9.status, fs.existsSync(gcs3)]);
@@ -276,7 +277,7 @@ async function run() {
   const up4 = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'shared.txt', fileSize: 6, mimeType: 'text/plain', fileHash: sha256('shared') });
   const E4 = up4.body?.evidenceId as string;
   await call('PUT', `/evidence/upload-local/${E4}`, owner, T, undefined, 'shared');
-  const gcs4 = await pathOf(E4);
+  const gcs4 = pathOf(E4, 'shared.txt');
   const insertRow = `
     INSERT INTO evidence_metadata (
       id, tenant_id, control_id, file_name, file_size, mime_type,
@@ -300,15 +301,43 @@ async function run() {
   assert(x12.status === 409 && x12.body?.code === 'evidence_system_managed' && x12list.some((e) => e.id === E5), 'X12 VM snapshot evidence -> 409 evidence_system_managed and the row stays', [x12.status, x12.body]);
 
   console.log('\n--- P400: no response carries the server storage path ---');
-  // The list, single-record, upload-url and storage-info responses are left out: they still carry gcsPath (and storage-info the root, to a platform administrator) by design.
+  // Storage-info is left out: it shows the root to a platform administrator by design.
+  const listNow = await call('GET', '/evidence', owner, T);
+  const listInP = await call('GET', '/evidence', owner, T, undefined, undefined, P);
+  const oneOriginal = await call('GET', `/evidence/${E9}`, owner, T);
+  const oneCopy = await call('GET', `/evidence/${copies9[0]?.id}`, owner, T);
   const noVault: [string, { body: unknown }][] = [
     ['put', put], ['put9', put9], ['put3', put3], ['verify-integrity', ver], ['verify-integrity (no bytes)', ver2], ['verify-integrity (placeholder upload)', ver9], ['verify-integrity (copy)', verCopy],
     ['delete (orphan)', del10], ['delete as a VIEWER', x1], ['delete without a token', x2], ['delete bad id', x3], ['delete unknown id', x4], ['delete base record', x6], ['delete again', x7], ['delete no bytes', x8],
     ['delete in another program', x9], ['delete archived', x10], ['delete after unarchive', x10b], ['delete shared file', x11], ['delete last shared row', x11b], ['delete system managed', x12],
+    ['upload-url', up], ['upload-url (no bytes)', up2], ['upload-url (placeholder hash)', up9], ['upload-url (orphan)', up10], ['upload-url (program)', up3], ['upload-url (shared)', up4],
+    ['list', list], ['list (after copies)', listAfter], ['list (now)', listNow], ['list (program)', listInP], ['single record', oneOriginal], ['single record (inherited copy)', oneCopy],
   ];
   const leaking = noVault.filter(([, r]) => vaultInBody(r.body)).map(([name]) => name);
   assert(leaking.length === 0, 'P400-2 no upload, verify-integrity, delete or error response holds the vault path', leaking);
   assert(!/\bstoragePath\b/.test(evidenceSrc), 'P400-3 source: the evidence route never mentions storagePath');
+
+  console.log('\n--- P402: no evidence response carries gcsPath ---');
+  const hasOwn = (o: unknown, k: string) => Object.prototype.hasOwnProperty.call(o ?? {}, k);
+  const uploads = [up, up2, up9, up10, up3, up4];
+  assert(
+    uploads.every((r) => r.status === 201 && !hasOwn(r.body, 'gcsPath') && !hasOwn(r.body?.evidence, 'gcsPath') && !vaultInBody(r.body)),
+    'P402-1 no upload-url response has gcsPath (top level or in evidence) or the vault path (#402)',
+    uploads.map((r) => [r.status, hasOwn(r.body, 'gcsPath'), hasOwn(r.body?.evidence, 'gcsPath')])
+  );
+  const lists = [list, listAfter, listNow, listInP];
+  const items = lists.flatMap((r) => ((r.body?.evidence ?? []) as Json[]));
+  assert(lists.every((r) => r.status === 200 && !vaultInBody(r.body)) && items.length > 0 && items.every((e) => !hasOwn(e, 'gcsPath')), 'P402-2 the list responses (default program and the x-program-id one) are 200, no item has gcsPath and no body holds the vault path', [lists.map((r) => r.status), items.length]);
+  assert(
+    oneOriginal.status === 200 && oneOriginal.body?.id === E9 && oneCopy.status === 200 && oneCopy.body?.id === copies9[0]?.id &&
+      !hasOwn(oneOriginal.body, 'gcsPath') && !hasOwn(oneCopy.body, 'gcsPath') && !vaultInBody(oneOriginal.body) && !vaultInBody(oneCopy.body),
+    'P402-3 GET /evidence/:id for an original and for an inherited copy: 200, the right id, no gcsPath, no vault path',
+    [oneOriginal.status, oneCopy.status]
+  );
+  const found = await call('POST', '/search', owner, T, { q: 'nohash', kinds: ['evidence'] });
+  const evidenceHits = ((found.body?.groups ?? []) as Json[]).flatMap((g) => (g.results ?? []) as Json[]);
+  assert(found.status === 200 && evidenceHits.some((h) => h.id === E9) && !vaultInBody(found.body), 'P402-4 POST /search finds an uploaded file and its response holds no vault path', [found.status, evidenceHits.length]);
+  assert(!/\bgcsPath\b/.test(evidenceSrc), 'P402-6 source: the evidence route never mentions gcsPath');
 }
 
 run()
