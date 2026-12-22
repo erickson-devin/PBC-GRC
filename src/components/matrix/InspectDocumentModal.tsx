@@ -34,7 +34,7 @@ import { NOTES_NOT_SAVED_DETAIL } from '../../data/controlSave';
 import { useTenant } from '../../context/TenantContext';
 import { withEffectiveStack } from '../../data/effectiveStackProfile';
 import { useStorageConfig } from '../../hooks/useStorageConfig';
-import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceUploadHint, evidenceUploadingText, recordedSha256 } from '../../data/evidenceRecordView';
+import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceUploadFailedText, evidenceUploadHint, evidenceUploadingText, recordedSha256 } from '../../data/evidenceRecordView';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { programScopeKey } from '../../data/programSync';
 import {
@@ -147,6 +147,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
   const [templateFilter, setTemplateFilter] = useState<'all' | 'm365' | 'gcp' | 'activedirectory' | 'physical'>('all');
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [hashMismatchFor, setHashMismatchFor] = useState<string | null>(null);
+  const [uploadFailure, setUploadFailure] = useState<{ key: string; message: string } | null>(null);
   const [templateAppliedNotice, setTemplateAppliedNotice] = useState<boolean>(false);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const [appliedStigRuleId, setAppliedStigRuleId] = useState<string | null>(null);
@@ -427,41 +428,39 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
     }
   };
 
-  // The control and program an upload belongs to: its hash warning shows only there
+  // The control and program an upload belongs to: its failure notice and hash warning show only there
   const uploadKey = `${programScopeKey(currentTenant.id, activeProgram?.id)}|${control.id}`;
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  // One file failing does not stop the others; the notice counts the failures and never names a file
+  const uploadFiles = async (files: File[]) => {
+    if (files.length === 0) return;
     setIsUploading(true);
     setHashMismatchFor(null);
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const uploaded = await uploadEvidence(control.id, files[i]);
+    setUploadFailure(null);
+    let failed = 0;
+    for (const file of files) {
+      try {
+        const uploaded = await uploadEvidence(control.id, file);
         if (uploaded.hashMismatch === true) setHashMismatchFor(uploadKey);
+      } catch {
+        failed++;
       }
-    } finally {
-      setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
+    const message = evidenceUploadFailedText(failed, files.length);
+    if (message) setUploadFailure({ key: uploadKey, message });
+    setIsUploading(false);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    await uploadFiles(Array.from(e.target.files ?? []));
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleFileDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDraggingOver(false);
     if (!canEdit) return;
-    const files = e.dataTransfer.files;
-    if (!files || files.length === 0) return;
-    setIsUploading(true);
-    setHashMismatchFor(null);
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const uploaded = await uploadEvidence(control.id, files[i]);
-        if (uploaded.hashMismatch === true) setHashMismatchFor(uploadKey);
-      }
-    } finally {
-      setIsUploading(false);
-    }
+    await uploadFiles(Array.from(e.dataTransfer.files));
   };
 
   const handleApplyTemplate = (narrative: string) => {
@@ -481,10 +480,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
   };
 
   const handleApplyStigNarrative = (rule: StigRule) => {
-    if (!canEdit) {
-      alert('Read-Only access: You do not have permission to modify narratives for this tenant.');
-      return;
-    }
+    if (!canEdit) return; // the button is disabled and CONTROL_READ_ONLY_NOTE is shown at the top of the dialog
     let newNotes = `[DISA STIG Baseline - ${rule.vulnId} / ${rule.ruleVersion}]:\n${rule.policyNarrative}`;
     if (ctrlState.implementationNotes && ctrlState.implementationNotes.trim()) {
       if (!ctrlState.implementationNotes.includes(rule.policyNarrative)) {
@@ -995,6 +991,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                 </div>
               )}
 
+              <ErrorNotice message={uploadFailure?.key === uploadKey ? uploadFailure.message : null} />
               <ErrorNotice tone="warning" message={hashMismatchFor === uploadKey ? EVIDENCE_RECORD_TEXT.hashMismatch : null} />
 
               {/* Uploaded Evidence Items */}
@@ -1206,7 +1203,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                         <button
                           onClick={() => handleApplyStigNarrative(rule)}
                           disabled={!canEdit}
-                          className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/30 transition-colors"
+                          className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {appliedStigRuleId === rule.id ? 'Applied!' : 'Adopt STIG Narrative'}
                         </button>

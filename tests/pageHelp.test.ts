@@ -147,7 +147,7 @@ assert(['console.', 'localStorage', 'sessionStorage', "from 'react'", '/services
 
 // PH17: the evidence help says what is recorded, not a check that is run (#371)
 const evidencePurpose = viewOf('evidence', 'CMMC_L2').purpose;
-assert(evidencePurpose.some((s) => s.includes('recorded when it is uploaded') && s.includes('does not re-check')) && !evidencePurpose.some((s) => s.includes('can be detected')), 'PH17 the evidence help says the SHA-256 is recorded at upload and never re-checked');
+assert(evidencePurpose.some((s) => s.includes('recorded when it is uploaded') && s.includes('does not re-check files on its own')) && evidencePurpose.some((s) => s.includes('Check file now')) && !evidencePurpose.some((s) => s.includes('can be detected')), 'PH17 the evidence help says the SHA-256 is recorded at upload and a file is re-checked only on request');
 assert(viewOf('audit_logs', 'CMMC_L2').purpose.some((s) => s.includes('chained to the one before it with a SHA-256 hash')), 'PH17 the audit trail help still describes its hash chain');
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);

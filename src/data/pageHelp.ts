@@ -197,8 +197,9 @@ export const PAGE_HELP: Readonly<Record<PageHelpId, PageHelpEntry>> = {
   evidence: {
     title: 'Evidence Vault',
     purpose: [
-      'Files that show a control is in place: screenshots, exports, signed documents and scan reports. Each file is linked to the controls it supports, and its SHA-256 is recorded when it is uploaded, so a copy of the file can later be compared with that record. This screen shows the record; it does not re-check the files.',
+      'Files that show a control is in place: screenshots, exports, signed documents and scan reports. Each file is linked to the controls it supports, and its SHA-256 is recorded when it is uploaded, so a copy of the file can later be compared with that record. This screen shows the record; it does not re-check files on its own.',
       'Evidence belongs to the open program. In an organization kept only in this browser, the files are kept in this browser too, and a SHA-256 is recorded only when the page is opened over HTTPS or on this computer.',
+      'When files are stored on the server, Check file now compares one stored file with its record and adds the result to the program history.',
     ],
     assessor: [
       'Evidence for each Met control that shows the control working, not only a policy that says it should.',

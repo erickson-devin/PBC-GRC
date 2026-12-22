@@ -1,4 +1,5 @@
 import { ControlState, EvidenceItem } from '../types/cmmc';
+import { EVIDENCE_FILE_CHECK_RESULTS, type EvidenceFileCheck } from '../data/evidenceRecordView';
 import type { SspMetadataFields, SspMetadataRecord } from '../types/sspMetadata';
 import type { ControlPoamEvent, ControlPoamPatch, ControlPoamRecord } from '../types/controlPoam';
 import type { DeviceLifecycleResponse, OsLifecycleDraftView, UnmanagedDeviceCount } from '../types/osLifecycle';
@@ -2583,6 +2584,21 @@ export const ApiClient = {
       };
     } catch {
       return { status: 0 };
+    }
+  },
+
+  /**
+   * POST /api/v1/evidence/:id/check
+   * "Check file now": a person asked, so the server also records it in the program history (background code uses verifyEvidenceIntegrity).
+   * Never throws: null means the check did not complete.
+   */
+  async checkEvidenceFile(tenantId: string, evidenceId: string, programId?: string | null): Promise<EvidenceFileCheck | null> {
+    try {
+      const data = await authedJson<{ result?: unknown; checkedAt?: unknown } | null>('POST', `/evidence/${encodeURIComponent(evidenceId)}/check`, { tenantId, programId });
+      const result = EVIDENCE_FILE_CHECK_RESULTS.find((r) => r === data?.result);
+      return result && typeof data?.checkedAt === 'string' ? { result, checkedAt: data.checkedAt } : null;
+    } catch {
+      return null;
     }
   },
 
