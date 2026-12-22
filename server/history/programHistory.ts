@@ -100,6 +100,7 @@ const PROGRAM_INVENTORY_KINDS: Record<string, KindSpec> = {
   sprs_goal_changed: { subject: null, facts: (d) => ({ oldGoal: d.old, newGoal: d.new }) },
   ssp_report_options_changed: { subject: null, facts: (d) => ({ offBefore: listLength(d.old), offAfter: listLength(d.new) }) },
   evidence_hash_mismatch: { subject: 'control', facts: () => ({}) },
+  evidence_file_checked: { subject: 'control', facts: (d) => pick(d, ['result']) },
 };
 
 const DEVICE_LIFECYCLE_KINDS: Record<string, KindSpec> = {

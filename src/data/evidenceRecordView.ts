@@ -2,7 +2,8 @@
 // the control dialog and the preview dialog are in the first download (src/App.tsx), so nothing may be imported here.
 
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
-const NOT_RECHECKED = 'This page shows that record; it does not re-check the files.';
+/** What is stored and sent as a file's hash when this page could not compute one (no Web Crypto): the server needs a non-empty value. Never a SHA-256: read hashes with recordedSha256. */
+export const NO_SHA256 = 'sha256-unavailable';
 
 export const EVIDENCE_RECORD_TEXT = {
   noFiles: 'No files uploaded yet',
@@ -14,12 +15,13 @@ export const EVIDENCE_RECORD_TEXT = {
   hashMismatch: "The server's SHA-256 differs from the one this browser computed. The server's value is recorded. Upload the file again if this is unexpected.",
   fileNotInBrowserTitle: 'File not in this browser',
   fileNotInBrowser: 'The file for this record is not in this browser, so it cannot be shown. Its name, control, size and date are kept.',
+  downloadFailed: 'This file could not be loaded from the server.',
+  downloadNotInBrowser: 'The file for this record is not in this browser, so it cannot be downloaded.',
 } as const;
 
 /**
- * The SHA-256 recorded for a file, or null when none was recorded. A page without Web Crypto stores a placeholder instead
- * (`sha256_<time>_<random>` in src/services/evidenceIntegrity.ts, `sha256-unavailable` in src/services/localEvidenceCopies.ts):
- * that is not a SHA-256 and is never shown as one.
+ * The SHA-256 recorded for a file, or null when none was recorded. A page without Web Crypto stores NO_SHA256 instead (older
+ * records hold `sha256_<time>_<random>`): that is not a SHA-256 and is never shown or exported as one.
  */
 export function recordedSha256(fileHash: string | null | undefined): string | null {
   const value = typeof fileHash === 'string' ? fileHash.trim() : '';
@@ -102,12 +104,21 @@ export function evidenceStorageBadge(serverBacked: boolean): string {
 
 export function evidenceStorageLine(serverBacked: boolean): string {
   return serverBacked
-    ? `Files are stored on this organization's server, which records the SHA-256 of each file it receives. ${NOT_RECHECKED}`
-    : `Files are kept in this browser only. Their SHA-256 is recorded at upload when this page is opened over HTTPS or on this computer. ${NOT_RECHECKED}`;
+    ? "Files are stored on this organization's server, which records the SHA-256 of each file it receives. This page shows that record; it re-checks a file only when you choose Check file now."
+    : 'Files are kept in this browser only. Their SHA-256 is recorded at upload when this page is opened over HTTPS or on this computer. This page shows that record; it does not re-check the files.';
 }
 
 export function evidenceUploadingText(serverBacked: boolean): string {
   return serverBacked ? 'Uploading to the server…' : 'Saving in this browser…';
+}
+
+/** The notice after an upload: how many of the files failed, or null when none did. Never names a file or the reason. */
+export function evidenceUploadFailedText(failed: number, total: number): string | null {
+  if (failed <= 0) return null;
+  if (total === 1) return 'The file could not be uploaded. Try again.';
+  const base = `${failed} of ${total} files could not be uploaded.`;
+  if (failed === total) return `${base} Try again.`;
+  return `${base} Try again with only the ${failed === 1 ? 'file' : 'files'} that failed.`;
 }
 
 /** The upload zone's hint. The size limit is the server's (browser-only organizations have none of their own). */
@@ -115,4 +126,33 @@ export function evidenceUploadHint(serverBacked: boolean, maxUploadBytes?: numbe
   if (!serverBacked) return 'Any file type. Kept in this browser only; its SHA-256 is recorded when this page is opened over HTTPS or on this computer.';
   const limit = typeof maxUploadBytes === 'number' && maxUploadBytes > 0 ? `, up to ${Math.floor(maxUploadBytes / (1024 * 1024))} MB each` : '';
   return `Any file type${limit}. The server records the SHA-256 of each file it receives.`;
+}
+
+/** What "Check file now" can find (#387). Also the only fact the program history keeps about a check. */
+export const EVIDENCE_FILE_CHECK_RESULTS = ['match', 'mismatch', 'missing', 'no_hash'] as const;
+export type EvidenceFileCheckResult = (typeof EVIDENCE_FILE_CHECK_RESULTS)[number];
+export interface EvidenceFileCheck {
+  result: EvidenceFileCheckResult;
+  /** ISO instant, the server's clock. */
+  checkedAt: string;
+}
+
+export const EVIDENCE_FILE_CHECK_TEXT = {
+  matchPrefix: 'Matches the SHA-256 recorded at upload, checked',
+  mismatch: 'Does not match the recorded SHA-256',
+  missing: 'The file was not found on the server, so nothing was compared',
+  no_hash: 'No SHA-256 is recorded for this file, so nothing was compared',
+  failed: 'The check did not complete, so there is no result. Try again.',
+} as const;
+
+/** The outcome of a check in words. `check` is null when the request failed; the caller passes formatUtcDateTime (src/utils/utcDates.ts), so this file stays free of dependencies. */
+export function evidenceFileCheckView(check: EvidenceFileCheck | null, formatDateTime: (iso: string) => string): { state: EvidenceFileCheckResult | 'failed'; message: string } {
+  if (check === null) return { state: 'failed', message: EVIDENCE_FILE_CHECK_TEXT.failed };
+  if (check.result === 'match') return { state: 'match', message: `${EVIDENCE_FILE_CHECK_TEXT.matchPrefix} ${formatDateTime(check.checkedAt)}` };
+  return { state: check.result, message: EVIDENCE_FILE_CHECK_TEXT[check.result] };
+}
+
+/** Whether "Check file now" is offered: the server holds the file and the program is open (the server refuses a check in an archived one). Every role may use it. */
+export function evidenceFileCheckOffered(ctx: { serverBacked: boolean; archived: boolean; noOpenProgram: boolean }): boolean {
+  return ctx.serverBacked && !ctx.archived && !ctx.noOpenProgram;
 }

@@ -92,6 +92,7 @@ async function run() {
   pi('sprs_goal_changed', ['newGoal', 'oldGoal'], { old: 80, new: 90 });
   pi('ssp_report_options_changed', ['offAfter', 'offBefore'], { old: ['a'], new: [] });
   pi('evidence_hash_mismatch', []);
+  pi('evidence_file_checked', ['result'], { result: 'match' });
   cases.push({
     name: 'control_poam/entry_changed',
     area: 'control_poam',
@@ -133,6 +134,8 @@ async function run() {
   );
   const mismatch = reduceHistoryEvent('program_inventory', { ...base, action: 'evidence_hash_mismatch', entityId: 'AC.L1-3.1.1', detail: {} } as never, true);
   assert(mismatch.subjectType === 'control' && mismatch.subjectId === 'AC.L1-3.1.1' && JSON.stringify(mismatch.facts) === '{}', 'HR6 an upload hash mismatch names its control and keeps no fact', mismatch);
+  const fileCheck = reduceHistoryEvent('program_inventory', { ...base, action: 'evidence_file_checked', entityId: 'AC.L1-3.1.1', detail: { result: 'mismatch', fileName: MARK, hash: 'a'.repeat(64) } } as never, true);
+  assert(fileCheck.subjectType === 'control' && fileCheck.subjectId === 'AC.L1-3.1.1' && JSON.stringify(fileCheck.facts) === '{"result":"mismatch"}', 'HR7 an evidence file check names its control and keeps the result only', fileCheck);
 
   console.log('--- Memory store: merge and paging ---');
   const T = 'tenant_hist_unit';

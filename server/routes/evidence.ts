@@ -10,19 +10,26 @@ import { ensureControlInFrameworkPolicy } from '../middleware/frameworkGuard';
 import { VM_SNAPSHOT_ACTOR } from '../vm/snapshot';
 import { localStorageRoot, resolveWithin, resolveTenantLocalPath } from '../evidence/storage';
 import { isPlatformAdminUser } from '../auth/platformAdmin';
-import { evidenceHashMismatch, inheritedCopyId, inheritedCopyPrefix, isInheritedEvidenceCopy } from '../../src/data/evidenceRecordView';
+import { evidenceHashMismatch, inheritedCopyId, inheritedCopyPrefix, isInheritedEvidenceCopy, recordedSha256, type EvidenceFileCheckResult } from '../../src/data/evidenceRecordView';
 import { recordProgramInventoryEvent } from '../inventory/programInventoryStore';
+import { createRateLimiter } from '../middleware/rateLimit';
+import type { InventoryActor } from '../inventory/events';
 
 const router = Router();
-
-// Read-only roles (ASSESSOR, VIEWER) may GET but never POST / PUT / DELETE (uploads included).
-router.use(requireWriteRole);
 
 // Evidence is controlled data: never let a browser or proxy cache a response (set before send, so sendFile keeps it).
 router.use((_req: Request, res: Response, next: NextFunction): void => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
+
+// "Check file now" (#387) sits before the write guard: every role that can open a file may check it. It changes no evidence; it reads the
+// whole file and adds one history row, so it is limited per user.
+const checkLimiter = createRateLimiter({ windowMs: 60_000, max: 30, key: (req) => `${req.tenantId ?? ''}:${req.user?.uid ?? req.ip ?? 'unknown'}` });
+router.post('/:evidenceId/check', checkLimiter, checkEvidenceFile);
+
+// Read-only roles (ASSESSOR, VIEWER) may GET but never POST / PUT / DELETE (uploads included); the file check above is the one exception.
+router.use(requireWriteRole);
 
 // Storage: local disk only (server/index.ts refuses any other STORAGE_PROVIDER at startup).
 // The `storageProvider` / `provider` response fields stay (always 'local') so existing clients keep working.
@@ -45,6 +52,11 @@ function errorCode(err: unknown): string {
 
 /** The tenant and program of the request (set by authMiddleware and the programContext middleware that is mounted before this router). */
 const scopeOf = (req: Request): ProgramScope => ({ tenantId: req.tenantId!, programId: req.programId! });
+
+const actorOf = (req: Request): InventoryActor => ({
+  actor: req.user?.name || req.user?.email || req.user?.uid || 'Compliance Assessor',
+  userId: req.user?.uid ?? null,
+});
 
 const CONTROL_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
 const EVIDENCE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -301,10 +313,7 @@ const handleLocalBinaryUpload = async (req: Request, res: Response): Promise<voi
 
     // The control id and the fact only: no file name, evidence id or hash. The file is already saved, so a failed event does not fail the upload.
     if (hashesDiffer) {
-      await recordProgramInventoryEvent(scopeOf(req), 'evidence_hash_mismatch', String(record.control_id), {
-        actor: req.user?.name || req.user?.email || req.user?.uid || 'Compliance Assessor',
-        userId: req.user?.uid ?? null,
-      }, {}).catch(() => undefined);
+      await recordProgramInventoryEvent(scopeOf(req), 'evidence_hash_mismatch', String(record.control_id), actorOf(req), {}).catch(() => undefined);
     }
 
     res.status(200).json({
@@ -367,43 +376,52 @@ router.get('/:evidenceId/file', async (req: Request, res: Response): Promise<voi
   }
 });
 
+/** The evidence row of the request's tenant and program, or null. */
+async function findEvidence(req: Request): Promise<pg.QueryResultRow | null> {
+  const result = await queryWithProgram(
+    scopeOf(req),
+    'SELECT * FROM evidence_metadata WHERE id = $1 AND tenant_id = $2 AND (program_id = $3 OR program_id IS NULL)',
+    [String(req.params.evidenceId), req.tenantId!, req.programId!]
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Hashes the stored file and compares it with the recorded SHA-256. */
+async function compareStoredFile(tenantId: string, record: pg.QueryResultRow): Promise<{ result: EvidenceFileCheckResult; currentHash: string | null }> {
+  const filePath = resolveTenantLocalPath(tenantId, record.gcs_path);
+  if (!filePath || !fs.existsSync(filePath)) return { result: 'missing', currentHash: null };
+  const currentHash = crypto.createHash('sha256').update(await fs.promises.readFile(filePath)).digest('hex');
+  const recorded = recordedSha256(record.file_hash);
+  if (recorded === null) return { result: 'no_hash', currentHash };
+  return { result: recorded.toLowerCase() === currentHash ? 'match' : 'mismatch', currentHash };
+}
+
 /**
  * GET /api/v1/evidence/:evidenceId/verify-integrity
  * Recalculates the SHA-256 hash from local disk and validates against recorded hash.
  */
 router.get('/:evidenceId/verify-integrity', async (req: Request, res: Response): Promise<void> => {
-  const tenantId = req.tenantId!;
   const { evidenceId } = req.params;
 
   try {
-    const result = await queryWithProgram(
-      scopeOf(req),
-      'SELECT * FROM evidence_metadata WHERE id = $1 AND tenant_id = $2 AND (program_id = $3 OR program_id IS NULL)',
-      [evidenceId, tenantId, req.programId!]
-    );
-
-    if (result.rows.length === 0) {
+    const record = await findEvidence(req);
+    if (!record) {
       res.status(404).json({ error: 'Evidence record not found' });
       return;
     }
 
-    const record = result.rows[0];
-    const filePath = resolveTenantLocalPath(tenantId, record.gcs_path);
-
-    if (!filePath || !fs.existsSync(filePath)) {
+    const { result, currentHash } = await compareStoredFile(req.tenantId!, record);
+    if (result === 'missing') {
       res.status(404).json({ error: 'Local file does not exist on disk for verification' });
       return;
     }
-
-    const buffer = fs.readFileSync(filePath);
-    const computedHash = crypto.createHash('sha256').update(buffer).digest('hex');
-    const isMatch = computedHash.toLowerCase() === (record.file_hash || '').toLowerCase();
+    const isMatch = result === 'match';
 
     res.json({
       evidenceId,
       fileName: record.file_name,
       storedHash: record.file_hash,
-      currentHash: computedHash,
+      currentHash,
       verified: isMatch,
       status: isMatch ? 'INTEGRITY_VERIFIED' : 'INTEGRITY_MISMATCH',
       verifiedAt: new Date().toISOString(),
@@ -412,6 +430,31 @@ router.get('/:evidenceId/verify-integrity', async (req: Request, res: Response):
     res.status(500).json({ error: 'Failed to verify evidence integrity' });
   }
 });
+
+/**
+ * POST /api/v1/evidence/:evidenceId/check (every role; registered above the write guard)
+ * A person asked to check one file (#387). 200 { result: match | mismatch | missing | no_hash, checkedAt }; no name, path or hash. The check goes to
+ * the program history with the control id and the result only. 404 unknown record, 409 program_archived (programContext), 429 too many checks.
+ */
+async function checkEvidenceFile(req: Request, res: Response): Promise<void> {
+  try {
+    const record = await findEvidence(req);
+    if (!record) {
+      res.status(404).json({ error: 'Evidence record not found' });
+      return;
+    }
+    const { result } = await compareStoredFile(req.tenantId!, record);
+    const checkedAt = new Date().toISOString();
+    // The answer stands even when the history row could not be written: only that fact is logged
+    await recordProgramInventoryEvent(scopeOf(req), 'evidence_file_checked', String(record.control_id), actorOf(req), { result }).catch((histErr: unknown) =>
+      console.warn(`[Evidence API] A file check was not added to the program history (code ${errorCode(histErr)})`)
+    );
+    res.json({ result, checkedAt });
+  } catch (err: unknown) {
+    console.error(`[Evidence API] Error checking an evidence file (code ${errorCode(err)})`);
+    res.status(500).json({ error: 'Failed to check the evidence file' });
+  }
+}
 
 /**
  * GET /api/v1/evidence

@@ -2789,6 +2789,16 @@ async function verifyProgramIsolation() {
         hmOwn.rows.length === 1 && hmOwn.rows[0].entity_id === 'AC.L1-3.1.1' && JSON.stringify(hmOwn.rows[0].detail) === '{}' && hmOtherProgram.rows.length === 0 && hmOtherTenant.rows.length === 0,
         '8ar. program_inventory_events: an evidence_hash_mismatch event is stored with its control id and read only in its own program scope', JSON.stringify([hmOwn.rows, hmOtherProgram.rows.length, hmOtherTenant.rows.length])
       );
+      // the "Check file now" event (#387): the same constraints and scope, with the result as its only fact
+      await recordProgramInventoryEvent({ tenantId: TENANT_X, programId: roProgram.id }, 'evidence_file_checked', 'AC.L1-3.1.1', { actor: 'rls_verify_actor', userId: null }, { result: 'mismatch' });
+      const fcSelect = "SELECT entity_id, detail FROM program_inventory_events WHERE tenant_id = $1 AND program_id = $2 AND action = 'evidence_file_checked'";
+      const fcOwn = await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, fcSelect, [TENANT_X, roProgram.id]);
+      const fcOtherProgram = await queryWithProgram(scopeA, fcSelect, [TENANT_X, roProgram.id]);
+      const fcOtherTenant = await queryWithProgram({ tenantId: TENANT_Y, programId: roProgram.id }, fcSelect, [TENANT_X, roProgram.id]);
+      check(
+        fcOwn.rows.length === 1 && fcOwn.rows[0].entity_id === 'AC.L1-3.1.1' && JSON.stringify(fcOwn.rows[0].detail) === '{"result":"mismatch"}' && fcOtherProgram.rows.length === 0 && fcOtherTenant.rows.length === 0,
+        '8ar. program_inventory_events: an evidence_file_checked event is stored with its control id and result and read only in its own program scope', JSON.stringify([fcOwn.rows, fcOtherProgram.rows.length, fcOtherTenant.rows.length])
+      );
       await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
 
       // 8as. the program history timeline (#373): the five paged store readers against the live database. Eight rows in one millisecond (their microseconds differ) must read in
