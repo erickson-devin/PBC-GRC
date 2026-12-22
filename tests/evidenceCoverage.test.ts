@@ -1,10 +1,13 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import fs from 'fs';
 import path from 'path';
+import { ErrorNotice } from '../src/components/common/ErrorNotice';
 import { evidenceCoverage } from '../src/data/evidenceCoverage';
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
-import { EVIDENCE_RECORD_TEXT, distinctEvidenceFiles, evidenceHashSummary, evidenceHashText, evidenceStorageBadge, evidenceStorageLine, evidenceUploadHint, evidenceUploadingText, inheritedCopyId, inheritedCopyNote, isInheritedEvidenceCopy, recordedSha256, sourceEvidenceId } from '../src/data/evidenceRecordView';
+import { EVIDENCE_RECORD_TEXT, distinctEvidenceFiles, evidenceHashMismatch, evidenceHashSummary,evidenceHashText, evidenceStorageBadge, evidenceStorageLine, evidenceUploadHint, evidenceUploadingText, inheritedCopyId, inheritedCopyNote, isInheritedEvidenceCopy, recordedSha256, sourceEvidenceId } from '../src/data/evidenceRecordView';
 
-/** The Evidence Vault coverage tile: evidence counts only against the controls of the active program. No rendering. */
+/** The Evidence Vault coverage tile: evidence counts only against the controls of the active program. */
 let passed = 0;
 let total = 0;
 function assert(condition: boolean, name: string, detail?: unknown) {
@@ -84,6 +87,23 @@ assert(inheritedCopyId('ev1', '164.308(a)(1)') === 'ev1__inh_164_308_a__1_' && i
 assert(!isInheritedEvidenceCopy('ev10') && sourceEvidenceId('ev10') === 'ev10' && sourceEvidenceId('ev1') === 'ev1', 'EC6 an original is not a copy and is its own source');
 assert(inheritedCopyNote('AC.L1-3.1.1') === 'Same file as the upload on AC.L1-3.1.1' && inheritedCopyNote(null) === 'Same file as an upload on another control', 'EC7 the copy note names the control, or says another control');
 assert(['distinctEvidenceFiles(state.evidenceIndex)', '{distinctFiles.length}', 'distinctFiles.reduce(', 'inheritedCopyNote('].every((s) => vault.includes(s)) && !vault.includes('state.evidenceIndex.reduce(') && !vault.includes('{state.evidenceIndex.length}'), 'EC8 the vault counts and sizes each file once and labels its copies');
+
+// #398: a warning only when both sides computed a real SHA-256 and they differ
+const H2 = 'b'.repeat(64);
+assert(evidenceHashMismatch(H, H2) === true, 'HM-1 two different SHA-256 values are a mismatch');
+assert(!evidenceHashMismatch(H, H) && !evidenceHashMismatch(H.toUpperCase(), H), 'HM-2 the same value, in either case, is not a mismatch');
+assert(([['sha256_18c2f_ab12cd34', H], ['sha256-unavailable', H], [H, null], [H, undefined], [H, 'garbage']] as const).every(([x, y]) => evidenceHashMismatch(x, y) === false), 'HM-3 a placeholder, a missing or an unusable value is never a mismatch');
+const MISMATCH_TEXT = "The server's SHA-256 differs from the one this browser computed. The server's value is recorded. Upload the file again if this is unexpected.";
+assert(EVIDENCE_RECORD_TEXT.hashMismatch === MISMATCH_TEXT, 'HM-4 the mismatch sentence', EVIDENCE_RECORD_TEXT.hashMismatch);
+const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+const sentenceAt = walk('src').flatMap((f) => Array(fs.readFileSync(f, 'utf8').split('SHA-256 differs from the one this browser computed').length - 1).fill(f.split(path.sep).join('/')));
+assert(JSON.stringify(sentenceAt) === JSON.stringify(['src/data/evidenceRecordView.ts']), 'HM5 the sentence is written once, in src/data/evidenceRecordView.ts', sentenceAt);
+const notice = (props: React.ComponentProps<typeof ErrorNotice>) => renderToStaticMarkup(React.createElement(ErrorNotice, props));
+const warning = notice({ tone: 'warning', message: 'x' });
+assert(warning.includes('role="status"') && warning.includes('amber') && !warning.includes('role="alert"') && notice({ message: 'x' }).includes('role="alert"') && notice({ tone: 'warning', message: null }) === '', 'HM6 the warning tone is announced politely; the default is an alert; no message renders nothing', warning);
+const times = (src: string, needle: string) => src.split(needle).length - 1;
+assert(times(vault, 'uploaded.hashMismatch === true') === 1 && times(modal, 'uploaded.hashMismatch === true') === 2 && [vault, modal].every((s) => times(s, '<ErrorNotice tone="warning"') === 1), 'HM7 every upload path of the vault and the control dialog shows the warning, once each');
+assert([vault, modal].every((s) => !s.split('\n').some((line) => line.includes('console.') && line.includes('ismatch'))), 'HM8 no console line about a mismatch');
 
 console.log('\n================================================================');
 console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);

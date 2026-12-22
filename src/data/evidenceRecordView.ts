@@ -11,6 +11,7 @@ export const EVIDENCE_RECORD_TEXT = {
   hashColumn: 'SHA-256 (recorded at upload)',
   recordedPrefix: 'SHA-256 recorded at upload:',
   copyHash: 'Copy the full SHA-256',
+  hashMismatch: "The server's SHA-256 differs from the one this browser computed. The server's value is recorded. Upload the file again if this is unexpected.",
   fileNotInBrowserTitle: 'File not in this browser',
   fileNotInBrowser: 'The file for this record is not in this browser, so it cannot be shown. Its name, control, size and date are kept.',
 } as const;
@@ -77,6 +78,13 @@ export function withUploadedEvidence<T extends { id: string }>(index: T[], added
 /** The hash to keep for an upload: the one the server computed, else the browser's. */
 export function storedEvidenceHash(browserHash: string, serverHash: string | null | undefined): string {
   return recordedSha256(serverHash) ?? browserHash;
+}
+
+/** True when the browser and the server both computed a real SHA-256 and they differ (#398). A placeholder on either side is never a mismatch. */
+export function evidenceHashMismatch(browserHash: string | null | undefined, serverHash: string | null | undefined): boolean {
+  const browser = recordedSha256(browserHash);
+  const server = recordedSha256(serverHash);
+  return browser !== null && server !== null && browser.toLowerCase() !== server.toLowerCase();
 }
 
 /** "2 of 5 files with a SHA-256 recorded at upload"; no files: says so. */

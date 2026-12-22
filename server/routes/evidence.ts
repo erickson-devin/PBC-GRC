@@ -10,7 +10,8 @@ import { ensureControlInFrameworkPolicy } from '../middleware/frameworkGuard';
 import { VM_SNAPSHOT_ACTOR } from '../vm/snapshot';
 import { localStorageRoot, resolveWithin, resolveTenantLocalPath } from '../evidence/storage';
 import { isPlatformAdminUser } from '../auth/platformAdmin';
-import { inheritedCopyId, inheritedCopyPrefix, isInheritedEvidenceCopy } from '../../src/data/evidenceRecordView';
+import { evidenceHashMismatch, inheritedCopyId, inheritedCopyPrefix, isInheritedEvidenceCopy } from '../../src/data/evidenceRecordView';
+import { recordProgramInventoryEvent } from '../inventory/programInventoryStore';
 
 const router = Router();
 
@@ -252,6 +253,8 @@ const handleLocalBinaryUpload = async (req: Request, res: Response): Promise<voi
 
     // Calculate SHA-256 integrity hash from the buffer
     const computedHash = crypto.createHash('sha256').update(buffer).digest('hex');
+    // #398: both sides computed a real SHA-256 and they differ (read before the UPDATE replaces the client's value)
+    const hashesDiffer = evidenceHashMismatch(record.file_hash, computedHash);
 
     // Determine target local file destination
     let targetFilePath = resolveTenantLocalPath(tenantId, record.gcs_path);
@@ -294,6 +297,14 @@ const handleLocalBinaryUpload = async (req: Request, res: Response): Promise<voi
         'UPDATE evidence_metadata SET file_size = $1, file_hash = $2 WHERE tenant_id = $3 AND starts_with(id, $4::text) AND (program_id = $5 OR program_id IS NULL)',
         [buffer.length, computedHash, tenantId, inheritedCopyPrefix(evidenceId), req.programId!]
       );
+    }
+
+    // The control id and the fact only: no file name, evidence id or hash. The file is already saved, so a failed event does not fail the upload.
+    if (hashesDiffer) {
+      await recordProgramInventoryEvent(scopeOf(req), 'evidence_hash_mismatch', String(record.control_id), {
+        actor: req.user?.name || req.user?.email || req.user?.uid || 'Compliance Assessor',
+        userId: req.user?.uid ?? null,
+      }, {}).catch(() => undefined);
     }
 
     res.status(200).json({
