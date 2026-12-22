@@ -4,7 +4,7 @@ import { DialogOverlay, DialogTitle } from '../common/DialogOverlay';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { useAssessment } from '../../context/AssessmentContext';
 import { frameworkLabel } from '../../data/tenantFrameworkPolicy';
-import { isInheritedEvidenceCopy } from '../../data/evidenceRecordView';
+import { EVIDENCE_RECORD_TEXT, isInheritedEvidenceCopy } from '../../data/evidenceRecordView';
 import {
   DOCUMENT_UI_TEXT,
   attachLinkFailedText,
@@ -52,6 +52,7 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
+  const [hashMismatch, setHashMismatch] = useState(false);
   const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
   const [primaryChoice, setPrimaryChoice] = useState<boolean | null>(null);
   const unlinkButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -78,6 +79,7 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
     setBusy(true);
     setError(null);
     setStatus('');
+    setHashMismatch(false);
     try {
       await onUnlink(evId);
       setPendingUnlink(null);
@@ -94,6 +96,7 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
     setBusy(true);
     setError(null);
     setStatus('');
+    setHashMismatch(false);
     try {
       await onSetPrimary(evId);
       setStatus(`${name ?? 'The file'} is now the primary copy.`);
@@ -109,6 +112,7 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
     setBusy(true);
     setError(null);
     setStatus('');
+    setHashMismatch(false);
     try {
       await onLink(evId, makePrimary);
       setPrimaryChoice(null);
@@ -125,9 +129,11 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
     setBusy(true);
     setError(null);
     setStatus('');
+    setHashMismatch(false);
     let uploaded = null as Awaited<ReturnType<typeof uploadEvidence>> | null;
     try {
       uploaded = await uploadEvidence(controlId, file, 'Governance document');
+      setHashMismatch(uploaded.hashMismatch === true);
     } catch (err: unknown) {
       setError('The file could not be uploaded to the Evidence Vault. Nothing was linked. Try again.');
       setBusy(false);
@@ -177,6 +183,7 @@ export const DocumentAttachmentsDialog: React.FC<DocumentAttachmentsDialogProps>
             <span>{status}</span>
           </div>
         )}
+        <ErrorNotice tone="warning" message={hashMismatch ? EVIDENCE_RECORD_TEXT.hashMismatch : null} />
 
         {rows.length === 0 ? (
           <p className="text-xs text-slate-400">{DOCUMENT_UI_TEXT.filesEmpty}</p>

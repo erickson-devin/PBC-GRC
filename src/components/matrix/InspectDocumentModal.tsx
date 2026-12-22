@@ -35,6 +35,8 @@ import { useTenant } from '../../context/TenantContext';
 import { withEffectiveStack } from '../../data/effectiveStackProfile';
 import { useStorageConfig } from '../../hooks/useStorageConfig';
 import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceUploadHint, evidenceUploadingText, recordedSha256 } from '../../data/evidenceRecordView';
+import { ErrorNotice } from '../common/ErrorNotice';
+import { programScopeKey } from '../../data/programSync';
 import {
   findControlDefinition,
   FRAMEWORK_REGISTRY,
@@ -144,6 +146,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
 
   const [templateFilter, setTemplateFilter] = useState<'all' | 'm365' | 'gcp' | 'activedirectory' | 'physical'>('all');
   const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [hashMismatchFor, setHashMismatchFor] = useState<string | null>(null);
   const [templateAppliedNotice, setTemplateAppliedNotice] = useState<boolean>(false);
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const [appliedStigRuleId, setAppliedStigRuleId] = useState<string | null>(null);
@@ -424,13 +427,18 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
     }
   };
 
+  // The control and program an upload belongs to: its hash warning shows only there
+  const uploadKey = `${programScopeKey(currentTenant.id, activeProgram?.id)}|${control.id}`;
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setIsUploading(true);
+    setHashMismatchFor(null);
     try {
       for (let i = 0; i < files.length; i++) {
-        await uploadEvidence(control.id, files[i]);
+        const uploaded = await uploadEvidence(control.id, files[i]);
+        if (uploaded.hashMismatch === true) setHashMismatchFor(uploadKey);
       }
     } finally {
       setIsUploading(false);
@@ -445,9 +453,11 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
     setIsUploading(true);
+    setHashMismatchFor(null);
     try {
       for (let i = 0; i < files.length; i++) {
-        await uploadEvidence(control.id, files[i]);
+        const uploaded = await uploadEvidence(control.id, files[i]);
+        if (uploaded.hashMismatch === true) setHashMismatchFor(uploadKey);
       }
     } finally {
       setIsUploading(false);
@@ -984,6 +994,8 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
                   </p>
                 </div>
               )}
+
+              <ErrorNotice tone="warning" message={hashMismatchFor === uploadKey ? EVIDENCE_RECORD_TEXT.hashMismatch : null} />
 
               {/* Uploaded Evidence Items */}
               <div className="space-y-3">

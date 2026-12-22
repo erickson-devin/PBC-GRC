@@ -165,6 +165,40 @@ async function run() {
   const del10 = await call('DELETE', `/evidence/${E10}`, owner, T);
   assert(up10.status === 201 && del10.status === 200 && (del10.body?.removedIds ?? []).includes(E10), 'D10 DELETE of a record whose bytes were never uploaded -> 200 and its id is removed', [up10.status, del10.status, del10.body]);
 
+  console.log("\n--- M398: the browser's and the server's SHA-256 differ (#398) ---");
+  const historyOf = async () => call('GET', '/program-history?area=program_inventory', owner, T);
+  const mismatchesIn = (r: { body: Json | null }) => ((r.body?.events ?? []) as Json[]).filter((e) => e.kind === 'evidence_hash_mismatch');
+  const h398a = await historyOf();
+  assert(h398a.status === 200 && mismatchesIn(h398a).length === 0, 'M398-1 the matching and the placeholder uploads recorded no mismatch', [h398a.status, mismatchesIn(h398a)]);
+  const upCase = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'upper.txt', fileHash: sha256('hello').toUpperCase() });
+  const putCase = await call('PUT', `/evidence/upload-local/${upCase.body?.evidenceId}`, owner, T, undefined, 'hello');
+  const h398b = await historyOf();
+  assert(upCase.status === 201 && putCase.status === 200 && h398b.status === 200 && mismatchesIn(h398b).length === 0, 'M398-2 the same hash in upper case is not a mismatch', [upCase.status, putCase.status, mismatchesIn(h398b)]);
+  const upDiff = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'mismatch-secret.txt', fileHash: sha256('sent') });
+  const EM = upDiff.body?.evidenceId as string;
+  const logged: string[] = [];
+  const consoleBefore = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+  let putDiff: Awaited<ReturnType<typeof call>>;
+  try {
+    for (const k of ['log', 'info', 'warn', 'error'] as const) console[k] = (...args: unknown[]) => void logged.push(args.map(String).join(' '));
+    putDiff = await call('PUT', `/evidence/upload-local/${EM}`, owner, T, undefined, 'received');
+  } finally {
+    Object.assign(console, consoleBefore);
+  }
+  const h398c = await historyOf();
+  const events398 = mismatchesIn(h398c);
+  assert(upDiff.status === 201 && putDiff.status === 200 && putDiff.body?.fileHash === sha256('received'), "M398-3 a different hash: the upload succeeds with the server's value", [upDiff.status, putDiff.status, putDiff.body]);
+  assert(events398.length === 1 && events398[0].subjectType === 'control' && events398[0].subjectId === AC1 && JSON.stringify(events398[0].facts) === '{}', 'M398-3 exactly one program history event: the control and no fact', events398);
+  const raw398 = await call('GET', '/program-inventory/events', owner, T);
+  const rawMismatch = ((raw398.body?.events ?? []) as Json[]).filter((e) => e.action === 'evidence_hash_mismatch');
+  const secrets = ['mismatch-secret', EM, sha256('sent'), sha256('received')];
+  assert(
+    raw398.status === 200 && rawMismatch.length === 1 && JSON.stringify(rawMismatch[0].detail) === '{}' && secrets.every((s) => !h398c.text.includes(s) && !raw398.text.includes(s)),
+    'M398-4 neither history response holds the file name, evidence id or a hash, and the event detail is empty',
+    [raw398.status, rawMismatch]
+  );
+  assert(logged.every((line) => !/mismatch/.test(line) && !line.includes(sha256('sent')) && !line.includes(sha256('received'))), 'M398-5 nothing about the mismatch, the file name or a hash is logged', logged);
+
   console.log('\n--- H: /api no-store ---');
   const noStore = (r: { headers: Headers }) => r.headers.get('cache-control') === 'no-store';
   const h1 = await call('GET', '/health', null);

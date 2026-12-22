@@ -244,7 +244,7 @@ export interface MachineReadablePackage {
     fileSize: number;
     mimeType: string;
     uploadedAt: string;
-    fileHash?: string;
+    fileHash: string | null; // the SHA-256 recorded at upload, null when none was (#397)
     // browser-only organizations: the key in this browser's vault; absent for a server-backed organization (#402)
     gcsPath?: string;
   }[];

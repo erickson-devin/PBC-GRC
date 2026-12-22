@@ -91,6 +91,7 @@ async function run() {
   pi('assignment_changed', ['dueChanged', 'duty', 'fromKind', 'targetId', 'targetKind', 'toKind'], { targetKind: 'control', targetId: 'AC.L2-3.1.1', duty: 'OWNER', from: { kind: 'user', id: 'u1' }, to: null, due: { from: null, to: '2030-01-01' } });
   pi('sprs_goal_changed', ['newGoal', 'oldGoal'], { old: 80, new: 90 });
   pi('ssp_report_options_changed', ['offAfter', 'offBefore'], { old: ['a'], new: [] });
+  pi('evidence_hash_mismatch', []);
   cases.push({
     name: 'control_poam/entry_changed',
     area: 'control_poam',
@@ -130,6 +131,8 @@ async function run() {
     reduceHistoryEvent('register', regRow as never, false).facts.changedFields === 'name' && reduceHistoryEvent('register', regRow as never, true).facts.changedFields === 'annualCostCents,name',
     'HR5 the cost field name is left out for a reader without a write role, kept (sorted) for the others; origin is never a field'
   );
+  const mismatch = reduceHistoryEvent('program_inventory', { ...base, action: 'evidence_hash_mismatch', entityId: 'AC.L1-3.1.1', detail: {} } as never, true);
+  assert(mismatch.subjectType === 'control' && mismatch.subjectId === 'AC.L1-3.1.1' && JSON.stringify(mismatch.facts) === '{}', 'HR6 an upload hash mismatch names its control and keeps no fact', mismatch);
 
   console.log('--- Memory store: merge and paging ---');
   const T = 'tenant_hist_unit';

@@ -5,6 +5,7 @@ import { ErrorNotice } from '../common/ErrorNotice';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useProgramInventory } from '../../hooks/useProgramInventory';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
+import { EVIDENCE_RECORD_TEXT } from '../../data/evidenceRecordView';
 import { frameworkLabel } from '../../data/tenantFrameworkPolicy';
 import {
   DOC_KIND_LABELS,
@@ -48,6 +49,7 @@ export const VendorDocumentsDialog: React.FC<VendorDocumentsDialogProps> = ({ ve
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
+  const [hashMismatch, setHashMismatch] = useState(false);
   const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
 
   const kindRef = useRef<HTMLSelectElement>(null);
@@ -71,6 +73,7 @@ export const VendorDocumentsDialog: React.FC<VendorDocumentsDialogProps> = ({ ve
   const confirmUnlink = async (evId: string): Promise<void> => {
     setBusy(true);
     setError(null);
+    setHashMismatch(false);
     try {
       await inv.unlinkDocument(vendor.id, evId);
       setPendingUnlink(null);
@@ -89,10 +92,12 @@ export const VendorDocumentsDialog: React.FC<VendorDocumentsDialogProps> = ({ ve
     setBusy(true);
     setError(null);
     setStatus('');
+    setHashMismatch(false);
     let uploaded = false;
     try {
       const ev = await uploadEvidence(controlId, file, 'Vendor document');
       uploaded = true;
+      setHashMismatch(ev.hashMismatch === true);
       await inv.linkDocument(vendor.id, ev.id, docKind);
       setStatus('Document linked.');
       setTimeout(() => kindRef.current?.focus(), 0);
@@ -113,6 +118,7 @@ export const VendorDocumentsDialog: React.FC<VendorDocumentsDialogProps> = ({ ve
     setBusy(true);
     setError(null);
     setStatus('');
+    setHashMismatch(false);
     try {
       await inv.linkDocument(vendor.id, evId, docKind);
       setStatus('Document linked.');
@@ -157,6 +163,7 @@ export const VendorDocumentsDialog: React.FC<VendorDocumentsDialogProps> = ({ ve
             <span>{status}</span>
           </div>
         )}
+        <ErrorNotice tone="warning" message={hashMismatch ? EVIDENCE_RECORD_TEXT.hashMismatch : null} />
 
         {rows.length === 0 ? (
           <p className="text-xs text-slate-400">{VENDOR_UI_TEXT.docsEmpty}</p>

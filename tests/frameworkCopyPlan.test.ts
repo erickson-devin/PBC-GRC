@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import mappingJson from '../src/data/frameworks/nist171r3/r2r3.generated.json';
 import catalogJson from '../src/data/frameworks/nist171r3/catalog.generated.json';
 import type { GeneratedR2R3File, GeneratedR3CatalogFile } from '../src/data/frameworks/nist171r3/types';
@@ -272,6 +273,16 @@ assert(planDigestInput(mixedPlan).includes('"respMixed"') && planDigestInput(mix
 const off = planFrameworkCopy(input({ controls: { [soleId]: ctrl('A') }, responsibility: resp, include: { responsibility: false } }));
 assert(off.responsibility.carry.length === 0 && planDigestInput(off) === planDigestInput(noLab), 'RC7d include.responsibility false: nothing carried');
 assert(withLab.items.length === noLab.items.length && same(withLab.totals, noLab.totals), 'RC7e labels do not change the items or the totals');
+
+// ---- #397: a browser placeholder hash never reaches the planner or a marker
+const phSource = { controls: new Map(), objectives: [], evidence: [{ id: 'e1', controlId: 'AC.L2-3.1.1', sizeBytes: 1, copyable: true, fileHash: 'sha256-unavailable' }], toolLinks: [], documentLinks: [] };
+const phMarked = planFrameworkCopy(input({ source: phSource, markers: new Set([markerKey('EVIDENCE', '03.01.01', 'e1')]) }));
+assert(phMarked.items.length === 0 && phMarked.totals.alreadyCopied === 1 && phMarked.totals.changedSinceCopy === 0, 'P397-C1 a copied file with a placeholder hash is "already copied", never "changed"', phMarked.totals);
+const phFresh = planFrameworkCopy(input({ source: phSource }));
+const phOps = phFresh.items.flatMap((i) => i.ops);
+assert(phOps.length === 1 && phOps[0].kind === 'EVIDENCE', 'P397-C2 without a marker it is one EVIDENCE op', phOps);
+const runnerSrc = readFileSync('server/frameworkCopy/runner.ts', 'utf8').replace(/\r\n/g, '\n');
+assert(runnerSrc.includes('HEX64_RE.test(row.fileHash.toLowerCase()) ? { fileHash: row.fileHash.toLowerCase() } : {}') && runnerSrc.includes('sourceSha256: validSha(op.sha256)'), 'P397-C3 source: only a 64-hex hash reaches the planner, and op.sha256 is validated before it is stored');
 
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 if (passed !== total) process.exitCode = 1;

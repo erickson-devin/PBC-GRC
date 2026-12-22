@@ -218,6 +218,10 @@ async function main() {
 
   // #388: the hash the server computed is what the record keeps, in the state and in the live list the state is rebuilt from
   assert(['storedEvidenceHash(fileHash, stored.fileHash)', 'mergeLiveEvidence(', 'withUploadedEvidence(prev.evidenceIndex', 'inheritedCopyId('].every((s) => upload.includes(s)), 'U1 uploadEvidence keeps the server hash, merges the live list and builds copy ids with the helper');
+  // #398: the flag is on the returned value only, after the state and live-list writes, and records no ledger event
+  const mergeAt = okBranch.indexOf('mergeLiveEvidence(');
+  const stateAt = okBranch.indexOf('setState(');
+  assert(upload.includes('return { ...primary, hashMismatch: evidenceHashMismatch(fileHash, stored.fileHash) };') && upload.includes('return { ...newItem, hashMismatch: false };') && !okBranch.includes('recordAuditEvent(') && mergeAt !== -1 && stateAt !== -1 && okBranch.indexOf('hashMismatch') > Math.max(mergeAt, stateAt), 'U5 both branches return the flag, set after the state writes; the server-backed branch records no ledger event');
   const H = 'b'.repeat(64);
   const H2 = 'c'.repeat(64);
   assert(storedEvidenceHash('sha256_18c2f_ab12cd34', H) === H && storedEvidenceHash(H2, H) === H && storedEvidenceHash(H2, null) === H2 && storedEvidenceHash(H2, 'garbage') === H2 && storedEvidenceHash(H2, undefined) === H2, 'U2 the server hash wins; a missing or unusable one leaves the browser hash');

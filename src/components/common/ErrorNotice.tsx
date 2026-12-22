@@ -1,17 +1,30 @@
 import React from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
 
 interface ErrorNoticeProps {
   message: string | null | undefined;
   className?: string;
+  /** 'warning': an amber, non-blocking notice announced politely (role="status"). Default 'error'. */
+  tone?: 'error' | 'warning';
 }
 
 /**
  * Inline error banner for forms (failed API calls, validation). Announced to screen readers via role="alert".
- * Renders nothing when there is no message.
+ * The warning tone is an amber notice announced politely instead. Renders nothing when there is no message.
  */
-export const ErrorNotice: React.FC<ErrorNoticeProps> = ({ message, className = '' }) => {
+export const ErrorNotice: React.FC<ErrorNoticeProps> = ({ message, className = '', tone = 'error' }) => {
   if (!message) return null;
+  if (tone === 'warning') {
+    return (
+      <div
+        role="status"
+        className={`flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 ${className}`}
+      >
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+        <span>{message}</span>
+      </div>
+    );
+  }
   return (
     <div
       role="alert"

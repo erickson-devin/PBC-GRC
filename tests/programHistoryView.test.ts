@@ -67,6 +67,7 @@ const KINDS: ProgramHistoryRow[] = [
   mk('program_inventory', 'assignment_changed', { targetKind: 'control', targetId: 'AC.L2-3.1.1', duty: 'OWNER', fromKind: null, toKind: 'USER', dueChanged: true }),
   mk('program_inventory', 'sprs_goal_changed', { oldGoal: null, newGoal: 88 }),
   mk('program_inventory', 'ssp_report_options_changed', { offBefore: 0, offAfter: 2 }),
+  mk('program_inventory', 'evidence_hash_mismatch', {}, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
   mk('control_poam', 'entry_changed', { controlStatus: 'PARTIALLY_IMPLEMENTED', ownerChanged: true, milestonesChanged: true, milestoneCount: 2, milestonesCompleted: 1 }, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
   mk('vm_poam', 'item_changed', { source: 'human', oldStatus: 'OPEN', newStatus: 'IN_PROGRESS', ownerChanged: true }, { subjectType: 'poam_item', subjectId: 'i1' }),
   mk('register', 'created', {}, { subjectType: 'tool', subjectId: 't1' }),
@@ -95,6 +96,9 @@ assert(byKind('register', 'updated').what === 'Tool changed: annual cost cents, 
 assert(byKind('register', 'status_changed').what === 'Document status set to Retired (approval withdrawn)', 'V1g status_changed text', byKind('register', 'status_changed').what);
 assert(byKind('program_inventory', 'assignment_changed').what === 'Owner of control AC.L2-3.1.1: assigned to a user, due date changed', 'V1h assignment_changed text', byKind('program_inventory', 'assignment_changed').what);
 assert(byKind('program_inventory', 'sprs_goal_changed').what === 'SPRS goal: None to 88', 'V1i sprs_goal_changed text', byKind('program_inventory', 'sprs_goal_changed').what);
+
+const mismatch = byKind('program_inventory', 'evidence_hash_mismatch');
+assert(mismatch.what === "Evidence upload: the server's SHA-256 differed from the browser's. The server's value is recorded." && mismatch.subject === cmmcDisplayId('AC.L2-3.1.1', 'CMMC_L2') && mismatch.subjectMono === true, 'V1k evidence_hash_mismatch text, with the control as its subject', mismatch);
 
 const odd = [
   view(mk('nope', 'zzz', {})),

@@ -2778,6 +2778,17 @@ async function verifyProgramIsolation() {
         roEvents.rows.length === 1 && JSON.stringify(roEvents.rows[0].detail?.old) === '[]' && JSON.stringify(roEvents.rows[0].detail?.new) === JSON.stringify(['environment', 'controlStatements', 'objectiveDetail', 'inventories', 'diagrams']), // jsonb does not keep key order: compare each key
         '8ar. program_inventory_events: one ssp_report_options_changed event holding the option keys that are off, before and after (no text)', JSON.stringify(roEvents.rows.map((r) => r.detail))
       );
+      // the upload hash mismatch event (#398) passes the real action and entity_id constraints and stays in its program
+      const { recordProgramInventoryEvent } = await import('../server/inventory/programInventoryStore');
+      await recordProgramInventoryEvent({ tenantId: TENANT_X, programId: roProgram.id }, 'evidence_hash_mismatch', 'AC.L1-3.1.1', { actor: 'rls_verify_actor', userId: null }, {});
+      const hmSelect = "SELECT entity_id, detail FROM program_inventory_events WHERE tenant_id = $1 AND program_id = $2 AND action = 'evidence_hash_mismatch'";
+      const hmOwn = await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, hmSelect, [TENANT_X, roProgram.id]);
+      const hmOtherProgram = await queryWithProgram(scopeA, hmSelect, [TENANT_X, roProgram.id]);
+      const hmOtherTenant = await queryWithProgram({ tenantId: TENANT_Y, programId: roProgram.id }, hmSelect, [TENANT_X, roProgram.id]);
+      check(
+        hmOwn.rows.length === 1 && hmOwn.rows[0].entity_id === 'AC.L1-3.1.1' && JSON.stringify(hmOwn.rows[0].detail) === '{}' && hmOtherProgram.rows.length === 0 && hmOtherTenant.rows.length === 0,
+        '8ar. program_inventory_events: an evidence_hash_mismatch event is stored with its control id and read only in its own program scope', JSON.stringify([hmOwn.rows, hmOtherProgram.rows.length, hmOtherTenant.rows.length])
+      );
       await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
 
       // 8as. the program history timeline (#373): the five paged store readers against the live database. Eight rows in one millisecond (their microseconds differ) must read in

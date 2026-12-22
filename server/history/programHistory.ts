@@ -68,7 +68,7 @@ const pick = (raw: RawFacts, keys: readonly string[]): RawFacts => Object.fromEn
 
 const COUNT_PAIR = ['addedCount', 'removedCount'] as const;
 
-/** program_inventory_events: the detail objects of programInventoryStore, programDocumentsStore, assignmentsStore and programs. */
+/** program_inventory_events: the detail objects of programInventoryStore, programDocumentsStore, assignmentsStore, programs and the evidence route. */
 const PROGRAM_INVENTORY_KINDS: Record<string, KindSpec> = {
   tools_changed: { subject: null, facts: (d) => pick(d, [...COUNT_PAIR, 'forced', 'linksRemoved', 'cuiLinksRemoved']) },
   controls_changed: { subject: 'tool', facts: (d) => pick(d, [...COUNT_PAIR, 'evidenceSourceChangedCount']) },
@@ -99,6 +99,7 @@ const PROGRAM_INVENTORY_KINDS: Record<string, KindSpec> = {
   },
   sprs_goal_changed: { subject: null, facts: (d) => ({ oldGoal: d.old, newGoal: d.new }) },
   ssp_report_options_changed: { subject: null, facts: (d) => ({ offBefore: listLength(d.old), offAfter: listLength(d.new) }) },
+  evidence_hash_mismatch: { subject: 'control', facts: () => ({}) },
 };
 
 const DEVICE_LIFECYCLE_KINDS: Record<string, KindSpec> = {

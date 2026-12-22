@@ -342,6 +342,8 @@ console.log('--- DU20 DocumentAttachmentsDialog source ---');
   assert(at >= 0 && call.includes("'Governance document'") && !call.includes('doc.title') && !call.includes('.title'), 'DU20a: the upload description is the fixed text, never the title', call);
   assert(src.includes('<EvidenceAttachFieldset'), 'DU20b: the shared attach fieldset');
   assert(src.includes('!isInheritedEvidenceCopy(e.id)'), 'DU20c: copies shared from another control are not offered');
+  const flagAt = src.indexOf('setHashMismatch(uploaded.hashMismatch === true)');
+  assert(flagAt > at && flagAt < src.indexOf('onLink(uploaded.id') && src.includes('<ErrorNotice tone="warning"'), 'DU20d: a hash mismatch is shown as a warning, set before the link so it shows even when linking fails');
 }
 
 console.log('--- DU21 DocumentRegisterPanel source ---');

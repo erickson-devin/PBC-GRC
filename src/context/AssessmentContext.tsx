@@ -96,7 +96,7 @@ import { recordAuditEvent, describeNotesForLedger } from '../data/audit/auditLog
 import { planStigNarratives } from '../utils/stigNarrativePlan';
 import { applyControlNext, planControlRole, planControlStatus, planStarterTemplate } from '../utils/controlEditPlan';
 import type { ControlDecisionOutcome } from '../data/telemetry/configResultsView';
-import { inheritedCopyId, storedEvidenceHash, withUploadedEvidence } from '../data/evidenceRecordView';
+import { evidenceHashMismatch, inheritedCopyId, storedEvidenceHash, withUploadedEvidence } from '../data/evidenceRecordView';
 
 export type NavigationTab =
   | 'dashboard'
@@ -129,6 +129,9 @@ const statusesOf = (objectives: Record<string, { status: ObjectiveStatus }> | un
   for (const [id, o] of Object.entries(objectives ?? {})) if (o) out[id] = o.status;
   return out;
 };
+
+/** What one upload returns: the record, and whether the server's SHA-256 differed from this browser's (#398). The flag is never stored. */
+type UploadedEvidence = EvidenceItem & { hashMismatch: boolean };
 
 interface AssessmentContextType {
   state: AssessmentState;
@@ -190,7 +193,7 @@ interface AssessmentContextType {
   resolveSspMetadataConflict: (choice: 'browser' | 'server') => Promise<void>;
   /** True while this browser holds SSP details that are not on the server and this user cannot save them (a Tenant Owner or Admin has to open the program). */
   sspMetadataNeedsOwner: boolean;
-  uploadEvidence: (controlId: string, file: File, description?: string) => Promise<EvidenceItem>;
+  uploadEvidence: (controlId: string, file: File, description?: string) => Promise<UploadedEvidence>;
   /** Resolves true when the evidence was removed, false when it was refused (no permission, or the server could not delete it). */
   removeEvidence: (evidenceId: string) => Promise<boolean>;
   resetAssessment: () => Promise<void>;
@@ -1800,7 +1803,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     controlId: string,
     file: File,
     description?: string
-  ): Promise<EvidenceItem> => {
+  ): Promise<UploadedEvidence> => {
     if (!canEdit) {
       throw new Error('Read-Only access: Evidence uploads are restricted for your role.');
     }
@@ -1854,7 +1857,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           evidenceIndex: withUploadedEvidence(prev.evidenceIndex, [primary, ...inheritedItems]),
         }));
 
-        return primary;
+        return { ...primary, hashMismatch: evidenceHashMismatch(fileHash, stored.fileHash) };
       }
     } catch {
       // Browser-only tenants fall back to the local vault below
@@ -1920,7 +1923,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       newState: { controlId, sha256: fileHash, sizeBytes: file.size, fileName: fileNameDescriptor },
     }).catch(() => {});
 
-    return newItem;
+    return { ...newItem, hashMismatch: false };
   }, [canEdit, currentTenant.id, currentTenant.serverBacked, programId, programScope, auditMetadata, currentUser.id, currentUser.email, currentUser.roles, currentUser.name, createLiveEvidenceUploadUrl, mergeLiveEvidence]);
 
   // Action: Remove Evidence

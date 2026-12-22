@@ -524,6 +524,33 @@ async function runArtifactGeneratorTests() {
     const pathPkg = await generateMachineReadablePackage(sspDoc, pathState, { serverBacked: true });
     assert(!JSON.stringify(pathPkg).includes('/app/data/evidence') && pathPkg.integrityChecksum.length === 64, 'P402-E3 a stale disk path in the state never reaches a server-backed package, and the checksum is still a SHA-256');
 
+    // #397: the package holds a SHA-256 or null, never a placeholder
+    const hashState = (fileHash: string | undefined): AssessmentState => ({ ...mockAssessmentState, evidenceIndex: [{ ...mockEvidence[0], fileHash } as EvidenceItem] });
+    for (const placeholder of ['sha256_18c2f_ab12cd34', 'sha256-unavailable']) {
+      const phPkg = await generateMachineReadablePackage(sspDoc, hashState(placeholder));
+      assert(phPkg.evidenceIndex[0].fileHash === null && !JSON.stringify(phPkg).includes(placeholder), `P397-1 the placeholder "${placeholder}" exports as null and appears nowhere in the package`);
+    }
+    const noHashPkg = await generateMachineReadablePackage(sspDoc, hashState(undefined));
+    assert('fileHash' in noHashPkg.evidenceIndex[0] && noHashPkg.evidenceIndex[0].fileHash === null && JSON.stringify(noHashPkg).includes('"fileHash":null'), 'P397-2 a missing hash keeps the key, with null');
+    assert(/^[0-9a-f]{64}$/.test(mockEvidence[0].fileHash as string) && pkg.evidenceIndex[0].fileHash === mockEvidence[0].fileHash, 'P397-3 a recorded SHA-256 exports unchanged');
+    // The clock is held so that the two packages differ by the evidence hash only (packageId and exportTimestamp are part of the checksum)
+    const realNow = Date.now;
+    const realIso = Date.prototype.toISOString;
+    let held: Awaited<ReturnType<typeof generateMachineReadablePackage>>[];
+    try {
+      Date.now = () => 0;
+      Date.prototype.toISOString = () => '2026-09-14T12:00:00.000Z';
+      held = [
+        await generateMachineReadablePackage(sspDoc, hashState('sha256-unavailable')),
+        await generateMachineReadablePackage(sspDoc, hashState('sha256-unavailable')),
+        await generateMachineReadablePackage(sspDoc, hashState(mockEvidence[0].fileHash)),
+      ];
+    } finally {
+      Date.now = realNow;
+      Date.prototype.toISOString = realIso;
+    }
+    assert(/^[0-9a-f]{64}$/.test(held[0].integrityChecksum) && held[0].integrityChecksum === held[1].integrityChecksum && held[0].integrityChecksum !== held[2].integrityChecksum, 'P397-4 the checksum of a placeholder package is a SHA-256 of what it holds: stable, and different with a recorded hash');
+
     // Verify SHA-256 computation utility
     const testHash = await computeSha256('EVENT_HORIZON_GRC_AUDIT_PAYLOAD');
     assert(testHash.length === 64, `SHA-256 hex digest has exact 64 character length (found: ${testHash.length})`);
