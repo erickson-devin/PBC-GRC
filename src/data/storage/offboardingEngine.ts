@@ -14,7 +14,7 @@ import type { AssessmentObjective } from '../../types/assessment';
 import { CompiledDocument, POAMEntry } from '../../types/report';
 import { CertificateOfDestruction, AuditLogEntry } from '../../types/audit';
 import { StorageService } from '../../services/storageService';
-import { ENCLAVE_ASSETS_KEY_PREFIX, FLEET_KEY_PREFIX } from '../../services/browserStorageScrub';
+import { removeOrganizationCache } from '../../services/organizationCache';
 import { loadLedger, computeSha256, canonicalJson } from '../audit/auditLogger';
 import { compileNistSSP, generatePOAMEntries } from '../reports/documentCompilers';
 import { summarizeScope } from '../telemetry/assetScope';
@@ -358,18 +358,7 @@ export async function executeCryptographicDestruction(params: {
   }
 
   if (typeof window !== 'undefined' && window.localStorage) {
-    const storage = window.localStorage;
-    const keysToRemove = [
-      `pbc_cmmc_assessment_v3_${params.tenantId}`,
-      `pbc_assessment_${params.tenantId}`,
-      `pbc_audit_ledger_${params.tenantId}`,
-      `${FLEET_KEY_PREFIX}${params.tenantId}`,
-      `${ENCLAVE_ASSETS_KEY_PREFIX}${params.tenantId}`,
-      // every other program's assessment cache (pbc_cmmc_assessment_v3_<tenant>::<program>) and the active-program choice
-      ...StorageService.listProgramKeys(params.tenantId),
-    ];
-    for (const key of keysToRemove) storage.removeItem(key);
-    if (keysToRemove.some((key) => storage.getItem(key) !== null)) {
+    if (!removeOrganizationCache(window.localStorage, params.tenantId)) {
       throw new Error('Could not clear all of the enclave\'s data from this browser; no removal record was issued.');
     }
   }

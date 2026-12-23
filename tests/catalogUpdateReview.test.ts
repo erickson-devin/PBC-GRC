@@ -189,7 +189,7 @@ assert(ctxSrc.includes('openControlAtObjective') && ctxSrc.includes('clearFocusO
 assert(!/console\./.test(hookSrc) && !/console\./.test(helperSrc), 'R8 the hook and the helper have no console');
 const storageCalls = [...hookSrc.matchAll(/localStorage\.(\w+)\(([^)]*)\)/g)];
 assert(storageCalls.length === 2 && storageCalls.every((x) => x[2].startsWith('dismissKey')) && !/sessionStorage/.test(hookSrc) && !/localStorage|sessionStorage/.test(helperSrc), 'R8 the hook touches browser storage only through the dismissal key', storageCalls.map((x) => x[0]));
-assert(/catalogUpdateKeyPrefix\(tenantId\)/.test(tenantSrc), 'R8 removing a tenant clears its dismissal keys');
+assert(/removeOrganizationCache\(window\.localStorage, tenantId\)/.test(tenantSrc) && /catalogUpdateKeyPrefix\(id\)/.test(readSrc('src/services/organizationCache.ts')), 'R8 removing a tenant clears its dismissal keys');
 assert(hookSrc.includes('serverBacked') && hookSrc.includes('!serverBacked && state.catalogUpdate') && hookSrc.includes('getCatalogUpdateChanges(tenantId, programId)'), 'R8 a server-backed tenant ignores the cache record and asks the server');
 
 console.log('\n--- The notice ---');

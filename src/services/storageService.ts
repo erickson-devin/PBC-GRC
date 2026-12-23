@@ -11,7 +11,6 @@ import {
   stripObjectiveNarrativesForCache,
   stripSspMetadataForCache,
 } from './browserStorageScrub';
-import { activeProgramStorageKey } from '../data/programSync';
 import { NOT_RECORDED } from '../data/reports/documentDefaults';
 import { cmmcDisplayId } from '../data/cmmcGuide/displayId';
 import { recordedSha256 } from '../data/evidenceRecordView';
@@ -360,35 +359,5 @@ export const StorageService = {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  },
-
-  /** Every browser-storage key of a tenant's non-default programs (`<tenant key>::<program>`), plus its active-program choice. */
-  listProgramKeys(tenantId: string): string[] {
-    const prefix = `${this.getTenantKey(tenantId)}::`;
-    const keys: string[] = [];
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(prefix)) keys.push(k);
-      }
-      const activeKey = activeProgramStorageKey(tenantId);
-      if (localStorage.getItem(activeKey) !== null) keys.push(activeKey);
-    } catch {
-      // storage unavailable: nothing to list
-    }
-    return keys;
-  },
-
-  /**
-   * Clear all storage for a specific tenant: the legacy (default program) cache, every other program's cache, and the
-   * active-program choice
-   */
-  clearTenant(tenantId: string): void {
-    try {
-      for (const key of this.listProgramKeys(tenantId)) localStorage.removeItem(key);
-      localStorage.removeItem(this.getTenantKey(tenantId));
-    } catch (err) {
-      console.error(`Failed to clear storage for tenant ${tenantId}:`, err);
-    }
   },
 };

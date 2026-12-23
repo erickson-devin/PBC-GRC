@@ -58,7 +58,7 @@ import {
 } from '../data/teamSync';
 import { findControlDefinition, getFrameworkControls } from '../data/frameworks';
 import { migrateCachedObjectives } from '../data/cmmcGuide/migration';
-import { catalogUpdateKeyPrefix } from '../data/cmmcGuide/catalogUpdateReview';
+import { reconcileOrganizationCaches, removeOrganizationCache } from '../services/organizationCache';
 import { tabOwnsStoredSession } from '../services/tabSession';
 import { isTabLocked, waitForUnlock } from '../services/idleLock';
 import { MAX_OBJECTIVE_BULK, MAX_OBJECTIVE_IMPORT, type LoweredControl, type ObjectiveImportResult, type ObjectiveInput, type ObjectiveRecord } from '../types/controlObjectives';
@@ -654,6 +654,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const run = (async (): Promise<Tenant[] | null> => {
+      const epoch = teamEpoch.current; // moves on at sign-out: an answer that arrives after it removes nothing
       setTenantSync((prev) => ({ ...prev, status: 'syncing', error: null }));
       try {
         const [listed, platform] = await Promise.all([ApiClient.listMyTenantsResult(ref), ApiClient.getPlatformStatus(ref)]);
@@ -671,16 +672,18 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (ended.length > 0) setAccessEnded(prev => mergeAccessEnded(prev, ended));
         setMyAccessExpiry(Object.fromEntries(server.filter(s => s.source === 'membership').map(s => [s.id, s.accessExpiresOn ?? null])));
 
-        const result = mergeServerTenants(liveTenantsRef.current, server, new Date(), { placeholderIds: [DEFAULT_BLANK_TENANT.id] });
+        const cachedTenants = liveTenantsRef.current; // as they were before this sync's merge
+        const result = mergeServerTenants(cachedTenants, server, new Date(), { placeholderIds: [DEFAULT_BLANK_TENANT.id] });
         setLiveTenants(result.tenants);
         setCurrentUser((prev) => ({ ...prev, roles: applyRoleSync(prev.roles ?? {}, result) }));
         setLiveActiveTenantId((prev) => pickActiveTenantId(prev, result.tenants, result.serverTenantIds, [DEFAULT_BLANK_TENANT.id]));
         // A user who already has tenants on the server does not need the first-run wizard
         if (server.length > 0 || expired.length > 0) setIsOnboardingModalOpen(false);
         setTenantSync({ status: 'synced', lastSyncedAt: new Date().toISOString(), error: null, outcome: 'verified' });
+        // #430: only a complete answer, for a session that is still this tab's, may remove another copy
+        if (listed.listing && isCurrentResponse(epoch, teamEpoch.current) && tabOwnsStoredSession()) reconcileOrganizationCaches(localStorage, listed.listing, cachedTenants);
         // #84: a stack profile only this browser holds is sent to the server once (write roles: Tenant Owner, Admin and MSP Admin; the server keeps the first one
         // until somebody edits it). Nothing is awaited: the sync result does not depend on it, and a failure retries on the next load.
-        const cachedTenants = liveTenantsRef.current;
         for (const s of server) {
           if (s.source !== 'membership') continue;
           const profile = planStackProfileUpload(s, cachedTenants.find(t => t.id === s.id)?.stackProfile);
@@ -1902,18 +1905,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     // 3. Clean up tenant localStorage data
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.removeItem(`pbc_cmmc_assessment_v3_${tenantId}`);
-        window.localStorage.removeItem(`pbc_assessment_${tenantId}`);
-        window.localStorage.removeItem(`pbc_audit_ledger_${tenantId}`);
-        window.localStorage.removeItem(overlayFiltersStorageKey(tenantId));
-        // every other program's assessment cache (pbc_cmmc_assessment_v3_<tenant>::<program>) and the active-program choice
-        StorageService.listProgramKeys(tenantId).forEach(key => window.localStorage.removeItem(key));
-        // the objective update notice's dismissals (a revision and a user id only)
-        Object.keys(window.localStorage).filter((k) => k.startsWith(catalogUpdateKeyPrefix(tenantId))).forEach((k) => window.localStorage.removeItem(k));
-      } catch {}
-    }
+    if (typeof window !== 'undefined' && window.localStorage) removeOrganizationCache(window.localStorage, tenantId);
     // evidence files live in IndexedDB, not localStorage
     void EvidenceVault.clearTenant(tenantId);
 
@@ -1946,7 +1938,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   /**
    * Sign-out: the tenant list, roles, team and programs in this browser belong to the person who just left. Per-tenant
-   * assessment caches and the audit ledger stay (offline caches, keyed by tenant and program).
+   * assessment caches and the audit ledger stay (offline caches, keyed by tenant and program), and so does the ids-only
+   * record of server organizations (#430), which a later sync uses to remove what the server no longer lists.
    */
   const resetForSignOut = useCallback(() => {
     syncInFlight.current = null;

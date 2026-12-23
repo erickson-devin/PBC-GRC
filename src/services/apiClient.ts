@@ -18,7 +18,7 @@ export interface UploadUrlResponse {
   evidence: EvidenceItem;
 }
 
-import { ServerTenant, ExpiredMembership, isPasswordChangeRequired, parseExpiredTenants, parseServerTenants } from '../data/tenantSync';
+import { ServerTenant, ExpiredMembership, VerifiedTenantListing, isPasswordChangeRequired, parseExpiredTenants, parseServerTenants, parseVerifiedListing } from '../data/tenantSync';
 import type { MemberProfilePatch } from '../data/membershipView';
 import {
   ServerInvitation,
@@ -275,7 +275,7 @@ async function apiFetch(input: string, init: RequestInit): Promise<Response> {
 
 /** What GET /api/v1/tenants answered (see ApiClient.listMyTenantsResult). */
 export type ListMyTenantsResult =
-  | { kind: 'ok'; tenants: ServerTenant[]; expiredTenants?: ExpiredMembership[] }
+  | { kind: 'ok'; tenants: ServerTenant[]; expiredTenants?: ExpiredMembership[]; listing?: VerifiedTenantListing }
   | { kind: 'rejected' }
   | { kind: 'password_change_required' };
 
@@ -1975,7 +1975,8 @@ export const ApiClient = {
     if (!res.ok) throw apiErrorFromResponse(res.status, body);
     const listBody = await res.json();
     const expired = parseExpiredTenants(listBody);
-    return { kind: 'ok', tenants: parseServerTenants(listBody), ...(expired.length ? { expiredTenants: expired } : {}) };
+    const listing = parseVerifiedListing(listBody);
+    return { kind: 'ok', tenants: parseServerTenants(listBody), ...(expired.length ? { expiredTenants: expired } : {}), ...(listing ? { listing } : {}) };
   },
 
   /**

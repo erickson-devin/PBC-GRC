@@ -24,6 +24,7 @@ import {
   runBrowserStorageScrub,
 } from '../src/services/browserStorageScrub';
 import { StorageService } from '../src/services/storageService';
+import { reconcileOrganizationCaches, removeOrganizationCache } from '../src/services/organizationCache';
 import { redactLedgerNotesExcerpts, recordAuditEvent, verifyAuditChain, loadLedger, describeNotesForLedger, describeAddressForLedger } from '../src/data/audit/auditLogger';
 import { ingestAccretionDiscoveryPayload } from '../src/data/telemetry/assetRegistry';
 import type { AssessmentState } from '../src/types/cmmc';
@@ -303,6 +304,7 @@ async function main() {
     'src/services/failedMoves.ts',
     'src/services/idleLock.ts', // the session lock record (an opaque session reference and a timestamp) and the last-input time, never a session or CUI (#163)
     'src/services/legacySessionScrub.ts', // writes the stored user records back with the legacy session JWT removed (#43)
+    'src/services/organizationCache.ts', // the per-account record of server organizations: user and organization ids only, never content (#430)
     'src/services/storageService.ts',
   ].sort();
   assert(JSON.stringify(writers) === JSON.stringify(allowed), 'S13 the set of src files that write browser storage equals the reviewed allow-list', writers);
@@ -799,7 +801,62 @@ async function main() {
   assert(fleetCallers.length === 0 && !tenantCtxSrc.includes('clearEnclaveFleet(') && tenantCtxSrc.includes('removeLegacyFleetCache(localStorage, target.id)'), 'FSrc1 no screen or context reads or writes the fleet any more; moving to the server still removes the old copy', fleetCallers);
   const scrubSrc = readSrcN('src/services/browserStorageScrub.ts');
   assert(scrubSrc.indexOf('FLEET_KEY_PREFIX)) continue') > 0 && scrubSrc.indexOf('FLEET_KEY_PREFIX)) continue') < scrubSrc.indexOf('const registry = readRegistryIds(storage)'), 'FSrc2 the fleet keys are removed before the registry is read');
-  assert(readSrcN('src/data/storage/offboardingEngine.ts').includes('FLEET_KEY_PREFIX'), 'FSrc3 offboarding purges the fleet key');
+  assert(readSrcN('src/data/storage/offboardingEngine.ts').includes('removeOrganizationCache(') && readSrcN('src/services/organizationCache.ts').includes('FLEET_KEY_PREFIX'), 'FSrc3 offboarding purges the fleet key');
+
+  console.log('\n--- Organizations the server no longer lists (#430) ---');
+  const KNOWN = 'pbc_server_organizations_v1';
+  const orgKeys = (id: string): string[] => [
+    ASSESSMENT_KEY_PREFIX + id, `${ASSESSMENT_KEY_PREFIX}${id}::p1`, LEGACY_ASSESSMENT_KEY_PREFIX + id, LEDGER_KEY_PREFIX + id, FLEET_KEY_PREFIX + id,
+    `pbc_enclave_assets_v1_${id}`, `pbc_overlay_filters_${id}`, `pbc_active_program_${id}`, `pbc_catalog_update_reviewed_${id}_p1_r1_u1`,
+  ];
+  const seeded = (ids: string[], record?: unknown, store = new MemoryStorage()): MemoryStorage => {
+    for (const id of ids) for (const k of orgKeys(id)) store.setItem(k, 'x');
+    if (record !== undefined) store.setItem(KNOWN, typeof record === 'string' ? record : JSON.stringify(record));
+    return store;
+  };
+  const kept = (store: MemoryStorage, id: string) => orgKeys(id).every((k) => store.getItem(k) !== null);
+  const gone = (store: MemoryStorage, id: string) => orgKeys(id).every((k) => store.getItem(k) === null);
+  const listing = (ids: string[], userId = 'u1') => ({ userId, listedIds: ids, memberIds: ids });
+  const recordIs = (store: MemoryStorage, expected: unknown) => store.getItem(KNOWN) === JSON.stringify(expected);
+
+  const oc1 = seeded(['a', 'b'], { u1: ['a', 'b'] });
+  const n1 = reconcileOrganizationCaches(oc1, listing(['a']), []);
+  assert(n1 === 1 && gone(oc1, 'b') && kept(oc1, 'a') && recordIs(oc1, { u1: ['a'] }), 'OC1 after sign-out, a recorded organization that is no longer listed loses every key, ledger included', n1);
+  const oc11 = seeded(['a'], { u1: ['a'] });
+  assert(reconcileOrganizationCaches(oc11, listing(['a']), [{ id: 'a', serverBacked: true }]) === 0 && kept(oc11, 'a'), 'OC11 an organization still listed keeps its keys');
+  const oc2 = seeded(['b']);
+  reconcileOrganizationCaches(oc2, listing(['a']), [{ id: 'b', serverBacked: true }]);
+  assert(gone(oc2, 'b'), 'OC2 a cached server-backed organization that is no longer listed loses its keys with no record yet');
+  const oc3 = seeded(['c'], { u1: ['c'] });
+  assert(reconcileOrganizationCaches(oc3, listing([]), [{ id: 'c' }]) === 0 && kept(oc3, 'c'), 'OC3 a browser-only organization is never touched');
+  const oc4 = seeded(['x']);
+  reconcileOrganizationCaches(oc4, listing([]), []);
+  assert(kept(oc4, 'x'), 'OC4 an id in neither the record nor the cached list is never examined');
+  const oc5 = seeded(['b'], { u1: ['b'], u2: ['b'] });
+  reconcileOrganizationCaches(oc5, listing([]), []);
+  assert(kept(oc5, 'b') && recordIs(oc5, { u2: ['b'] }), 'OC5a another account\'s record keeps the cache', oc5.getItem(KNOWN));
+  reconcileOrganizationCaches(oc5, listing([], 'u2'), []);
+  assert(gone(oc5, 'b') && oc5.getItem(KNOWN) === null, 'OC5b it goes once that account no longer lists it either, and the empty record is removed');
+  const oc6 = seeded(['b'], 'garbage');
+  assert(reconcileOrganizationCaches(oc6, listing(['a']), [{ id: 'b', serverBacked: true }]) === 0 && kept(oc6, 'b') && recordIs(oc6, { u1: ['a'] }), 'OC6 an unreadable record deletes nothing and is written afresh');
+  class BlockedRemoval extends MemoryStorage {
+    removeItem(_k: string): void { throw new Error('blocked'); }
+  }
+  const oc7 = seeded(['b'], { u1: ['b'] }, new BlockedRemoval());
+  let n7: number | null = null;
+  try { n7 = reconcileOrganizationCaches(oc7, listing([]), []); } catch {}
+  assert(n7 === 0 && recordIs(oc7, { u1: ['b'] }), 'OC7 a removal that fails does not throw, and stays recorded for the next sync', n7);
+  const oc8 = seeded(['t1', 't10']);
+  assert(removeOrganizationCache(oc8, 't1') && gone(oc8, 't1') && kept(oc8, 't10'), 'OC8 removing t1 leaves every key of t10');
+  assert(!readSrcN('src/services/organizationCache.ts').includes('console.'), 'OC9 the cache removal logs nothing');
+  const syncStart = tenantCtxSrc.indexOf('const syncTenantsFromServer = useCallback');
+  const syncBody = tenantCtxSrc.slice(syncStart, tenantCtxSrc.indexOf('catch (err', syncStart));
+  const reconcileLine = syncBody.split('\n').find((l) => l.includes('reconcileOrganizationCaches(')) ?? '';
+  assert(
+    tenantCtxSrc.split('reconcileOrganizationCaches(').length === 2 && syncBody.indexOf("outcome: 'verified'") > 0 && syncBody.indexOf('reconcileOrganizationCaches(') > syncBody.indexOf("outcome: 'verified'") &&
+      reconcileLine.includes('listed.listing') && reconcileLine.includes('isCurrentResponse(') && reconcileLine.includes('tabOwnsStoredSession()'),
+    'OC10 the sync removes caches only after a verified, complete answer for this tab\'s own session', reconcileLine,
+  );
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);
