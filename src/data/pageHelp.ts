@@ -423,9 +423,9 @@ export const PAGE_HELP: Readonly<Record<PageHelpId, PageHelpEntry>> = {
     goodToKnow: ['These roles control this application only. Access to your own systems is managed, and assessed, in those systems.'],
   },
   audit_logs: {
-    title: 'Immutable Audit Trail',
+    title: 'Audit Trail',
     purpose: [
-      'A record of what was done in this application: who changed which answer, added or removed evidence, or changed access, and when. Each entry is chained to the one before it with a SHA-256 hash, so a removed or altered entry can be detected.',
+      'A record of what was done in this application in this browser: who changed which answer, removed evidence or exported a document, and when. Each entry is chained to the one before it with a SHA-256 hash, so an entry that was changed or taken out of the middle can be detected.',
       'It does not hold the text of notes, narratives or files: only what happened and to which item.',
     ],
     assessor: [
@@ -448,6 +448,7 @@ export const PAGE_HELP: Readonly<Record<PageHelpId, PageHelpEntry>> = {
     goodToKnow: [
       'If this application holds sensitive data, it is part of your boundary, and this trail is one of the audit records an assessor may ask for.',
       'For an organization kept on the server, Program history lists the changes the server recorded for the open program. Those records are not part of the hash chain, and the JSON audit package does not include them.',
+      'The trail is kept in this browser only. It can show that an entry was altered, but it cannot stop someone with access to this browser from deleting the whole trail. Export it if you need to keep it.',
     ],
   },
   guidance: {

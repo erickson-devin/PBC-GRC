@@ -232,7 +232,7 @@ export const Sidebar: React.FC = () => {
         },
         {
           id: 'audit_logs',
-          label: 'Immutable Audit Trail',
+          label: 'Audit Trail',
           icon: ShieldCheck,
         },
         {

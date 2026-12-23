@@ -565,13 +565,9 @@ async function runTestSuite() {
   assert(s280Docs.length === 0, 'S280-2: no document says a file can be uploaded to, imported into or submitted to eMASS', s280Docs.join(', '));
   assert(modalSrc.split('{CONTROL_MATRIX_CSV_NOTE}').length - 1 === 2 && modalSrc.split('Download control matrix (CSV)').length - 1 === 2 && !modalSrc.includes('instant entry'), 'S280-3: both panels name the export and say what it is not');
   const s280Handler = modalSrc.slice(modalSrc.indexOf('const handleDownloadControlMatrix'), modalSrc.indexOf('if (!isOpen) return null;'));
-  const s280Event = s280Handler.slice(s280Handler.indexOf('recordAuditEvent({'));
-  assert(
-    s280Handler.indexOf('downloadControlMatrixCsv(') > 0 && s280Handler.indexOf('downloadControlMatrixCsv(') < s280Handler.indexOf('recordAuditEvent({') &&
-      s280Event.includes("actionType: 'DOCUMENT_EXPORTED'") && s280Event.includes("targetEntity: 'CONTROL_MATRIX_CSV'") && s280Event.includes('metadata: { programId: activeProgram?.id ?? null }'),
-    'S280-4: the export is recorded in the audit ledger, with its program, after the download'
-  );
-  assert(s280Event.includes("newState: { format: 'csv', framework: activeFramework, controlCount: frameworkControls.length }") && !/formData|systemName|organizationName|implementationNotes|state\./.test(s280Event), 'S280-5: the event holds the format, framework and row count only');
+  const s280RecordAt = s280Handler.indexOf("recordExport('CONTROL_MATRIX_CSV', 'csv')");
+  assert(s280Handler.indexOf('downloadControlMatrixCsv(') > 0 && s280Handler.indexOf('downloadControlMatrixCsv(') < s280RecordAt, 'S280-4: the export is recorded in the audit ledger after the download');
+  assert(!s280Handler.includes('recordAuditEvent(') && !/formData|systemName|organizationName|implementationNotes|state\./.test(s280Handler.slice(s280RecordAt)), 'S280-5: the record carries the document kind and format only');
   const s280Compiler = s237Read('sprsCompiler.ts');
   assert(s280Compiler.includes('_control_matrix_') && !s280Compiler.includes('_emass_matrix_'), 'S280-6: the file name says control matrix');
   const s280Viewer = srcFiles.find((f) => f.rel === 'src/components/audit/AuditTrailViewer.tsx')!.text;

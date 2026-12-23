@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useDocumentRegister, type DocumentUsage } from '../../hooks/useDocumentRegister';
 import { useProgramDocuments } from '../../hooks/useProgramDocuments';
@@ -110,6 +111,7 @@ const plural = (n: number, one: string, many: string): string => (n === 1 ? one 
  */
 export const DocumentRegisterPanel: React.FC = () => {
   const { currentTenant, canEdit, activeProgram, programsStatus, activeFramework } = useTenant();
+  const recordExport = useRecordExport();
   const { state, frameworkControls, setPreviewEvidence, setActiveTab } = useAssessment();
   const tenantId = currentTenant.id;
   const headingId = useId();
@@ -238,6 +240,7 @@ export const DocumentRegisterPanel: React.FC = () => {
       ? primaryLabelMap(shown, prog.attachments, state.evidenceIndex, liveIds)
       : Object.fromEntries(shown.map((d) => [d.id, d.locationUrl ?? '']));
     downloadCsv(fileName, documentRegisterCsv(shown, { today, controlCounts: programReady ? controlCounts : {}, primaryLabel }));
+    void recordExport('DOCUMENT_REGISTER', 'csv');
     showNotification(`Exported ${shown.length} ${plural(shown.length, 'document', 'documents')} to ${fileName}.`);
   };
 

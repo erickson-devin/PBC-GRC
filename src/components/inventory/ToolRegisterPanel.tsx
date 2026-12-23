@@ -20,6 +20,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { useAssessment } from '../../context/AssessmentContext';
 import { usePendingFocus, findByDataId, scrollAndFocus, PENDING_FOCUS_MISSED } from '../../hooks/usePendingFocus';
 import { useToolRegister } from '../../hooks/useToolRegister';
@@ -134,6 +135,7 @@ const poamButton = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border
  */
 export const ToolRegisterPanel: React.FC = () => {
   const { currentTenant, canEdit, activeProgram, programsStatus, programs, setIsStackSurveyModalOpen, activeFramework } = useTenant();
+  const recordExport = useRecordExport();
   const { frameworkControls, state, setSelectedControlId, openSspSection, notesStatus, requestFocus, setPreviewEvidence } = useAssessment();
   const tenantId = currentTenant.id;
   const headingId = useId();
@@ -292,6 +294,7 @@ export const ToolRegisterPanel: React.FC = () => {
     const fileName = `tools-and-services-${today}.csv`;
     const vendorsById = Object.fromEntries(vendors.vendors.map((v) => [v.id, v.name]));
     downloadCsv(fileName, toolRegisterCsv(shown, { includeCost: reg.showCost, controlCounts: programReady ? counts : undefined, vendorsById }));
+    void recordExport('TOOL_REGISTER', 'csv');
     showNotification(`Exported ${shown.length} ${shown.length === 1 ? 'tool' : 'tools'} to ${fileName}.`);
   };
 

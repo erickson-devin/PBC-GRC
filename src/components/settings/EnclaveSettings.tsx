@@ -21,6 +21,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { withEffectiveStack } from '../../data/effectiveStackProfile';
 import { useAssessment } from '../../context/AssessmentContext';
 import { PolicyControlReferenceDialog } from '../matrix/PolicyControlReferenceDialog';
@@ -39,6 +40,7 @@ import { unsavedProgramFields } from '../../services/unsavedText';
 import { frameworkPolicySummary } from '../../data/tenantFrameworkPolicy';
 export const EnclaveSettings: React.FC = () => {
   const { currentTenant, setIsStackSurveyModalOpen, canEdit, activeFramework, activeProgram, updateProgram, canManagePrograms } = useTenant();
+  const recordExport = useRecordExport();
   const cryptoModules = useFipsModules();
   const { setActiveTab } = useAssessment();
   const [referenceControlId, setReferenceControlId] = useState<string | null>(null);
@@ -91,6 +93,7 @@ export const EnclaveSettings: React.FC = () => {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    void recordExport('FAMILY_POLICY', 'md');
   };
 
   const handleCopyPolicy = (markdown: string) => {

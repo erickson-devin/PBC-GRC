@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { useSspProfile } from '../../hooks/useSspProfile';
 import { useSspReviews } from '../../hooks/useSspReviews';
 import { useSspInventory } from '../../hooks/useSspInventory';
@@ -104,6 +105,7 @@ export const SSPBuilder: React.FC = () => {
   } = useAssessment();
 
   const { currentTenant, canEdit, activeFramework, activeProgram, teamMembers, teamError } = useTenant();
+  const recordExport = useRecordExport();
   const profileHook = useSspProfile();
   const reviews = useSspReviews();
   // 1.3 and 1.4: the Tools and Services register (read here) and the program's data inventory (edited in 1.4)
@@ -228,6 +230,7 @@ export const SSPBuilder: React.FC = () => {
 
   const handlePrint = () => {
     window.print();
+    void recordExport('NIST_SP_800_18_SSP', 'print');
   };
 
   // The identifier, categorization, roles and maintenance answers are worded by the shared output module, as in the compiled SSP and the Markdown

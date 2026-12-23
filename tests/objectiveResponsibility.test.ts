@@ -308,7 +308,7 @@ assert(
   'BR7: the restore removes the vendor names from the state before it is kept and passes the resolved providers to the upload'
 );
 const exportSlice = ctxSource.slice(ctxSource.indexOf('const exportAssessmentJSON'), ctxSource.indexOf('// Action: Export Markdown'));
-assert(!exportSlice.includes('recordAuditEvent(') && !exportSlice.includes('console.'), 'BR8: the export records no audit event and logs nothing');
+assert(exportSlice.includes("recordExport('ASSESSMENT_BACKUP', 'json')") && !exportSlice.includes('recordAuditEvent(') && !exportSlice.includes('console.'), 'BR8: the export is recorded by kind and format only and logs nothing');
 
 console.log('--- Responsibility filter of the matrix (#334) ---');
 const obj = (status: ObjectiveStatus, responsibility?: 'OWN' | 'SHARED' | 'INHERITED') => ({ status, ...(responsibility ? { responsibility } : {}) });

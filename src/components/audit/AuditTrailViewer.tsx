@@ -21,6 +21,8 @@ import {
   verifyAuditChain,
   exportAuditPackageJson,
 } from '../../data/audit/auditLogger';
+import { AUDIT_TRAIL_COPY, auditTrailIntro } from '../../data/audit/auditTrailCopy';
+import { useRecordExport } from '../../hooks/useRecordExport';
 
 import { DialogOverlay, DialogTitle } from '../common/DialogOverlay';
 import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
@@ -32,6 +34,7 @@ import { formatUtcDateTime, inUtcDayRange, utcDayRange } from '../../utils/utcDa
 
 export const AuditTrailViewer: React.FC = () => {
   const { currentTenant, programs, activeProgram } = useTenant();
+  const recordExport = useRecordExport();
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [verification, setVerification] = useState<AuditVerificationResult | null>(null);
@@ -94,6 +97,9 @@ export const AuditTrailViewer: React.FC = () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    // Recorded after the file is built, so the exported ledger does not contain its own export
+    await recordExport('AUDIT_LEDGER', 'json');
+    await loadData();
   };
 
   const handleCopyHash = (text: string) => {
@@ -181,10 +187,10 @@ export const AuditTrailViewer: React.FC = () => {
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight flex items-center gap-2">
-            <span>Cryptographically Verifiable Audit Ledger</span>
+            <span>{AUDIT_TRAIL_COPY.heading}</span>
           </h1>
           <p className="text-xs text-slate-400 max-w-2xl">
-            Immutable SHA-256 hash-chained activity record. Every control evaluation, narrative update, evidence attachment, and export creates an auditable cryptographic block.
+            {auditTrailIntro(serverBacked)} {AUDIT_TRAIL_COPY.notRecorded}
           </p>
         </div>
 
@@ -236,8 +242,8 @@ export const AuditTrailViewer: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-black text-white tracking-tight">
                     {verification.isValid
-                      ? 'CRYPTOGRAPHIC CHAIN INTEGRITY VALID'
-                      : 'TAMPER DETECTION ALERT: HASH CHAIN BROKEN'}
+                      ? 'HASH CHAIN INTACT'
+                      : 'HASH CHAIN BROKEN: AN ENTRY WAS CHANGED OR REMOVED'}
                   </h3>
                   <span
                     className={`text-xs font-mono px-2 py-0.5 rounded-full font-bold uppercase ${
@@ -246,12 +252,12 @@ export const AuditTrailViewer: React.FC = () => {
                         : 'bg-rose-500/20 text-rose-300'
                     }`}
                   >
-                    {verification.isValid ? '100% Intact' : 'Violation Detected'}
+                    {verification.isValid ? 'Intact' : 'Violation Detected'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">
                   {verification.isValid
-                    ? `Traversed ${verification.totalEntries} linked blocks. Zero payload mutations, zero broken pointer hashes detected.`
+                    ? `Checked ${verification.totalEntries} linked entries: no changed entry and no broken link was found.`
                     : verification.errorMessage || 'Hash mismatch detected in chain.'}
                 </p>
               </div>

@@ -21,6 +21,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { useAssessment } from '../../context/AssessmentContext';
 import {
   getAllStigProfiles,
@@ -46,6 +47,7 @@ export const StigAutomationModal: React.FC<StigAutomationModalProps> = ({
   onClose,
 }) => {
   const { currentTenant, canEdit, activeFramework } = useTenant();
+  const recordExport = useRecordExport();
   const { state, frameworkControls, bulkApplyStigNarratives } = useAssessment();
 
   const profiles = useMemo(() => getAllStigProfiles(), []);
@@ -142,6 +144,7 @@ export const StigAutomationModal: React.FC<StigAutomationModalProps> = ({
     const yml = generateAnsiblePlaybook(selectedProfile, filteredRules, state.sspMetadata);
     const filename = `${selectedProfile.id.toLowerCase()}_hardening_playbook.yml`;
     downloadFile(filename, yml, 'text/yaml;charset=utf-8');
+    void recordExport('STIG_SCRIPT', 'yml');
     showNotification(`Exported Ansible Playbook: ${filename}`);
   };
 
@@ -150,6 +153,7 @@ export const StigAutomationModal: React.FC<StigAutomationModalProps> = ({
     const ps1 = generatePowerShellDscScript(selectedProfile, filteredRules, state.sspMetadata);
     const filename = `${selectedProfile.id.toLowerCase()}_hardening.ps1`;
     downloadFile(filename, ps1, 'application/x-powershell;charset=utf-8');
+    void recordExport('STIG_SCRIPT', 'ps1');
     showNotification(`Exported PowerShell DSC Script: ${filename}`);
   };
 
@@ -163,6 +167,7 @@ export const StigAutomationModal: React.FC<StigAutomationModalProps> = ({
     );
     const filename = `${selectedProfile.id}_Checklist.ckl`;
     downloadFile(filename, xml, 'application/xml;charset=utf-8');
+    void recordExport('STIG_CHECKLIST', 'ckl');
     showNotification(`Exported DISA STIG Checklist: ${filename}`);
   };
 
