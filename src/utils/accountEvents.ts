@@ -74,9 +74,10 @@ const REASON_TEXT: Record<string, string> = {
   admin: 'administrator',
   dormant: 'account unused for too long',
 };
+/** Keyed by what the server passes to requireAdminStepUp (#426: the two resets are spelled with an underscore there). */
 const ATTEMPTED_TEXT: Record<string, string> = {
-  'reset-password': 'reset password',
-  'reset-mfa': 'reset two-step verification',
+  reset_password: 'reset password',
+  reset_mfa: 'reset two-step verification',
   disable: 'disable account',
   enable: 'enable account',
   restore: 'restore an account blocked for inactivity',
