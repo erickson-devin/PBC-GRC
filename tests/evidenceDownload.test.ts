@@ -451,6 +451,40 @@ async function run() {
   const evidenceHits = ((found.body?.groups ?? []) as Json[]).flatMap((g) => (g.results ?? []) as Json[]);
   assert(found.status === 200 && evidenceHits.some((h) => h.id === E9) && !vaultInBody(found.body), 'P402-4 POST /search finds an uploaded file and its response holds no vault path', [found.status, evidenceHits.length]);
   assert(!/\bgcsPath\b/.test(evidenceSrc), 'P402-6 source: the evidence route never mentions gcsPath');
+
+  console.log('\n--- R436: a record takes its file once ---');
+  const upR = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'once.txt', fileSize: 5, mimeType: 'text/plain', fileHash: sha256('first') });
+  const ER = upR.body?.evidenceId as string;
+  const putR1 = await call('PUT', `/evidence/upload-local/${ER}`, owner, T, undefined, 'first');
+  const fileR = pathOf(ER, 'once.txt');
+  const putR2 = await call('PUT', `/evidence/upload-local/${ER}`, owner, T, undefined, 'second');
+  const postR2 = await call('POST', `/evidence/upload-local/${ER}`, owner, T, undefined, 'second');
+  const rowR = await call('GET', `/evidence/${ER}`, owner, T);
+  assert(
+    putR1.status === 200 && putR2.status === 409 && postR2.status === 409 && putR2.body?.code === 'evidence_already_uploaded' && !vaultInBody(putR2.body) &&
+      fs.readFileSync(fileR, 'utf8') === 'first' && rowR.body?.fileHash === sha256('first'),
+    'R436-1 different bytes for a record that has its file: 409 on PUT and POST, the file and the recorded hash are unchanged',
+    [putR1.status, putR2.status, postR2.status, putR2.body, rowR.body?.fileHash]
+  );
+  const putR3 = await call('PUT', `/evidence/upload-local/${ER}`, owner, T, undefined, 'first');
+  assert(putR3.status === 200 && putR3.body?.fileHash === sha256('first') && fs.readFileSync(fileR, 'utf8') === 'first', 'R436-2 the same bytes again (a retry) -> 200, nothing changes', [putR3.status, putR3.body]);
+  assert(fs.readdirSync(path.dirname(fileR)).every((f) => !f.endsWith('.part')), 'R436-3 no part file is left beside the evidence', fs.readdirSync(path.dirname(fileR)).length);
+  const ES = 'ev_snapshot_upload_row';
+  const snapPath = pathOf(ES, 'snapshot.json');
+  await queryWithProgram({ tenantId: T, programId: defaultProgram }, insertRow, [ES, T, AC1, 'snapshot.json', 2, 'application/json', snapPath, sha256('{}'), 'local_storage', 'VM snapshot', 'system:vm-snapshot', defaultProgram]);
+  const putS = await call('PUT', `/evidence/upload-local/${ES}`, owner, T, undefined, 'forged');
+  const rowS = await call('GET', `/evidence/${ES}`, owner, T);
+  assert(
+    putS.status === 409 && putS.body?.code === 'evidence_system_managed' && !fs.existsSync(snapPath) && rowS.body?.fileHash === sha256('{}'),
+    'R436-4 a record the vulnerability snapshot wrote takes no upload, even with no file on disk: 409, nothing written, hash unchanged',
+    [putS.status, putS.body, rowS.body?.fileHash]
+  );
+  const upLost = await call('POST', '/evidence/upload-url', owner, T, { controlId: AC1, fileName: 'lost.txt', fileSize: 4, mimeType: 'text/plain', fileHash: sha256('lost') });
+  const EL = upLost.body?.evidenceId as string;
+  await call('PUT', `/evidence/upload-local/${EL}`, owner, T, undefined, 'lost');
+  fs.rmSync(pathOf(EL, 'lost.txt'));
+  const putLost = await call('PUT', `/evidence/upload-local/${EL}`, owner, T, undefined, 'lost');
+  assert(putLost.status === 200 && fs.readFileSync(pathOf(EL, 'lost.txt'), 'utf8') === 'lost', 'R436-5 a record whose file is not on disk can be uploaded again', [putLost.status, putLost.body]);
 }
 
 run()
