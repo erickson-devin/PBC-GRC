@@ -12,7 +12,10 @@ import { formatLocalDateTime, formatUtcDate, formatUtcDateTime } from '../src/ut
 import { checkNewExpiry } from '../src/utils/memberProfile';
 import { buildTeam, parseServerMembers } from '../src/data/teamSync';
 import { parseExpiredTenants, parseServerTenants } from '../src/data/tenantSync';
-import { ApiClient, onMembershipExpired, onTenantSuspended } from '../src/services/apiClient';
+import { ApiClient, ApiError, onMembershipExpired, onTenantSuspended, type PlatformTenantList } from '../src/services/apiClient';
+import { enclaveCounts, filterOtherEnclaves, otherEnclaves, platformListSummary } from '../src/data/platformTenantsView';
+import { OtherEnclaveRows } from '../src/components/admin/OtherEnclaveRows';
+import type { Tenant } from '../src/types/tenant';
 import { computeSspCompleteness } from '../src/data/ssp/sspCompleteness';
 import { SspRolesSection } from '../src/components/ssp/SspRolesSection';
 import type { SspProfile } from '../src/types/sspProfile';
@@ -232,6 +235,37 @@ const headerOf = (name: string): string | undefined => (lastCall?.init.headers a
     stub(403, { reason: 'tenant_suspended' });
     try { await ApiClient.updateMemberProfile('t1', 'u1', { affiliation: null }); } catch { /* expected */ }
     assert(fired === 1, 'TSU2c after unsubscribing nothing fires');
+
+    console.log('--- PT1-PT5 the platform organization list (#424) ---');
+    const good = { id: 'o1', name: 'Other Org', suspendedAt: null, memberCount: 0, isMember: false };
+    const listBody = { tenants: [good], truncated: false };
+    stub(200, listBody);
+    const listed = await ApiClient.listPlatformTenants();
+    assert(lastCall?.url.endsWith('/api/v1/platform/tenants') === true && lastCall?.init.method === 'GET' && headerOf('x-tenant-id') === undefined && JSON.stringify(listed) === JSON.stringify(listBody), 'PT1 listPlatformTenants is a GET without a tenant header and returns the list', lastCall);
+
+    const rejection = async (status: number, body: unknown): Promise<number | null> => {
+      stub(status, body);
+      try { await ApiClient.listPlatformTenants(); return null; } catch (e) { return e instanceof ApiError ? e.status : -1; }
+    };
+    const { suspendedAt: _omitted, ...noSuspendedAt } = good;
+    const badBodies: unknown[] = [
+      null, {}, { tenants: [] }, { tenants: {}, truncated: false },
+      ...[{ ...good, id: '' }, { ...good, name: 5 }, { ...good, isMember: 'no' }, { ...good, memberCount: -1 }, { ...good, memberCount: 1.5 }, noSuspendedAt, { ...good, suspendedAt: 'soon' }]
+        .map((row) => ({ tenants: [row], truncated: false })),
+    ];
+    const statuses: Array<number | null> = [];
+    for (const body of badBodies) statuses.push(await rejection(200, body));
+    assert(statuses.length === 11 && statuses.every((s) => s === 502), 'PT2 an answer that is not an organization list is a 502 ApiError', statuses);
+    assert(await rejection(200, { tenants: [good, { ...good, id: '' }], truncated: false }) === 502, 'PT3 one bad row refuses the whole answer; it is not dropped');
+    assert(await rejection(403, { error: 'x' }) === 403, 'PT4 a refusal is an ApiError with the server status');
+
+    const writes: string[] = [];
+    const realStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => 'sess', setItem: (k: string, v: string) => { writes.push(`${k}=${v}`); }, removeItem: () => undefined }, configurable: true, writable: true });
+    stub(200, listBody);
+    await ApiClient.listPlatformTenants();
+    Object.defineProperty(globalThis, 'localStorage', { value: realStorage, configurable: true, writable: true });
+    assert(writes.every((w) => !w.includes('Other Org') && !w.includes('o1')), 'PT5 the list is not written to browser storage', writes);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -273,6 +307,30 @@ const headerOf = (name: string): string | undefined => (lastCall?.init.headers a
   assert(app.indexOf('id="app-main"') < noticeAt && noticeAt < app.indexOf('<ProgramJourneyBar />') && /\n +<Header \/>\n +<MembershipNotices \/>\n/.test(app) && !/tenantBlocked[^\n]*<Header/.test(app) && app.indexOf('<Header />') < app.indexOf('!tenantBlocked'), 'TSU7 the notice replaces the page content; the header stays');
   const suspended = read('src/components/layout/SuspendedOrganizationNotice.tsx');
   assert(suspended.includes('>This organization is suspended</h2>') && suspended.includes('Check again') && !/localStorage|sessionStorage|console\./.test(suspended), 'TSU8 the suspended notice has its title and Check again, and stores and logs nothing');
+
+  console.log('--- PT6-PT12 organizations the administrator has not joined (#424) ---');
+  const server = (id: string, over: Partial<PlatformTenantList['tenants'][number]> = {}): PlatformTenantList['tenants'][number] => ({ id, name: `Org ${id}`, suspendedAt: null, memberCount: 0, isMember: false, ...over });
+  const local = (id: string, over: Partial<Tenant> = {}) => ({ id, name: id, cageCode: '', serverBacked: true, ...over }) as Tenant;
+  const listOf = (rows: PlatformTenantList['tenants'], truncated = false): PlatformTenantList => ({ tenants: rows, truncated });
+
+  const rows6 = otherEnclaves(listOf([server('a', { isMember: true }), server('o1')]), [local('a')]);
+  assert(rows6.length === 1 && rows6[0].id === 'o1' && rows6[0].members === '0 members' && rows6[0].marker === 'You are not a member' && otherEnclaves(listOf([server('o1', { memberCount: 1 })]), [])[0].members === '1 member' && otherEnclaves(null, []).length === 0, 'PT6 only the organizations the console does not show are listed, with their member count', rows6);
+  const rows7 = otherEnclaves(listOf([server('m', { isMember: true }), server('o1')]), [local('o1', { serverBacked: false })]);
+  assert(rows7.length === 2 && rows7[0].marker === 'Membership not loaded' && rows7[1].id === 'o1', 'PT7 an unloaded membership says so; a browser-only enclave does not hide a server one with the same id', rows7);
+
+  const others8 = otherEnclaves(listOf([server('x'), server('y', { suspendedAt: '2026-12-01T00:00:00Z' })]), []);
+  const counts8 = enclaveCounts([local('t1'), local('t2', { isSuspended: true }), local('t3', { serverBacked: false, isSuspended: true })], others8);
+  assert(JSON.stringify(counts8) === JSON.stringify({ all: 5, active: 3, suspended: 2 }), 'PT8 counts add both kinds; a browser-only enclave is never counted as suspended', counts8);
+  const ids = (status: 'ALL' | 'ACTIVE' | 'SUSPENDED', search: string) => filterOtherEnclaves(others8, status, search).map((r) => r.id).join();
+  assert(ids('SUSPENDED', '') === 'y' && ids('ACTIVE', '') === 'x' && ids('ALL', 'ORG') === 'x,y' && ids('ALL', 'zzz') === '', 'PT9 the status filter and the search apply to the other organizations');
+
+  const truncated10 = platformListSummary(listOf([server('a'), server('b')], true));
+  assert(platformListSummary(listOf([])) === 'There are no enclaves on this server yet.' && platformListSummary(listOf([server('a', { isMember: true })])) === 'You are a member of every enclave on this server.' && platformListSummary(listOf([server('a')])) === 'This server has 1 enclave that you are not a member of.' && truncated10.startsWith('This server has at least 2 enclaves') && truncated10.includes('Only the first'), 'PT10 the summary line, including a truncated list', truncated10);
+
+  const rowsHtml = renderToStaticMarkup(React.createElement('table', null, React.createElement('tbody', null, React.createElement(OtherEnclaveRows, { rows: others8, onChangeSuspension: () => undefined }))));
+  assert(rowsHtml.split('<button').length - 1 === 2 && rowsHtml.includes('aria-label="Suspend enclave Org x"') && rowsHtml.includes('aria-label="Reactivate enclave Org y"') && rowsHtml.includes('You are not a member') && ['Launch', 'Edit Configuration', 'Export Offboarding', 'Remove from'].every((s) => !rowsHtml.includes(s)), 'PT11 suspend or reactivate is the only action on those rows');
+  const guardAt = suspendBody.indexOf('t.serverBacked)) return;');
+  assert(guardAt > 0 && guardAt < suspendBody.indexOf('setLiveTenants('), 'PT12 an organization unknown to the context is never added to it');
 
   console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
   if (passed !== total) process.exitCode = 1;

@@ -39,7 +39,9 @@ import { Tenant, TenantInvitation } from '../../types/tenant';
 import { frameworkLabel, frameworkPolicySummary } from '../../data/tenantFrameworkPolicy';
 import { isTenantSuspended } from '../../data/tenantSync';
 import { recordDocumentExport } from '../../data/audit/documentExport';
-import { ApiClient, ApiError, type AccountEventFilter, type LocalAccount } from '../../services/apiClient';
+import { ApiClient, ApiError, type AccountEventFilter, type LocalAccount, type PlatformTenantList } from '../../services/apiClient';
+import { PLATFORM_LIST_TEXT, enclaveCounts, filterOtherEnclaves, otherEnclaves, platformListSummary, type EnclaveStatusFilter } from '../../data/platformTenantsView';
+import { EnclaveStatusBadge, OtherEnclaveRows } from './OtherEnclaveRows';
 import { DORMANCY_TEXT, NEVER_SIGNED_IN, disabledDetail, dormancyPolicyText, formatLastSignIn, restoreSuccessText } from '../../data/dormancyView';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { RoleBadge } from '../common/RoleBadge';
@@ -89,6 +91,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     resendInvitation,
     extendInvitationExpiration,
     refreshAllTeams,
+    tenantSync,
   } = useTenant();
 
   const { logout, openAuthModal, mfaEnrolled, lockSession } = useAuth();
@@ -117,13 +120,37 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     };
   }, []);
 
+  // #424: every organization on this server. Component state only: the ones this person has not joined never reach the tenant context or browser storage.
+  const [platformList, setPlatformList] = useState<PlatformTenantList | null>(null);
+  const [platformListFailed, setPlatformListFailed] = useState(false);
+  const [platformVersion, setPlatformVersion] = useState(0);
+  const registryHeadingRef = useRef<HTMLHeadingElement>(null);
+  // The administrator flag is cached in the browser: wait until the tenant sync has asked the server
+  const tenantSyncSettled = tenantSync.status !== 'syncing' && tenantSync.outcome !== null; // a refused sync goes back to idle
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setPlatformList(null);
+      return;
+    }
+    if (!tenantSyncSettled) return;
+    let cancelled = false;
+    setPlatformListFailed(false);
+    ApiClient.listPlatformTenants().then(
+      (list) => { if (!cancelled) setPlatformList(list); },
+      () => { if (!cancelled) setPlatformListFailed(true); }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuperAdmin, tenantSyncSettled, platformVersion]);
+
   // Local accounts: who can sign in to this installation, and the administrator actions on them
   type AccountActionKind = 'reset-password' | 'reset-mfa' | 'disable' | 'enable';
   const [localUsers, setLocalUsers] = useState<LocalAccount[] | null>(null);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [usersVersion, setUsersVersion] = useState(0);
   // The same step-up dialog confirms suspending or reactivating an organization (#416)
-  const [accountAction, setAccountAction] = useState<{ kind: AccountActionKind; user: LocalAccount } | { kind: 'suspend' | 'reactivate'; tenant: Tenant } | null>(null);
+  const [accountAction, setAccountAction] = useState<{ kind: AccountActionKind; user: LocalAccount } | { kind: 'suspend' | 'reactivate'; tenant: Pick<Tenant, 'id' | 'name'> } | null>(null);
   const [tempPassword, setTempPassword] = useState('');
   const [stepUpCode, setStepUpCode] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
@@ -163,6 +190,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   };
 
   const closeAccountAction = () => {
+    // The menu item or row button that opened the dialog may be gone: do not drop focus at the top of the page
+    if (accountAction && 'tenant' in accountAction) {
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) registryHeadingRef.current?.focus();
+      });
+    }
     setAccountAction(null);
     setTempPassword('');
     setStepUpCode('');
@@ -184,6 +217,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     try {
       if ('tenant' in accountAction) {
         await suspendTenant(accountAction.tenant.id, accountAction.kind === 'suspend', stepUpCode);
+        const changedId = accountAction.tenant.id;
+        const suspendedAt = accountAction.kind === 'suspend' ? new Date().toISOString() : null;
+        setPlatformList((prev) => prev && { ...prev, tenants: prev.tenants.map((o) => (o.id === changedId ? { ...o, suspendedAt } : o)) });
+        setPlatformVersion((v) => v + 1);
         setNotificationToast({
           type: 'success',
           message: accountAction.kind === 'suspend'
@@ -234,7 +271,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   // Search & Filter state
   const [tenantSearch, setTenantSearch] = useState('');
   const [inviteSearch, setInviteSearch] = useState('');
-  const [enclaveStatusFilter, setEnclaveStatusFilter] = useState<'ALL' | 'ACTIVE' | 'SUSPENDED'>('ALL');
+  const [enclaveStatusFilter, setEnclaveStatusFilter] = useState<EnclaveStatusFilter>('ALL');
 
   // Copy & Action dropdown state
   const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
@@ -407,9 +444,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   };
 
   // Suspend and reactivate are confirmed in the step-up dialog (runAccountAction)
-  const openSuspensionDialog = (tenant: Tenant) => {
+  const openSuspensionDialog = (tenant: Pick<Tenant, 'id' | 'name'>, suspended: boolean) => {
     setFloatingMenu(null);
-    setAccountAction({ kind: isTenantSuspended(tenant) ? 'reactivate' : 'suspend', tenant });
+    setAccountAction({ kind: suspended ? 'reactivate' : 'suspend', tenant: { id: tenant.id, name: tenant.name } });
   };
 
   // Open Edit Modal
@@ -549,8 +586,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   );
 
   const pendingInvitesCount = invitations.filter(i => i.status === 'PENDING').length;
-  const activeEnclavesCount = tenants.filter(t => !isTenantSuspended(t)).length;
-  const suspendedEnclavesCount = tenants.filter(isTenantSuspended).length;
+  const others = otherEnclaves(platformList, tenants);
+  const filteredOthers = filterOtherEnclaves(others, enclaveStatusFilter, tenantSearch);
+  const counts = enclaveCounts(tenants, others);
+  const more = platformList?.truncated ? '+' : ''; // the server has more than it listed
+  const platformListLoading = platformList === null && !platformListFailed;
   // Enclaves per primary framework
   const programCounts = tenants.reduce<Record<string, number>>((acc, t) => {
     const key = t.primaryFramework || 'CMMC_L1';
@@ -683,12 +723,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               <Building2 className="w-3.5 h-3.5 text-cyan-400" /> Total Enclaves
             </span>
             <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-3xl font-black text-white font-mono">{tenants.length}</span>
+              <span className="text-3xl font-black text-white font-mono">{counts.all}{more}</span>
               <span className="text-xs text-emerald-400 font-mono font-semibold">
-                ({activeEnclavesCount} active{suspendedEnclavesCount > 0 ? `, ${suspendedEnclavesCount} suspended` : ''})
+                ({counts.active}{more} active{counts.suspended > 0 ? `, ${counts.suspended}${more} suspended` : ''})
               </span>
             </div>
-            <p className="text-xs text-slate-400">Isolated data boundaries</p>
+            <p className="text-xs text-slate-400">{platformList ? 'Isolated data boundaries' : 'Only the enclaves you belong to'}</p>
           </div>
 
           <div className="stitch-card p-5 space-y-1">
@@ -701,6 +741,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             <p className="text-xs text-slate-400">
               {Object.entries(programCounts).map(([fw, n]) => `${n} ${frameworkLabel(fw)}`).join(' • ') || 'No enclaves yet'}
             </p>
+            {others.length > 0 && <p className="text-xs text-slate-400">Only the enclaves you belong to</p>}
           </div>
 
           <div className="stitch-card p-5 space-y-1">
@@ -718,7 +759,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             <p className="text-3xl font-black text-purple-300 font-mono mt-1">
               {Object.values(teamMembers).reduce((acc, curr) => acc + curr.length, 0)}
             </p>
-            <p className="text-xs text-slate-400">Owners, Assessors & Viewers</p>
+            <p className="text-xs text-slate-400">{others.length > 0 ? 'In the enclaves you belong to' : 'Owners, Assessors & Viewers'}</p>
           </div>
         </div>
 
@@ -726,9 +767,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         <div className="stitch-card p-6 space-y-4">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <h2 ref={registryHeadingRef} tabIndex={-1} className="text-base font-bold text-white flex items-center gap-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500">
                 <Building2 className="w-4 h-4 text-brand-400" />
-                <span>Isolated Defense Enclaves ({filteredTenants.length})</span>
+                <span>Isolated Defense Enclaves ({filteredTenants.length + filteredOthers.length})</span>
               </h2>
               <p className="text-xs text-slate-400">
                 DoD contractor environments with dedicated assessment matrix, RLS database boundaries, and SSP records
@@ -739,6 +780,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               {/* Enclave Status Filter Tabs */}
               <div className="flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold">
                 <button
+                  type="button"
+                  aria-pressed={enclaveStatusFilter === 'ALL'}
                   onClick={() => setEnclaveStatusFilter('ALL')}
                   className={`px-3 py-1 rounded-lg transition-colors ${
                     enclaveStatusFilter === 'ALL'
@@ -746,9 +789,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  All ({tenants.length})
+                  All ({counts.all}{more})
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={enclaveStatusFilter === 'ACTIVE'}
                   onClick={() => setEnclaveStatusFilter('ACTIVE')}
                   className={`px-3 py-1 rounded-lg transition-colors ${
                     enclaveStatusFilter === 'ACTIVE'
@@ -756,9 +801,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  Active ({activeEnclavesCount})
+                  Active ({counts.active}{more})
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={enclaveStatusFilter === 'SUSPENDED'}
                   onClick={() => setEnclaveStatusFilter('SUSPENDED')}
                   className={`px-3 py-1 rounded-lg transition-colors ${
                     enclaveStatusFilter === 'SUSPENDED'
@@ -766,7 +813,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  Suspended ({suspendedEnclavesCount})
+                  Suspended ({counts.suspended}{more})
                 </button>
               </div>
 
@@ -776,6 +823,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 <input
                   type="text"
                   placeholder="Search name, CAGE, ID..."
+                  aria-label="Search enclaves by name, CAGE code or ID"
                   value={tenantSearch}
                   onChange={e => setTenantSearch(e.target.value)}
                   className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-all"
@@ -784,8 +832,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </div>
           </div>
 
+          <p role="status" className="text-xs text-slate-400">
+            {platformListLoading ? PLATFORM_LIST_TEXT.loading : platformList ? platformListSummary(platformList) : ''}
+          </p>
+          {platformListFailed && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <ErrorNotice className="flex-1" message={platformList ? PLATFORM_LIST_TEXT.refreshError : PLATFORM_LIST_TEXT.loadError} />
+              <button
+                type="button"
+                onClick={() => { registryHeadingRef.current?.focus(); setPlatformVersion((v) => v + 1); }}
+                className="btn-base btn-secondary px-3 py-1.5 text-xs shrink-0"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+
           {/* Tenants Table */}
-          <div className="overflow-x-auto rounded-2xl border border-slate-800/80">
+          <div className="overflow-x-auto rounded-2xl border border-slate-800/80" aria-busy={platformListLoading}>
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-950/80 text-slate-400 uppercase font-semibold text-xs tracking-wider border-b border-slate-800">
                 <tr>
@@ -894,21 +958,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       </td>
 
                       <td className="py-3.5 px-4">
-                        {isSuspended ? (
-                          <div className="space-y-0.5">
-                            <span className="badge inline-flex items-center gap-1 text-amber-400 font-bold font-mono text-xs bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30">
-                              <PauseCircle className="w-3 h-3" /> Suspended
-                            </span>
-                            <div className="text-xs text-slate-400">Members refused</div>
-                          </div>
-                        ) : (
-                          <div className="space-y-0.5">
-                            <span className="badge inline-flex items-center gap-1 text-emerald-400 font-bold font-mono text-xs bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                              <CheckCircle2 className="w-3 h-3" /> Active
-                            </span>
-                            <div className="text-xs text-slate-400">RLS Enforced</div>
-                          </div>
-                        )}
+                        <EnclaveStatusBadge suspended={isSuspended} />
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
@@ -944,6 +994,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     </tr>
                   );
                 })}
+                <OtherEnclaveRows rows={filteredOthers} onChangeSuspension={(r) => openSuspensionDialog(r, r.suspended)} />
+                {!platformListLoading && filteredTenants.length + filteredOthers.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-6 px-4 text-center text-slate-400">
+                      {tenantSearch || enclaveStatusFilter !== 'ALL' ? 'No enclaves match the search or filter.' : 'No enclaves yet.'}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -1417,7 +1475,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           {/* 3. Suspend / Reactivate Enclave */}
           {floatingMenu.tenant.serverBacked ? (
             <button
-              onClick={() => openSuspensionDialog(floatingMenu.tenant)}
+              onClick={() => openSuspensionDialog(floatingMenu.tenant, isTenantSuspended(floatingMenu.tenant))}
               className={`w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                 isTenantSuspended(floatingMenu.tenant)
                   ? 'text-emerald-300 hover:bg-emerald-950/40 hover:text-emerald-200'

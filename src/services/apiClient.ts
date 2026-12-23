@@ -478,6 +478,36 @@ const parseAccountEvent = (raw: unknown): AccountEvent | null => {
   };
 };
 
+/** One organization of this installation as a platform administrator sees it (#424), member or not. */
+interface PlatformTenant {
+  id: string;
+  name: string;
+  suspendedAt: string | null;
+  memberCount: number;
+  isMember: boolean;
+}
+
+export interface PlatformTenantList {
+  tenants: PlatformTenant[];
+  /** The server has more organizations than it listed. */
+  truncated: boolean;
+}
+
+/** Strict: one bad row refuses the whole answer, because a dropped row would hide an organization. */
+const parsePlatformTenants = (raw: unknown): PlatformTenantList => {
+  const bad = () => new ApiError(502, 'The server sent back an organization list this version of the app does not understand.');
+  if (!isRecord(raw) || !Array.isArray(raw.tenants) || typeof raw.truncated !== 'boolean') throw bad();
+  const tenants = raw.tenants.map((t: unknown): PlatformTenant => {
+    if (
+      !isRecord(t) || typeof t.id !== 'string' || !t.id || typeof t.name !== 'string' || typeof t.isMember !== 'boolean' ||
+      typeof t.memberCount !== 'number' || !Number.isInteger(t.memberCount) || t.memberCount < 0 ||
+      (t.suspendedAt !== null && (typeof t.suspendedAt !== 'string' || Number.isNaN(Date.parse(t.suspendedAt))))
+    ) throw bad();
+    return { id: t.id, name: t.name, suspendedAt: t.suspendedAt as string | null, memberCount: t.memberCount, isMember: t.isMember };
+  });
+  return { tenants, truncated: raw.truncated };
+};
+
 /** The system use notice as a platform administrator edits it (issue #256). */
 export interface PlatformSystemUseNotice extends SystemUseNotice {
   updatedAt: string | null;
@@ -2138,6 +2168,11 @@ export const ApiClient = {
   async enableUser(userId: string, code: string): Promise<LocalAccount> {
     const data = await accountJson<{ user?: unknown }>('POST', `/platform/users/${encodeURIComponent(userId)}/enable`, { body: { code } });
     return parseAccount(data?.user);
+  },
+
+  /** GET /api/v1/platform/tenants (#424, platform administrators): every organization on this server, by name. Never stored in the browser. */
+  async listPlatformTenants(): Promise<PlatformTenantList> {
+    return parsePlatformTenants(await accountJson<unknown>('GET', '/platform/tenants'));
   },
 
   /** PUT /api/v1/platform/tenants/:id/suspension (#416): suspend or reactivate an organization. */
