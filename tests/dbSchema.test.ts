@@ -150,6 +150,8 @@ for (const p of DISCOVERY_POLICIES) {
 }
 assert(DISCOVERY_POLICIES.every((p) => protectedTables.has(p.table)), 'discovery policies only extend tables that already have FORCE RLS');
 assert(!TABLES_SQL.includes('app.current_user_id'), 'the user context is used only by policies, never by table definitions');
+const suspendedAdd = TABLES_SQL.indexOf('ALTER TABLE tenants ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;');
+assert(suspendedAdd > TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS tenants (') && TABLES_SQL.includes('CREATE TABLE IF NOT EXISTS tenants ('), 'TS-S1: tenants gains suspended_at idempotently, after its CREATE TABLE (#416)', suspendedAdd);
 
 console.log('\n--- local_users second factor (Phase 5.9) ---');
 const luStart = TABLES_SQL.indexOf('CREATE TABLE IF NOT EXISTS local_users');
@@ -179,7 +181,7 @@ const dormantLines = [
   'ALTER TABLE local_users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;',
   'ALTER TABLE local_users ADD COLUMN IF NOT EXISTS dormancy_reset_at TIMESTAMPTZ NOT NULL DEFAULT NOW();',
 ];
-const actionBlockAt = TABLES_SQL.indexOf("ADD CONSTRAINT local_account_events_action_check CHECK (action IN ('password_changed'", TABLES_SQL.indexOf('LIKE \'%announcement_withdrawn%\''));
+const actionBlockAt = TABLES_SQL.indexOf("ADD CONSTRAINT local_account_events_action_check CHECK (action IN ('password_changed'", TABLES_SQL.indexOf('LIKE \'%tenant_reactivated%\''));
 const reasonDrop = TABLES_SQL.indexOf('ALTER TABLE local_users DROP CONSTRAINT IF EXISTS local_users_disabled_reason_check;');
 const reasonAdd = TABLES_SQL.indexOf('ALTER TABLE local_users ADD CONSTRAINT local_users_disabled_reason_check');
 assert(
@@ -523,7 +525,7 @@ const addMatch = /ADD CONSTRAINT local_account_events_action_check CHECK \(actio
 const dropAt = TABLES_SQL.indexOf('DROP CONSTRAINT IF EXISTS local_account_events_action_check;');
 assert(
   JSON.stringify(listOf(inlineList)) === JSON.stringify([...ACCOUNT_EVENT_ACTIONS]) && !!addMatch && JSON.stringify(listOf(addMatch[1])) === JSON.stringify([...ACCOUNT_EVENT_ACTIONS]) &&
-    dropAt > 0 && dropAt < (addMatch?.index ?? -1) && TABLES_SQL.slice(0, dropAt).includes("LIKE '%announcement_withdrawn%'"),
+    dropAt > 0 && dropAt < (addMatch?.index ?? -1) && TABLES_SQL.slice(0, dropAt).includes("LIKE '%tenant_reactivated%'"),
   'AE5: the new-install and the migrated action lists both equal ACCOUNT_EVENT_ACTIONS; the old check is dropped before the new one is added, only while it lacks the newest action',
   [listOf(inlineList).length, addMatch ? listOf(addMatch[1]).length : null, ACCOUNT_EVENT_ACTIONS.length]
 );

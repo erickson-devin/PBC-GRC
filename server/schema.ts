@@ -230,6 +230,8 @@ export const TABLES_SQL = `
   ALTER TABLE tenants ADD COLUMN IF NOT EXISTS stack_profile JSONB;
   ALTER TABLE tenants DROP CONSTRAINT IF EXISTS tenants_stack_profile_check;
   ALTER TABLE tenants ADD CONSTRAINT tenants_stack_profile_check CHECK (stack_profile IS NULL OR (jsonb_typeof(stack_profile) = 'object' AND (stack_profile - ARRAY[${stackProfileKeyList}]) = '{}'::jsonb AND octet_length(stack_profile::text) <= ${STACK_PROFILE_MAX_BYTES}));
+  -- Suspension (issue #416): set while a platform administrator has suspended the organization. Who and when is in local_account_events.
+  ALTER TABLE tenants ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
 
   -- Membership & RBAC: who belongs to which tenant, and with which role.
   CREATE TABLE IF NOT EXISTS tenant_users (
@@ -1148,7 +1150,7 @@ export const TABLES_SQL = `
       scope_tenant_id VARCHAR(64),
       details JSONB NOT NULL DEFAULT '{}'::jsonb,
       CONSTRAINT local_account_events_actor_check CHECK (actor_kind IN ('user', 'admin', 'cli', 'system')),
-      CONSTRAINT local_account_events_action_check CHECK (action IN ('password_changed', 'password_reset', 'mfa_enrolled', 'mfa_reset', 'recovery_codes_regenerated', 'account_disabled', 'account_enabled', 'role_changed', 'member_removed', 'signed_out', 'session_revoked', 'step_up_failed', 'system_use_acknowledged', 'system_use_notice_updated', 'vm_token_created', 'vm_token_revoked', 'membership_updated', 'announcement_posted', 'announcement_withdrawn')),
+      CONSTRAINT local_account_events_action_check CHECK (action IN ('password_changed', 'password_reset', 'mfa_enrolled', 'mfa_reset', 'recovery_codes_regenerated', 'account_disabled', 'account_enabled', 'role_changed', 'member_removed', 'signed_out', 'session_revoked', 'step_up_failed', 'system_use_acknowledged', 'system_use_notice_updated', 'vm_token_created', 'vm_token_revoked', 'membership_updated', 'announcement_posted', 'announcement_withdrawn', 'tenant_suspended', 'tenant_reactivated')),
       CONSTRAINT local_account_events_details_check CHECK (jsonb_typeof(details) = 'object' AND octet_length(details::text) <= 2048 AND position('@' in details::text) = 0)
   );
   CREATE INDEX IF NOT EXISTS idx_local_account_events_at ON local_account_events (id DESC);
@@ -1172,17 +1174,17 @@ export const TABLES_SQL = `
   CREATE TRIGGER trg_local_account_events_no_truncate BEFORE TRUNCATE ON local_account_events
       FOR EACH STATEMENT EXECUTE FUNCTION local_account_events_guard();
 
-  -- The action list grows with the product (issues #256, #214, #258 and #260 added the system use notice, service token, membership update and announcement actions): replace the check on an existing database.
+  -- The action list grows with the product (issues #256, #214, #258, #260 and #416 added the system use notice, service token, membership update, announcement and organization suspension actions): replace the check on an existing database.
   -- It runs only while the stored check lacks the newest action, so the trail is read once, not at every start.
   DO $$
   BEGIN
     IF NOT EXISTS (
       SELECT 1 FROM pg_constraint
        WHERE conrelid = 'local_account_events'::regclass AND conname = 'local_account_events_action_check'
-         AND pg_get_constraintdef(oid) LIKE '%announcement_withdrawn%'
+         AND pg_get_constraintdef(oid) LIKE '%tenant_reactivated%'
     ) THEN
       ALTER TABLE local_account_events DROP CONSTRAINT IF EXISTS local_account_events_action_check;
-      ALTER TABLE local_account_events ADD CONSTRAINT local_account_events_action_check CHECK (action IN ('password_changed', 'password_reset', 'mfa_enrolled', 'mfa_reset', 'recovery_codes_regenerated', 'account_disabled', 'account_enabled', 'role_changed', 'member_removed', 'signed_out', 'session_revoked', 'step_up_failed', 'system_use_acknowledged', 'system_use_notice_updated', 'vm_token_created', 'vm_token_revoked', 'membership_updated', 'announcement_posted', 'announcement_withdrawn'));
+      ALTER TABLE local_account_events ADD CONSTRAINT local_account_events_action_check CHECK (action IN ('password_changed', 'password_reset', 'mfa_enrolled', 'mfa_reset', 'recovery_codes_regenerated', 'account_disabled', 'account_enabled', 'role_changed', 'member_removed', 'signed_out', 'session_revoked', 'step_up_failed', 'system_use_acknowledged', 'system_use_notice_updated', 'vm_token_created', 'vm_token_revoked', 'membership_updated', 'announcement_posted', 'announcement_withdrawn', 'tenant_suspended', 'tenant_reactivated'));
     END IF;
   END $$;
 

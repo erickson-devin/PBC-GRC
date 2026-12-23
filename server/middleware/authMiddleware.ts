@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { getActiveTenantMembership, getTenantRole } from '../db';
+import { getActiveTenantMembership, getTenantRole, getTenantSuspendedAt } from '../db';
+import { isPlatformAdminUser } from '../auth/platformAdmin';
 import { isTenantRole } from '../../src/utils/roles';
 import { errorMessage } from '../../src/utils/errors';
 import type { TenantRole } from '../../src/types/tenant';
@@ -38,6 +39,11 @@ const TENANT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEV_FALLBACK_TENANT_ID = 'tenant-vanguard-01';
 /** The one request a session flagged must_change_password may make (compared with req.baseUrl + req.path). */
 const PASSWORD_CHANGE_PATH = '/api/v1/auth/password';
+/** 403 body for a tenant route of a suspended organization (issue #416). */
+const TENANT_SUSPENDED = {
+  error: 'This organization is suspended. Its data cannot be opened or changed until a platform administrator reactivates it.',
+  reason: 'tenant_suspended',
+} as const;
 
 /**
  * Mock-token support exists only for local development and automated tests: it needs ALLOW_DEV_MOCK_TOKENS=true
@@ -385,6 +391,12 @@ async function handle(req: Request, res: Response, next: NextFunction, requireTe
   try {
     const resolved = await resolveTenantId(res, identity, requestedTenantId, devMock);
     if (!resolved) return;
+
+    // Suspension (issue #416), after membership so a non-member learns nothing. Platform administrators are exempt. A lookup failure fails closed (500).
+    if ((await getTenantSuspendedAt(resolved.tenantId)) && !(await isPlatformAdminUser(identity.user))) {
+      res.status(403).json(TENANT_SUSPENDED);
+      return;
+    }
 
     req.tenantId = resolved.tenantId;
     req.tenantRole = await resolveTenantRole(identity, resolved.tenantId, devMock, resolved.memberRole);

@@ -61,6 +61,7 @@ def test_duplicate_200_is_success(sleeps):
         (400, {"error": "$.hosts[0].agent_id: required"}, "$.hosts[0].agent_id: required"),
         (401, {"error": "Unauthorized: invalid service token"}, "401"),
         (403, {"error": "insufficient_scope"}, "insufficient_scope"),
+        (403, {"error": "tenant_suspended"}, "reactivate"),
         (409, {"error": "vm_source_kind_mismatch"}, "vm_source_kind_mismatch"),
         (413, {"error": "payload_too_large"}, "EXPORT_MAX_BYTES"),
         (415, {"error": "unsupported_media_type"}, "415"),

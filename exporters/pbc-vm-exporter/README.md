@@ -328,6 +328,7 @@ When a Wazuh or PBC-GRC connection fails, the exporter (and `check`) appends a `
 | PBC-GRC answers HTTP 403 vm_insecure_transport | PBC-GRC saw plain http: serve the app over HTTPS, and set TRUST_PROXY on the server when a reverse proxy terminates TLS (vm_insecure_transport); for a development install over plain http set VM_ALLOW_INSECURE_TOKENS=true on PBC-GRC and PBC_ALLOW_INSECURE_TRANSPORT=true here |
 | PBC-GRC answers HTTP 401 | the service token is wrong, expired or revoked: create a new one in PBC-GRC (API tokens) and paste it |
 | PBC-GRC answers HTTP 403 insufficient_scope | the token lacks the vm:ingest scope (insufficient_scope) |
+| PBC-GRC answers HTTP 403 tenant_suspended | the organization is suspended in PBC-GRC: a platform administrator has to reactivate it; the token itself is fine |
 | PBC-GRC is reachable: HTTP 302 (any 3xx) | redirect refused; set PBC_URL to the final https URL |
 | contract matches the server: the server's ingest contract differs | upgrade the exporter or the server so both match (--print-contract-sha256 shows this exporter's) |
 | Warning: PBC_ALLOW_INSECURE_TRANSPORT is set | PBC_ALLOW_INSECURE_TRANSPORT is set but every URL is https: remove it, it only silences a safety check |
@@ -337,6 +338,7 @@ When a Wazuh or PBC-GRC connection fails, the exporter (and `check`) appends a `
 * 400: the path names the offending field. This indicates an exporter bug: file an issue.
 * 401: the token is wrong, expired or revoked.
 * 403 `insufficient_scope`: the token lacks the `vm:ingest` scope.
+* 403 `tenant_suspended`: the organization is suspended; a platform administrator has to reactivate it. Keep the token.
 * 409 `vm_source_kind_mismatch`: the label is already used by a source of another kind; choose another `PBC_SOURCE_LABEL`.
 * 413: lower `EXPORT_MAX_BYTES` or `EXPORT_MAX_HOSTS_PER_REQUEST`, or check `VM_INGEST_MAX_BYTES` on the server.
 * 415: a proxy is rewriting `Content-Type` or `Content-Encoding`.

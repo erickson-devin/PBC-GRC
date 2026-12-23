@@ -13,6 +13,7 @@ from typing import Any, Callable
 import requests
 
 from .config import redact
+from .diagnose import HINT_PBC_SUSPENDED
 from .errors import RejectedError, TransportError
 from .transport import make_session
 
@@ -101,6 +102,8 @@ class IngestClient:
         hint = HINTS.get(status)
         if status == 400 and (".hardware" in error or ".software" in error):
             hint = INVENTORY_HINT
+        if status == 403 and error == "tenant_suspended":
+            hint = HINT_PBC_SUSPENDED
         if hint:
             message += f" - {hint}"
         return RejectedError(message)

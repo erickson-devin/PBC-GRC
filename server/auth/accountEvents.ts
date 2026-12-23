@@ -30,6 +30,8 @@ export const ACCOUNT_EVENT_ACTIONS = [
   'membership_updated',
   'announcement_posted',
   'announcement_withdrawn',
+  'tenant_suspended',
+  'tenant_reactivated',
 ] as const;
 export type AccountEventAction = (typeof ACCOUNT_EVENT_ACTIONS)[number];
 

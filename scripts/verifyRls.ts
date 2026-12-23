@@ -11,6 +11,7 @@
  *      and a write for a different tenant is rejected.
  *   4. tenant DISCOVERY: in user context a user sees only the tenants they belong to (and only their own
  *      membership rows), and that context can never write.
+ *   4c. organization suspension (#416): setTenantSuspension against the live database (member discovery reads suspended_at, user context and another tenant's context cannot clear it, the same state twice is no change, a failed event write rolls back).
  *   5. vulnerability-management tables: tenant isolation, composite foreign keys that refuse another tenant's asset, the CHECK constraints behind machine-confirmed closure, and the two SELECT-only discovery policies (service-token lookup, scheduler enumeration) that see nothing without their GUC.
  *   6. control assessment history: tenant isolation of control_assessment_events, and the CHECK constraints on its source and notes digest. 3d: the SELECT-only app.event_retention policy on programs (the retention sweep's enumeration) sees nothing without its GUC and can never write. 3e: the history of a deleted program is untouched by the daily sweep, found by the operator pass (pruneDeletedProgramEvents) and deleted only through the program-confined deletes, and FORCE row security is back afterwards.
  *   7. local identities (second factor): local_users stays a global table without row security, the token_version / totp_* / recovery_code_hashes / must_change_password column shapes, an idempotent schema script, the three CHECK constraints (no plaintext secret, hex-only recovery digests, no confirmation without a secret), and the atomic single-use statements for recovery codes and TOTP steps. The same section proves local_user_password_history: a global table without row security, a bcrypt-only CHECK, a password change records the previous hash and keeps PASSWORD_HISTORY_DEPTH of them (none for a temporary password), and deleting the account deletes its history.
@@ -794,6 +795,7 @@ async function main() {
 
   await verifyDiscovery();
   await verifyMembershipProfile();
+  await verifySuspension();
   await verifyLocalIdentities();
   await verifyAccountEvents();
   await verifyProgramIsolation();
@@ -932,6 +934,76 @@ async function verifyMembershipProfile() {
   } finally {
     for (const t of [TENANT_X, TENANT_Y]) {
       await queryWithTenant(t, "DELETE FROM tenant_users WHERE user_id LIKE 'rls_verify_mp_%'", []).catch(() => undefined);
+    }
+  }
+}
+
+/** Issue #416: tenants.suspended_at and setTenantSuspension: who reads it, who cannot clear it, and the event written in the same transaction. */
+async function verifySuspension() {
+  console.log('\n--- 4c. Organization suspension ---');
+  const { setTenantSuspension, getTenantSuspendedAt } = await import('../server/db');
+  const { recordAccountEvent, listAccountEvents } = await import('../server/auth/accountEvents');
+  const U1 = 'rls_verify_susp_u1'; // member of X only
+  const U2 = 'rls_verify_susp_u2'; // member of Y only
+  const ADMIN = 'rls_verify_susp_admin'; // the events it leaves are removed by the 7b cleanup
+  const record = (action: 'tenant_suspended' | 'tenant_reactivated') => (client?: PoolClient) =>
+    recordAccountEvent({ actorKind: 'admin', actorUserId: ADMIN, targetUserId: ADMIN, action, scopeTenantId: TENANT_X }, client);
+  const clear = 'UPDATE tenants SET suspended_at = NULL WHERE id = $1';
+  const makeTenant = (id: string) =>
+    queryWithTenant(
+      id,
+      `INSERT INTO tenants (id, name, system_name, system_owner) VALUES ($1, $2, 'sys', 'owner') ON CONFLICT (id) DO NOTHING`,
+      [id, id]
+    );
+  const join = (tenant: string, user: string, role: string) =>
+    queryWithTenant(
+      tenant,
+      `INSERT INTO tenant_users (user_id, user_email, user_name, tenant_id, role) VALUES ($1, $2, $1, $3, $4) ON CONFLICT (user_id, tenant_id) DO NOTHING`,
+      [user, `${user}@example.mil`, tenant, role]
+    );
+
+  try {
+    await makeTenant(TENANT_X);
+    await makeTenant(TENANT_Y);
+    await join(TENANT_X, U1, 'TENANT_OWNER');
+    await join(TENANT_Y, U2, 'VIEWER');
+
+    const first = await setTenantSuspension(TENANT_X, true, record('tenant_suspended'));
+    const at = first?.suspendedAt ?? null;
+    const u1 = (await listUserTenants(U1)).find((t) => t.id === TENANT_X);
+    const u2 = (await listUserTenants(U2)).find((t) => t.id === TENANT_Y);
+    check(first?.changed === true && at !== null && u1?.suspendedAt === at && u2?.suspendedAt === null, "suspending X shows in its member's tenant list and not in Y's", JSON.stringify([first, u1?.suspendedAt, u2?.suspendedAt]));
+
+    const byUser = await queryWithUser(U1, clear, [TENANT_X]);
+    check(byUser.rowCount === 0, 'user context cannot clear a suspension', 'rows updated: ' + byUser.rowCount);
+    const byOther = await queryWithTenant(TENANT_Y, clear, [TENANT_X]);
+    check(byOther.rowCount === 0 && (await getTenantSuspendedAt(TENANT_X)) === at, 'tenant Y cannot clear the suspension of tenant X', 'rows updated: ' + byOther.rowCount);
+
+    const again = await setTenantSuspension(TENANT_X, true, record('tenant_suspended'));
+    check(again?.changed === false && again.suspendedAt === at, 'suspending X again changes nothing and keeps the time', JSON.stringify(again));
+
+    let rejected = false;
+    try {
+      await setTenantSuspension(TENANT_X, false, async () => {
+        throw new Error('rls verify');
+      });
+    } catch {
+      rejected = true;
+    }
+    check(rejected && (await getTenantSuspendedAt(TENANT_X)) === at, 'a failed event write rolls the reactivation back');
+
+    const back = await setTenantSuspension(TENANT_X, false, record('tenant_reactivated'));
+    const actions = (await listAccountEvents({ limit: 200 })).filter((e) => e.targetUserId === ADMIN).map((e) => e.action);
+    check(
+      back?.changed === true && back.suspendedAt === null && (await getTenantSuspendedAt(TENANT_X)) === null &&
+        actions.filter((a) => a === 'tenant_suspended').length === 1 && actions.filter((a) => a === 'tenant_reactivated').length === 1,
+      'reactivating X clears it, with one event of each action',
+      JSON.stringify([back, actions])
+    );
+  } finally {
+    for (const t of [TENANT_X, TENANT_Y]) {
+      await queryWithTenant(t, "DELETE FROM tenant_users WHERE user_id LIKE 'rls_verify_%'", []).catch(() => undefined);
+      await queryWithTenant(t, "DELETE FROM tenants WHERE id LIKE 'rls_verify_%'", []).catch(() => undefined);
     }
   }
 }
@@ -1227,6 +1299,12 @@ async function verifyAccountEvents() {
       await rejects(() => pool.query("INSERT INTO user_notice_reads (user_id, kind, ref) VALUES ('rls_verify_ann', 'x', '1.0.0')"), { code: '23514', constraint: 'user_notice_reads_kind_check' }),
       'a notice read of an unknown kind is refused (kind_check)', lastRejection
     );
+
+    // V30e (issue #416): the migrated action list accepts the organization suspension actions.
+    await recordAccountEvent({ actorKind: 'admin', actorUserId: TARGET, targetUserId: TARGET, action: 'tenant_suspended', scopeTenantId: 'rls_verify_t' });
+    await recordAccountEvent({ actorKind: 'admin', actorUserId: TARGET, targetUserId: TARGET, action: 'tenant_reactivated', scopeTenantId: 'rls_verify_t' });
+    const suspActions = (await listAccountEvents({ limit: 200 })).filter((e) => e.targetUserId === TARGET).map((e) => e.action);
+    check(['tenant_suspended', 'tenant_reactivated'].every((a) => suspActions.includes(a as never)), 'the action list (migrated or new) accepts tenant_suspended and tenant_reactivated', JSON.stringify(suspActions));
 
     // V-216 (issue #216): the simulator-era scan columns are retired: kept, marked, and (by the startup fix) nulled.
     const retired = await pool.query(
