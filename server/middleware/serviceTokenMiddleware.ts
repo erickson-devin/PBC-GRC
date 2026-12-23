@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { lookupVmTokenByHash, sha256Hex, VM_TOKEN_PATTERN } from '../vm/tokens';
+import { getTenantSuspendedAt } from '../db';
 import { errorMessage } from '../../src/utils/errors';
 import type { VmTokenScope } from '../../src/types/vm';
 
@@ -14,6 +15,7 @@ declare global {
 }
 
 const UNAUTHORIZED = { error: 'Unauthorized: invalid service token' };
+const TENANT_SUSPENDED = { error: 'tenant_suspended', code: 'tenant_suspended' };
 
 /**
  * Authenticates a machine caller (scanner exporter) by a `pbcvm_` bearer token and requires `requiredScope`.
@@ -47,6 +49,17 @@ export function serviceTokenMiddleware(requiredScope: VmTokenScope) {
     }
     if (!record.scopes.includes(requiredScope)) {
       res.status(403).json({ error: 'insufficient_scope' });
+      return;
+    }
+    // A suspended organization (issue #416) accepts no push. The token is not revoked: it works again after reactivation.
+    try {
+      if (await getTenantSuspendedAt(record.tenantId)) {
+        res.status(403).json(TENANT_SUSPENDED);
+        return;
+      }
+    } catch (err: unknown) {
+      console.error('[VM Token] lookup failed:', errorMessage(err));
+      res.status(500).json({ error: 'Failed to verify the service token' });
       return;
     }
 

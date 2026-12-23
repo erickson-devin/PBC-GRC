@@ -20,6 +20,7 @@ import {
   pickActiveTenantId,
   provisionalRoleForTenant,
   planStackProfileUpload,
+  isTenantSuspended,
   serverTenantToTenant,
   toServerPatch,
   ServerTenantPatch,
@@ -35,7 +36,7 @@ import { keys as idbKeys, get as idbGet, set as idbSet, del as idbDel } from 'id
 import { listLocalEvidenceCopies, moveLocalEvidenceCopy, moveLocalEvidenceKey, remapEvidenceLinks, sha256Hex } from '../services/localEvidenceCopies';
 import { recordFailedControlMove, recordFailedMove } from '../services/failedMoves';
 import { pushAssetsToServer } from '../services/assetMove';
-import { ApiClient, ApiError, InvitePreview, UploadUrlResponse, onProgramRequired, onMembershipExpired, type MemberProfilePatch } from '../services/apiClient';
+import { ApiClient, ApiError, InvitePreview, UploadUrlResponse, onProgramRequired, onMembershipExpired, onTenantSuspended, type MemberProfilePatch } from '../services/apiClient';
 import type { ExpiredMembership } from '../data/tenantSync';
 import { accessEndedToShow, mergeAccessEnded } from '../data/membershipView';
 import type { Program, ProgramBaseline, ProgramInput, ProgramUpdate } from '../types/program';
@@ -257,6 +258,8 @@ interface TenantContextType {
   grantableRoles: TenantRole[];
   isMspUser: boolean;
   isSuperAdmin: boolean;
+  /** The current organization is suspended and this person is not a platform administrator (#416). */
+  tenantBlocked: boolean;
   needsOnboarding: boolean;
   isOnboardingModalOpen: boolean;
   setIsOnboardingModalOpen: (open: boolean) => void;
@@ -346,7 +349,7 @@ interface TenantContextType {
     cloudServiceProviders?: string;
   }) => Promise<string>; // resolves the final tenant id (a browser-only tenant gets a NEW, server-assigned id)
   updateTenant: (tenantId: string, updates: Partial<Tenant>) => Promise<void>;
-  suspendTenant: (tenantId: string, suspend?: boolean) => void;
+  suspendTenant: (tenantId: string, suspend: boolean, code: string) => Promise<void>;
   updateTenantOwner: (tenantId: string, newOwnerEmail: string, newOwnerName?: string) => void;
   extendInvitationExpiration: (invitationId: string, days?: number) => Promise<{ expiresAt: string }>;
   deleteTenant: (tenantId: string) => void;
@@ -602,6 +605,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isSuperAdmin = useMemo(() => {
     return isSuperAdminUser(currentUser);
   }, [currentUser]);
+  // #416: nothing of a suspended organization is requested; the server refuses everyone but platform administrators
+  const tenantBlocked = isTenantSuspended(currentTenant) && !isSuperAdmin;
 
   // ── Server → client tenant synchronisation ─────────────────────────────────────────────────────────────
   // The server decides which tenants a user belongs to and what role they hold. localStorage is only a cache:
@@ -683,7 +688,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             stackProfileSettled.current.add(s.id);
             continue;
           }
-          if (!canRoleWrite(s.role)) continue;
+          // A suspended organization refuses the upload, and that refusal would sync (and upload) again
+          if (!canRoleWrite(s.role) || s.suspendedAt) continue;
           const patch: ServerTenantPatch = { stackProfile: profile };
           ApiClient.updateTenant(s.id, patch, ref)
             .then(() => {
@@ -1093,8 +1099,14 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       commitPrograms({ tenantId: currentTenant.id, programs: NO_PROGRAMS, status: 'unsupported', activeId: null });
       return;
     }
+    if (tenantBlocked) {
+      programsSeq.current++;
+      dropLiveData();
+      commitPrograms({ tenantId: currentTenant.id, programs: NO_PROGRAMS, status: 'idle', activeId: null });
+      return;
+    }
     if (mayLoadServerData(Boolean(ApiClient.getSessionRef()), serverLoadsPausedRef.current)) void refreshPrograms(currentTenant.id);
-  }, [currentTenant.id, currentTenant.serverBacked, refreshPrograms, commitPrograms, serverLoadsPaused]);
+  }, [currentTenant.id, currentTenant.serverBacked, tenantBlocked, dropLiveData, refreshPrograms, commitPrograms, serverLoadsPaused]);
 
   /**
    * Switch sequence: validate the program (it must exist, not be archived), remember the choice, bump the request sequence and
@@ -1168,6 +1180,9 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     void syncTenantsFromServer(); // coalesces with a sync already running: no request storm
   }), [syncTenantsFromServer]);
+
+  // #416: the server says an organization is suspended: re-read the list so the suspended notice takes over
+  useEffect(() => onTenantSuspended(() => { void syncTenantsFromServer(); }), [syncTenantsFromServer]);
 
   const dismissAccessEnded = useCallback((tenantId: string) => {
     accessEndedDismissed.current.add(tenantId);
@@ -1568,8 +1583,8 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // A server-backed tenant's team and invitations live on the server: load them when it becomes active (or the role changes)
   useEffect(() => {
-    if (currentTenant.serverBacked && mayLoadServerData(Boolean(ApiClient.getSessionRef()), serverLoadsPausedRef.current)) void refreshTeam(currentTenant.id);
-  }, [currentTenant.id, currentTenant.serverBacked, currentRole, refreshTeam, serverLoadsPaused]);
+    if (currentTenant.serverBacked && !tenantBlocked && mayLoadServerData(Boolean(ApiClient.getSessionRef()), serverLoadsPausedRef.current)) void refreshTeam(currentTenant.id);
+  }, [currentTenant.id, currentTenant.serverBacked, currentRole, tenantBlocked, refreshTeam, serverLoadsPaused]);
 
   const switchTenant = useCallback((tenantId: string) => {
     if (liveTenants.some(t => t.id === tenantId)) {
@@ -1812,20 +1827,11 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, [currentTenant.id, currentTenant.serverBacked, canEdit, activeFramework, activeBaselineTier, activeOverlayFilters, liveObjectives, liveScopeKey, scopeNow, updateLiveObjectivesBulk, updateTenant, activeProgram, updateProgram]);
 
-  const suspendTenant = useCallback((tenantId: string, suspend?: boolean) => {
-    setLiveTenants(prev =>
-      prev.map(t => {
-        if (t.id === tenantId) {
-          const nextSuspended = suspend !== undefined ? suspend : !t.isSuspended;
-          return {
-            ...t,
-            isSuspended: nextSuspended,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-        return t;
-      })
-    );
+  // #416: the server enforces the suspension; the browser only shows what the server answered
+  const suspendTenant = useCallback(async (tenantId: string, suspend: boolean, code: string): Promise<void> => {
+    if (!liveTenantsRef.current.find(t => t.id === tenantId)?.serverBacked) throw new Error('This enclave exists only in this browser, so there is no server access to suspend.');
+    const saved = await ApiClient.setTenantSuspension(tenantId, suspend, code);
+    setLiveTenants(prev => prev.map(t => (t.id === tenantId ? { ...t, isSuspended: saved.suspended } : t)));
   }, []);
 
   const updateTenantOwner = useCallback((tenantId: string, newOwnerEmail: string, newOwnerName?: string) => {
@@ -2301,6 +2307,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     canDeletePrograms,
     isMspUser,
     isSuperAdmin,
+    tenantBlocked,
     needsOnboarding,
     isOnboardingModalOpen,
     setIsOnboardingModalOpen,
@@ -2400,6 +2407,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     canDeletePrograms,
     isMspUser,
     isSuperAdmin,
+    tenantBlocked,
     needsOnboarding,
     isOnboardingModalOpen,
     setIsOnboardingModalOpen,

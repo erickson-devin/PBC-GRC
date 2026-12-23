@@ -1,5 +1,5 @@
 /**
- * Event Horizon: Singularity - Immutable Cryptographic Audit Ledger Engine
+ * Event Horizon: Singularity - Cryptographic Audit Ledger Engine
  * Implements tamper-evident SHA-256 hash chaining adhering to NIST SP 800-171 3.3.1 & 3.3.2.
  */
 
@@ -115,7 +115,7 @@ export async function describeAddressForLedger(value: string): Promise<string> {
 }
 
 /**
- * Appends an immutable, SHA-256 chained entry to the tenant's audit ledger.
+ * Appends a SHA-256 chained entry to the tenant's audit ledger.
  */
 export async function recordAuditEvent(params: {
   tenantId: string;
@@ -425,7 +425,7 @@ export function getAuditLogs(tenantId: string, filters?: AuditFilterOptions): Au
 }
 
 /**
- * Exports a cryptographically certified audit package as an immutable JSON string.
+ * Exports a cryptographically certified audit package as a JSON string.
  */
 export async function exportAuditPackageJson(tenantId: string, orgName: string = 'Enclave'): Promise<string> {
   const entries = loadLedger(tenantId);

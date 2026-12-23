@@ -169,6 +169,13 @@ export function onMembershipExpired(listener: (e: { tenantId: string | null; exp
   return () => { membershipExpiredListeners.delete(listener); };
 }
 
+/** Callers that want to know when the server refuses a request because the organization is suspended (403 tenant_suspended, #416). Returns the unsubscribe. */
+const tenantSuspendedListeners = new Set<() => void>();
+export function onTenantSuspended(listener: () => void): () => void {
+  tenantSuspendedListeners.add(listener);
+  return () => { tenantSuspendedListeners.delete(listener); };
+}
+
 /** Turns a failed response into an ApiError carrying the server's `reason` (when it sent one). */
 function apiErrorFromResponse(status: number, body: unknown, tenantId?: string): ApiError {
   const err = baseApiError(status, body);
@@ -207,6 +214,8 @@ function apiErrorFromResponse(status: number, body: unknown, tenantId?: string):
     const expiredOn = typeof on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(on) ? on : null;
     for (const listener of [...membershipExpiredListeners]) listener({ tenantId: tenantId ?? null, expiredOn });
   }
+  // The organization is suspended: whoever shows the organizations refreshes them and says so
+  if (status === 403 && reason === 'tenant_suspended') for (const listener of [...tenantSuspendedListeners]) listener();
   return err;
 }
 
@@ -2129,6 +2138,13 @@ export const ApiClient = {
   async enableUser(userId: string, code: string): Promise<LocalAccount> {
     const data = await accountJson<{ user?: unknown }>('POST', `/platform/users/${encodeURIComponent(userId)}/enable`, { body: { code } });
     return parseAccount(data?.user);
+  },
+
+  /** PUT /api/v1/platform/tenants/:id/suspension (#416): suspend or reactivate an organization. */
+  async setTenantSuspension(tenantId: string, suspended: boolean, code: string): Promise<{ suspended: boolean; suspendedAt: string | null; changed: boolean }> {
+    const data = await accountJson<{ suspended?: unknown; suspendedAt?: unknown; changed?: unknown }>('PUT', `/platform/tenants/${encodeURIComponent(tenantId)}/suspension`, { body: { suspended, code } });
+    if (typeof data?.suspended !== 'boolean') throw new ApiError(502, 'The server sent back a suspension response this version of the app does not understand.');
+    return { suspended: data.suspended, suspendedAt: typeof data.suspendedAt === 'string' ? data.suspendedAt : null, changed: data.changed === true };
   },
 
   /** GET /api/v1/platform/account-events (platform administrators): security changes to local accounts, newest first. `before` is the previous page's `nextBefore`. */

@@ -258,6 +258,10 @@ export const TROUBLESHOOTING: Array<{ symptom: string; fix: string }> = [
     fix: 'PBC-GRC saw plain http: serve the app over HTTPS, and set TRUST_PROXY on the server when a reverse proxy terminates TLS (vm_insecure_transport); for a development install over plain http set VM_ALLOW_INSECURE_TOKENS=true on PBC-GRC and PBC_ALLOW_INSECURE_TRANSPORT=true here',
   },
   {
+    symptom: 'PBC-GRC answers HTTP 403 tenant_suspended',
+    fix: 'the organization is suspended in PBC-GRC: a platform administrator has to reactivate it; the token itself is fine',
+  },
+  {
     symptom: 'PBC-GRC answers HTTP 401',
     fix: 'the service token is wrong, expired or revoked: create a new one in PBC-GRC (API tokens) and paste it',
   },

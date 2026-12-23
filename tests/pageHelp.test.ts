@@ -150,5 +150,14 @@ const evidencePurpose = viewOf('evidence', 'CMMC_L2').purpose;
 assert(evidencePurpose.some((s) => s.includes('recorded when it is uploaded') && s.includes('does not re-check files on its own')) && evidencePurpose.some((s) => s.includes('Check file now')) && !evidencePurpose.some((s) => s.includes('can be detected')), 'PH17 the evidence help says the SHA-256 is recorded at upload and a file is re-checked only on request');
 assert(viewOf('audit_logs', 'CMMC_L2').purpose.some((s) => s.includes('chained to the one before it with a SHA-256 hash')), 'PH17 the audit trail help still describes its hash chain');
 
+// PH18: the audit trail help claims no more than the browser ledger does (#419)
+assert(
+  PAGE_HELP_VARIANTS.every((variant) => {
+    const v = viewOf('audit_logs', variant);
+    return v.title === 'Audit Trail' && v.goodToKnow.some((s) => s.includes('kept in this browser only')) && !linesOf(v).some((s) => /immutable|changed access/i.test(s));
+  }),
+  'PH18 the audit trail help says it is kept in this browser only and claims neither immutability nor access changes'
+);
+
 console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
 process.exit(passed === total ? 0 : 1);

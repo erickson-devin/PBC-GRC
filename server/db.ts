@@ -1005,6 +1005,8 @@ export interface TenantRecord {
   primaryFramework: string;
   /** The enclave stack profile (issue #84); null until a tenant owner saves one. */
   stackProfile: EnclaveStackProfile | null;
+  /** Issue #416: when a platform administrator suspended the organization; null while it is not suspended. */
+  suspendedAt: string | null;
   createdAt: string;
 }
 
@@ -1029,6 +1031,7 @@ function toTenantRecord(t: NewTenantInput, createdAt: string): TenantRecord {
     enabledFrameworks: t.enabledFrameworks,
     primaryFramework: t.primaryFramework,
     stackProfile: null,
+    suspendedAt: null,
     createdAt,
   };
 }
@@ -1142,6 +1145,7 @@ export async function listUserTenants(userId: string): Promise<MyTenant[]> {
           enabledFrameworks: t?.enabledFrameworks ?? [],
           primaryFramework: t?.primaryFramework ?? 'CMMC_L1',
           stackProfile: t?.stackProfile ?? null,
+          suspendedAt: t?.suspendedAt ?? null,
           createdAt: t?.createdAt ?? null,
           role: m.role as TenantRole,
           joinedAt: m.created_at,
@@ -1155,7 +1159,7 @@ export async function listUserTenants(userId: string): Promise<MyTenant[]> {
     userId,
     `SELECT tu.tenant_id, tu.role, tu.created_at AS joined_at, tu.access_expires_on,
             t.name, t.cage_code, t.sam_status, t.system_name, t.system_owner, t.industry,
-            t.enabled_frameworks, t.primary_framework, t.stack_profile, t.created_at AS tenant_created_at
+            t.enabled_frameworks, t.primary_framework, t.stack_profile, t.suspended_at, t.created_at AS tenant_created_at
        FROM tenant_users tu
        LEFT JOIN tenants t ON t.id = tu.tenant_id
       WHERE tu.user_id = $1
@@ -1176,6 +1180,7 @@ export async function listUserTenants(userId: string): Promise<MyTenant[]> {
       enabledFrameworks: r.enabled_frameworks ?? [],
       primaryFramework: r.primary_framework ?? 'CMMC_L1',
       stackProfile: (r.stack_profile ?? null) as EnclaveStackProfile | null,
+      suspendedAt: r.suspended_at ? new Date(r.suspended_at).toISOString() : null,
       createdAt: r.tenant_created_at ? new Date(r.tenant_created_at).toISOString() : null,
       role: r.role as TenantRole,
       joinedAt: new Date(r.joined_at).toISOString(),
@@ -1223,6 +1228,7 @@ function rowToTenantRecord(row: pg.QueryResultRow): TenantRecord {
     enabledFrameworks: row.enabled_frameworks ?? [],
     primaryFramework: row.primary_framework ?? 'CMMC_L1',
     stackProfile: (row.stack_profile ?? null) as EnclaveStackProfile | null,
+    suspendedAt: row.suspended_at ? new Date(row.suspended_at).toISOString() : null,
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -1320,6 +1326,68 @@ export async function getTenantFrameworkPolicy(tenantId: string): Promise<Tenant
   const primary = row.primary_framework ?? 'CMMC_L1';
   const enabled: string[] = row.enabled_frameworks ?? [];
   return { primaryFramework: primary, enabledFrameworks: enabled.includes(primary) ? enabled : [primary, ...enabled] };
+}
+
+/**
+ * When the tenant was suspended (issue #416), or null when it is not suspended or has no record. A database error throws, so callers that
+ * guard access fail closed. Runs under the tenant's RLS context.
+ */
+export async function getTenantSuspendedAt(tenantId: string): Promise<string | null> {
+  if (isMemoryMode()) return memoryTenants.get(tenantId)?.suspendedAt ?? null;
+  const res = await queryWithTenant(tenantId, 'SELECT suspended_at FROM tenants WHERE id = $1', [tenantId]);
+  const at = res.rows[0]?.suspended_at;
+  return at ? new Date(at).toISOString() : null;
+}
+
+/**
+ * Suspends or reactivates a tenant (the route enforces who may). `record` writes the account event and runs only when the state changes, in
+ * the same transaction on PostgreSQL: if it throws, nothing changes. Asking for the current state keeps the original time and records
+ * nothing. Returns null if the tenant row does not exist. `record` is a callback because accountEvents.ts imports this module.
+ */
+export async function setTenantSuspension(
+  tenantId: string,
+  suspended: boolean,
+  record: (client?: pg.PoolClient) => Promise<void>
+): Promise<{ suspendedAt: string | null; changed: boolean } | null> {
+  if (isMemoryMode()) {
+    const current = memoryTenants.get(tenantId);
+    if (!current) return null;
+    if ((current.suspendedAt !== null) === suspended) return { suspendedAt: current.suspendedAt, changed: false };
+    await record();
+    const suspendedAt = suspended ? new Date().toISOString() : null;
+    // Read again: the settings may have been saved while the event was being written
+    memoryTenants.set(tenantId, { ...(memoryTenants.get(tenantId) ?? current), suspendedAt });
+    return { suspendedAt, changed: true };
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', tenantId]);
+    const existing = await client.query('SELECT suspended_at FROM tenants WHERE id = $1 FOR UPDATE', [tenantId]);
+    if (existing.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const before = existing.rows[0].suspended_at;
+    if ((before !== null) === suspended) {
+      await client.query('COMMIT');
+      return { suspendedAt: before ? new Date(before).toISOString() : null, changed: false };
+    }
+    const res = await client.query(
+      'UPDATE tenants SET suspended_at = CASE WHEN $2::boolean THEN NOW() ELSE NULL END, updated_at = NOW() WHERE id = $1 RETURNING suspended_at',
+      [tenantId, suspended]
+    );
+    await record(client);
+    await client.query('COMMIT');
+    const after = res.rows[0].suspended_at;
+    return { suspendedAt: after ? new Date(after).toISOString() : null, changed: true };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /** Removes a member from a tenant. Returns false if they were not a member. Tenant-scoped (RLS). */

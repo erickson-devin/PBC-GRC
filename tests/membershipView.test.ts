@@ -12,7 +12,7 @@ import { formatLocalDateTime, formatUtcDate, formatUtcDateTime } from '../src/ut
 import { checkNewExpiry } from '../src/utils/memberProfile';
 import { buildTeam, parseServerMembers } from '../src/data/teamSync';
 import { parseExpiredTenants, parseServerTenants } from '../src/data/tenantSync';
-import { ApiClient, onMembershipExpired } from '../src/services/apiClient';
+import { ApiClient, onMembershipExpired, onTenantSuspended } from '../src/services/apiClient';
 import { computeSspCompleteness } from '../src/data/ssp/sspCompleteness';
 import { SspRolesSection } from '../src/components/ssp/SspRolesSection';
 import type { SspProfile } from '../src/types/sspProfile';
@@ -214,6 +214,24 @@ const headerOf = (name: string): string | undefined => (lastCall?.init.headers a
     stub(403, { reason: 'membership_expired', expiredOn: '2026-12-31' });
     try { await ApiClient.updateMemberProfile('t1', 'u1', { affiliation: null }); } catch { /* expected */ }
     assert(seen.length === 1, 'A3c after unsubscribing nothing fires');
+
+    console.log('--- TSU1-TSU2 suspended organizations (#416) ---');
+    stub(200, { tenantId: 't1', suspended: true, suspendedAt: '2026-12-01T00:00:00Z', changed: true });
+    const saved = await ApiClient.setTenantSuspension('t1', true, '123456');
+    assert(lastCall?.url.endsWith('/api/v1/platform/tenants/t1/suspension') === true && lastCall?.init.method === 'PUT' && lastCall?.init.body === '{"suspended":true,"code":"123456"}' && saved.suspended === true && saved.changed === true, 'TSU1 setTenantSuspension sends a PUT with the flag and the code', lastCall);
+
+    let fired = 0;
+    const offSuspended = onTenantSuspended(() => { fired++; });
+    stub(403, { reason: 'tenant_suspended' });
+    try { await ApiClient.updateMemberProfile('t1', 'u1', { affiliation: null }); } catch { /* expected */ }
+    assert(fired === 1, 'TSU2 a 403 tenant_suspended fires the listener once', fired);
+    stub(403, { reason: 'other' });
+    try { await ApiClient.updateMemberProfile('t1', 'u1', { affiliation: null }); } catch { /* expected */ }
+    assert(fired === 1, 'TSU2b another 403 does not fire it');
+    offSuspended();
+    stub(403, { reason: 'tenant_suspended' });
+    try { await ApiClient.updateMemberProfile('t1', 'u1', { affiliation: null }); } catch { /* expected */ }
+    assert(fired === 1, 'TSU2c after unsubscribing nothing fires');
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -243,6 +261,18 @@ const headerOf = (name: string): string | undefined => (lastCall?.init.headers a
   assert(app.indexOf('<Header />') >= 0 && app.indexOf('<Header />') < app.indexOf('<MembershipNotices />'), 'SRC4 the notices follow the header');
   assert(notices.includes('role="alert"') && notices.includes('aria-label="Access end date"') && !/localStorage|sessionStorage|console\.|dangerouslySetInnerHTML|alert\(/.test(notices), 'SRC5 the notices are an alert and a labelled region and store nothing');
   assert(!/localStorage|sessionStorage/.test(read('src/data/teamSync.ts')) && !/accessExpiresOn/.test(read('src/types/tenant.ts').slice(0, read('src/types/tenant.ts').indexOf('export interface TeamMember'))), 'SRC6 the end date is on the team member only, not on the stored tenant');
+
+  const between = (from: string, to: string) => ctx.slice(ctx.indexOf(from), ctx.indexOf(to, ctx.indexOf(from)));
+  const suspendBody = between('const suspendTenant = useCallback', 'const updateTenantOwner');
+  assert(suspendBody.includes('await ApiClient.setTenantSuspension(') && suspendBody.indexOf('await ApiClient.setTenantSuspension(') < suspendBody.indexOf('setLiveTenants('), 'TSU5 the browser changes only after the server has');
+  assert(
+    ctx.includes('onTenantSuspended(') && ctx.includes('|| s.suspendedAt) continue;') && between('// Programs follow the active tenant', 'Switch sequence').includes('tenantBlocked') && between("// A server-backed tenant's team and invitations", 'const switchTenant').includes('tenantBlocked'),
+    'TSU6 the context listens for a suspension and asks nothing of a suspended organization',
+  );
+  const noticeAt = app.indexOf('{tenantBlocked ? <SuspendedOrganizationNotice />');
+  assert(app.indexOf('id="app-main"') < noticeAt && noticeAt < app.indexOf('<ProgramJourneyBar />') && /\n +<Header \/>\n +<MembershipNotices \/>\n/.test(app) && !/tenantBlocked[^\n]*<Header/.test(app) && app.indexOf('<Header />') < app.indexOf('!tenantBlocked'), 'TSU7 the notice replaces the page content; the header stays');
+  const suspended = read('src/components/layout/SuspendedOrganizationNotice.tsx');
+  assert(suspended.includes('>This organization is suspended</h2>') && suspended.includes('Check again') && !/localStorage|sessionStorage|console\./.test(suspended), 'TSU8 the suspended notice has its title and Check again, and stores and logs nothing');
 
   console.log(`\n📊 TEST RESULTS: ${passed} / ${total}`);
   if (passed !== total) process.exitCode = 1;

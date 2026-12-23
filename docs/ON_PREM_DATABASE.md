@@ -440,6 +440,18 @@ afterwards, and it is all intended.
 * **Account event log.** It now accepts `vm_token_created` and `vm_token_revoked` (issue #214), and `membership_updated`,
   `announcement_posted` and `announcement_withdrawn` (issues #258, #260). The three new codes are a one-way widening of the
   check: an older image still starts but shows such rows as unrecognised, and the check cannot be narrowed again.
+* **Organization suspension (issue #416).** `tenants` gains the column `suspended_at`, set while a platform administrator has
+  suspended the organization. No rows are changed at upgrade.
+  * Refused while suspended: every request on the organization's data by a signed-in person (403, reason `tenant_suspended`)
+    and every scanner push or check with one of its service tokens (403 `tenant_suspended`). The tokens are not revoked and
+    work again after reactivation.
+  * Still open: sign-in and account pages, the list of the person's organizations (which marks the suspended one), what's new,
+    accepting an invitation and the platform console. Jobs already running, the vulnerability scheduler and retention continue.
+  * A platform administrator who is a member of the organization is not refused. One who is not a member gets no access from
+    this.
+  * The account event log accepts `tenant_suspended` and `tenant_reactivated`, another one-way widening of the check.
+  * **Rolling back:** an older image ignores the column, so it stops enforcing a suspension. Before rolling back, decide how
+    to keep people out of a suspended organization (for example by removing its members).
 * **Member access expiry, affiliation, US person flag and primary contact (issues #258, #259).** `tenant_users` gains the
   columns `access_expires_on` (a date), `affiliation`, `us_person`, `us_person_recorded_by`, `us_person_recorded_at` and
   `is_primary_contact`, two value checks and a unique index that allows one primary contact per tenant. No rows are changed:

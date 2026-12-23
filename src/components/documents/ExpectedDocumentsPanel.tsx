@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, FileDown, FilePenLine, FilePlus2, FileWarning, Link2, ListChecks, Lock, Sparkles, Unlink, XCircle } from 'lucide-react';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { useAssessment } from '../../context/AssessmentContext';
 import { useDocumentRegister } from '../../hooks/useDocumentRegister';
 import { useProgramDocuments } from '../../hooks/useProgramDocuments';
@@ -63,6 +64,7 @@ const iconButton = 'p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slat
  */
 export const ExpectedDocumentsPanel: React.FC = () => {
   const { currentTenant, canEdit, activeProgram, activeFramework } = useTenant();
+  const recordExport = useRecordExport();
   const { state, frameworkControls } = useAssessment();
   const headingId = useId();
   const hintBase = useId();
@@ -127,6 +129,7 @@ export const ExpectedDocumentsPanel: React.FC = () => {
   const exportCsv = (): void => {
     const fileName = expectedCsvFileName(activeFramework, today);
     downloadCsv(fileName, expectedDocumentsCsv(rows, titlesById));
+    void recordExport('EXPECTED_DOCUMENTS', 'csv');
     showNotification(`Exported ${rows.length} expected documents to ${fileName}.`);
   };
 

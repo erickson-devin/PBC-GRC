@@ -32,6 +32,7 @@ import { ComplianceFramework } from '../../types/framework';
 import { useAssessment } from '../../context/AssessmentContext';
 import { NOTES_NOT_SAVED_DETAIL } from '../../data/controlSave';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { withEffectiveStack } from '../../data/effectiveStackProfile';
 import { useStorageConfig } from '../../hooks/useStorageConfig';
 import { EVIDENCE_RECORD_TEXT, evidenceHashSummary, evidenceStorageBadge, evidenceUploadFailedText, evidenceUploadHint, evidenceUploadingText, recordedSha256 } from '../../data/evidenceRecordView';
@@ -135,6 +136,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
   } = useAssessment();
 
   const { canEdit, currentTenant, activeFramework, setActiveFramework, programs, activeProgram, refreshLiveData } = useTenant();
+  const recordExport = useRecordExport();
   const storageConfig = useStorageConfig(currentTenant);
   // #230: the active program's stack profile, else the organization's
   const stackTenant = React.useMemo(() => withEffectiveStack(currentTenant, activeProgram), [currentTenant, activeProgram]);
@@ -390,6 +392,7 @@ const InspectDocumentModalContent: React.FC<InspectDocumentModalProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    void recordExport('FAMILY_POLICY', 'md');
   };
 
   const handleCopyPolicyMarkdown = () => {

@@ -74,7 +74,7 @@ import {
   controlMatrixCsvNotes,
   CONTROL_MATRIX_CSV_NOTE,
 } from '../../data/reports/sprsCompiler';
-import { recordAuditEvent } from '../../data/audit/auditLogger';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { FRAMEWORK_REGISTRY } from '../../data/frameworks';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 
@@ -134,8 +134,8 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     canManagePrograms,
     updateProgram,
     currentRole,
-    currentUser,
   } = useTenant();
+  const recordExport = useRecordExport();
 
   // The SSP boundary summary and FIPS list: the active program's declared assets, or the whole inventory while it declares
   // none (issue #26, D2). Until both the inventory and the boundary have loaded (or if either cannot be loaded) the SSP
@@ -429,6 +429,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   // Export handlers
   const handleDownloadHtml = () => {
     downloadHtmlDocument(compiledDoc, diagramImagesForExport);
+    void recordExport(compiledDoc.documentType, 'html');
   };
 
   // #363: back to the full plan from the notice; focus goes to the main export button (the notice disappears)
@@ -486,6 +487,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
 
   const handlePrint = () => {
     triggerBrowserPrint(compiledDoc, diagramImagesForExport);
+    void recordExport(compiledDoc.documentType, 'print');
   };
 
   const handleDownloadDocx = async () => {
@@ -494,6 +496,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     try {
       const { downloadDocxDocument } = await import('../../data/reports/docxWriter');
       await downloadDocxDocument(compiledDoc, diagramImagesForExport);
+      void recordExport(compiledDoc.documentType, 'docx');
     } catch {
       // Fixed text only: the error is never shown or logged
       setDocxExportError('The Word document could not be created, so nothing was downloaded. Try again; if it keeps failing, use Download Official Document or Print / Save PDF instead.');
@@ -507,6 +510,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     setIsExportingJson(true);
     try {
       await downloadJsonPackage(compiledDoc, state, { serverBacked: Boolean(currentTenant.serverBacked) });
+      void recordExport('COMPLIANCE_PACKAGE', 'json');
     } catch {
       // Fixed text only: the error is never shown or logged
       setJsonExportError('The JSON package could not be created, so nothing was downloaded. Try again; if it keeps failing, use Download Official Document or Print / Save PDF instead.');
@@ -518,21 +522,29 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const handleExportPoamCsv = () => {
     const entries = [...(compiledDoc.poamEntries || []), ...vmEntries, ...osPoamEntries];
     downloadPoamCsv(entries, formData.systemName);
+    void recordExport('POAM', 'csv');
   };
 
-  // #280: the export is recorded in the audit ledger by framework and row count only (no system name, file name or narrative)
+  const handleDownloadSavedVersion = () => {
+    if (!savedVersion) return;
+    downloadHtmlDocument(savedVersion.doc, savedVersion.images);
+    void recordExport(savedVersion.doc.documentType, 'html');
+  };
+
+  const handleDownloadSprs = () => {
+    downloadSprsSummaryJson(frameworkControls, state.controls, formData, compiledDoc.poamEntries);
+    void recordExport('SPRS_SUMMARY', 'json');
+  };
+
+  const handleDownloadInventory = () => {
+    downloadInventoryCsv(compiledDoc);
+    void recordExport(compiledDoc.documentType, 'csv');
+  };
+
+  // #280 / #419: the export is recorded in the audit ledger by document kind and format only (no system name, file name or narrative)
   const handleDownloadControlMatrix = () => {
     downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives, { evidence: state.evidenceIndex, controlPoam: controlPoamRecorded });
-    recordAuditEvent({
-      tenantId: currentTenant.id,
-      metadata: { programId: activeProgram?.id ?? null },
-      actorId: currentUser.id,
-      actorEmail: currentUser.email,
-      actorRole: currentUser.roles[currentTenant.id] || 'Operator',
-      actionType: 'DOCUMENT_EXPORTED',
-      targetEntity: 'CONTROL_MATRIX_CSV',
-      newState: { format: 'csv', framework: activeFramework, controlCount: frameworkControls.length },
-    }).catch(() => {});
+    void recordExport('CONTROL_MATRIX_CSV', 'csv');
   };
 
   if (!isOpen) return null;
@@ -1410,7 +1422,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                     </button>
 
                     <button
-                      onClick={() => downloadSprsSummaryJson(frameworkControls, state.controls, formData, compiledDoc.poamEntries)}
+                      onClick={handleDownloadSprs}
                       className="btn-primary flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs flex items-center justify-center gap-2"
                     >
                       <Download className="w-4 h-4" />
@@ -1510,7 +1522,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => downloadHtmlDocument(savedVersion.doc, savedVersion.images)} className={SMALL_BUTTON}>{SSP_RECORDS_COPY.downloadExact}</button>
+                <button type="button" onClick={handleDownloadSavedVersion} className={SMALL_BUTTON}>{SSP_RECORDS_COPY.downloadExact}</button>
                 <button type="button" onClick={() => setActiveTab('versions')} className={SMALL_BUTTON}>{SSP_RECORDS_COPY.viewHistory}</button>
                 <button type="button" onClick={() => setSavedVersion(null)} className={SMALL_BUTTON}>{SSP_RECORDS_COPY.dismiss}</button>
               </div>
@@ -1603,7 +1615,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
             {/* Download inventory CSV */}
             {isInventoryDocumentType(selectedDocType) && (
               <button
-                onClick={() => downloadInventoryCsv(compiledDoc)}
+                onClick={handleDownloadInventory}
                 className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                 title="Download the inventory table (.csv)"
               >

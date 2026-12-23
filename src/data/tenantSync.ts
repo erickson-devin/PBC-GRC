@@ -28,6 +28,8 @@ export interface ServerTenant {
   source: 'membership' | 'claim';
   /** #258: the last day of the signed-in person's own access (UTC, 'YYYY-MM-DD'); absent when there is no end date or the server sent none. */
   accessExpiresOn?: string | null;
+  /** #416: when a platform administrator suspended the organization; absent while it is active. */
+  suspendedAt?: string | null;
 }
 
 const FRAMEWORKS: readonly ComplianceFramework[] = ['CMMC_L1', 'CMMC_L2', 'NIST_800_53_REV5', 'SOC_2_TYPE_II', 'HIPAA_SECURITY', 'NIST_800_171_R3'];
@@ -66,6 +68,7 @@ export function parseServerTenants(raw: unknown): ServerTenant[] {
       stackProfile: validProfile(t.stackProfile),
       source: t.source === 'claim' ? 'claim' : 'membership',
       ...(typeof t.accessExpiresOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.accessExpiresOn) ? { accessExpiresOn: t.accessExpiresOn } : {}),
+      ...(typeof t.suspendedAt === 'string' && t.suspendedAt ? { suspendedAt: t.suspendedAt } : {}),
     });
   }
   return out;
@@ -148,8 +151,13 @@ export function serverTenantToTenant(server: ServerTenant, existing: Tenant | un
     ...(server.stackProfile ? { stackProfile: server.stackProfile } : {}),
     isConfigured: existing?.isConfigured ?? true, // a tenant that exists on the server must not trigger first-run onboarding
     serverBacked: true,
+    // Always set, claim entries too, so a stale cached value is overwritten (#416)
+    isSuspended: Boolean(server.suspendedAt),
   };
 }
+
+/** The server refuses members of this organization (#416). A browser-only tenant has no server access to suspend. */
+export const isTenantSuspended = (t: Pick<Tenant, 'serverBacked' | 'isSuspended'>): boolean => t.serverBacked === true && t.isSuspended === true;
 
 /**
  * Merges the server's tenant list into the cached one.

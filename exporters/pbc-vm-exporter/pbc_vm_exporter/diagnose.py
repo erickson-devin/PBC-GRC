@@ -85,6 +85,7 @@ HINT_PBC_INSECURE = (
 )
 HINT_PBC_401 = "the service token is wrong, expired or revoked: create a new one in PBC-GRC (API tokens) and paste it"
 HINT_PBC_403 = "the token lacks the vm:ingest scope (insufficient_scope)"
+HINT_PBC_SUSPENDED = "the organization is suspended in PBC-GRC: a platform administrator has to reactivate it; the token itself is fine"
 HINT_INSECURE_FLAG = (
     "PBC_ALLOW_INSECURE_TRANSPORT is set but every URL is https: remove it, it only silences a safety check"
 )
@@ -130,6 +131,8 @@ def classify(exc_or_status: object, target: str, url: str | None = None) -> tupl
 
     if "vm_insecure_transport" in low:
         return "insecure_transport", HINT_PBC_INSECURE
+    if "tenant_suspended" in low:
+        return "tenant_suspended", HINT_PBC_SUSPENDED
     status = _status_of(exc_or_status)
     if status is not None:
         if status == 401:

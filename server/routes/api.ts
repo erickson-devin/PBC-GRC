@@ -34,6 +34,7 @@ import platformUsersRouter from './platformUsers';
 import platformAccountEventsRouter from './platformAccountEvents';
 import platformSystemUseNoticeRouter from './platformSystemUseNotice';
 import platformAnnouncementsRouter from './platformAnnouncements';
+import platformTenantsRouter from './platformTenants';
 import noticesRouter from './notices';
 
 const router = Router();
@@ -95,6 +96,8 @@ router.use('/platform/account-events', authOnlyMiddleware, platformAccountEvents
 router.use('/platform/system-use-notice', authOnlyMiddleware, platformSystemUseNoticeRouter);
 // Announcements to every user (issue #260): platform administrators only, posting and withdrawing need the step-up code
 router.use('/platform/announcements', authOnlyMiddleware, platformAnnouncementsRouter);
+// Suspend or reactivate an organization (issue #416): platform administrators only, needs the step-up code
+router.use('/platform/tenants', authOnlyMiddleware, platformTenantsRouter);
 // What's new for the signed-in user (issue #260): the release notes' read state and the visible announcements, no tenant needed
 router.use('/me/notices', authOnlyMiddleware, noticesRouter);
 

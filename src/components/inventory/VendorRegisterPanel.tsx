@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Building2, CheckCircle2, Edit2, FileDown, FileUp, ListChecks, Lock, Plus, Search, Trash2 } from 'lucide-react';
 import { usePendingFocus, findByDataId, scrollAndFocus, PENDING_FOCUS_MISSED } from '../../hooks/usePendingFocus';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { useVendorRegister } from '../../hooks/useVendorRegister';
 import { useToolRegister } from '../../hooks/useToolRegister';
 import { useProgramInventory } from '../../hooks/useProgramInventory';
@@ -42,6 +43,7 @@ const pillTone = { rose: 'bg-rose-500/15 border-rose-500/30 text-rose-300', ambe
  */
 export const VendorRegisterPanel: React.FC = () => {
   const { currentTenant, canEdit, activeProgram, activeFramework } = useTenant();
+  const recordExport = useRecordExport();
   const tenantId = currentTenant.id;
   const headingId = useId();
   const baseId = useId();
@@ -122,6 +124,7 @@ export const VendorRegisterPanel: React.FC = () => {
   const exportCsv = (): void => {
     const fileName = `vendors-and-service-providers-${today}.csv`;
     downloadCsv(fileName, vendorRegisterCsv(shown, byVendor));
+    void recordExport('VENDOR_REGISTER', 'csv');
     showNotification(`Exported ${shown.length} ${shown.length === 1 ? 'vendor' : 'vendors'} to ${fileName}.`);
   };
 

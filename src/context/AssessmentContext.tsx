@@ -97,6 +97,7 @@ import { planStigNarratives } from '../utils/stigNarrativePlan';
 import { applyControlNext, planControlRole, planControlStatus, planStarterTemplate } from '../utils/controlEditPlan';
 import type { ControlDecisionOutcome } from '../data/telemetry/configResultsView';
 import { evidenceHashMismatch, inheritedCopyId, recordedSha256, storedEvidenceHash, withUploadedEvidence } from '../data/evidenceRecordView';
+import { useRecordExport } from '../hooks/useRecordExport';
 
 export type NavigationTab =
   | 'dashboard'
@@ -114,7 +115,7 @@ export type NavigationTab =
   | 'poam'        // Plan of Action & Milestones
   | 'export'      // Export Audit Package
   | 'rbac'        // Team & Role RBAC
-  | 'audit_logs'  // Immutable Audit Trail (renamed from 'audit')
+  | 'audit_logs'  // Audit Trail (renamed from 'audit')
   | 'audit'       // Legacy alias → renders same as 'audit_logs'
   | 'guidance'    // Framework Guidance & Authority
   | 'settings'    // Enclave Settings
@@ -297,6 +298,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const cacheSegment = programCacheSegment(activeProgram);
   // Every ledger entry says which program it was made in (the ledger itself stays one per tenant)
   const auditMetadata = useMemo(() => ({ programId: programId ?? null }), [programId]);
+  const recordExport = useRecordExport();
 
   // Notes count as loaded only when the live controls are those of this very program (scope keys in both fields)
   const notesStatus = computeNotesStatus({
@@ -676,7 +678,7 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // Sync to the server
     void saveControl(controlId, { status, updatedBy: currentUser.name });
 
-    // Asynchronously append to immutable audit ledger
+    // Asynchronously append to the audit ledger
     recordAuditEvent({
       tenantId: currentTenant.id,
       metadata: auditMetadata,
@@ -2158,12 +2160,14 @@ export const AssessmentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }
     StorageService.exportJSON(state, activeFramework, providerNames);
-  }, [state, activeFramework, currentTenant.id, currentTenant.serverBacked]);
+    void recordExport('ASSESSMENT_BACKUP', 'json');
+  }, [state, activeFramework, currentTenant.id, currentTenant.serverBacked, recordExport]);
 
   // Action: Export Markdown
   const exportAssessmentMarkdown = useCallback((profile?: SspProfile | null, inventory?: SspInventorySnapshot | null, documents?: SspDocumentsSnapshot | null, providerNames?: Record<string, string>, userDevices?: UserDeviceSummary | null) => {
     StorageService.exportMarkdown(state, frameworkControls, activeFramework, profile ?? (currentTenant.serverBacked ? null : state.sspProfile ?? null), inventory, documents, providerNames, userDevices);
-  }, [state, frameworkControls, activeFramework, currentTenant.serverBacked]);
+    void recordExport('NIST_SP_800_18_SSP', 'md');
+  }, [state, frameworkControls, activeFramework, currentTenant.serverBacked, recordExport]);
 
   // Browser-only tenants keep the SSP profile in the cache (a server-backed tenant's is on the server and never held here)
   const setBrowserSspProfile = useCallback((profile: SspProfile) => {

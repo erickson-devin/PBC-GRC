@@ -37,6 +37,8 @@ import { useAuth } from '../../context/AuthContext';
 import { BrandLogo } from '../common/BrandLogo';
 import { Tenant, TenantInvitation } from '../../types/tenant';
 import { frameworkLabel, frameworkPolicySummary } from '../../data/tenantFrameworkPolicy';
+import { isTenantSuspended } from '../../data/tenantSync';
+import { recordDocumentExport } from '../../data/audit/documentExport';
 import { ApiClient, ApiError, type AccountEventFilter, type LocalAccount } from '../../services/apiClient';
 import { DORMANCY_TEXT, NEVER_SIGNED_IN, disabledDetail, dormancyPolicyText, formatLastSignIn, restoreSuccessText } from '../../data/dormancyView';
 import { ErrorNotice } from '../common/ErrorNotice';
@@ -120,7 +122,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [localUsers, setLocalUsers] = useState<LocalAccount[] | null>(null);
   const [usersError, setUsersError] = useState<string | null>(null);
   const [usersVersion, setUsersVersion] = useState(0);
-  const [accountAction, setAccountAction] = useState<{ kind: AccountActionKind; user: LocalAccount } | null>(null);
+  // The same step-up dialog confirms suspending or reactivating an organization (#416)
+  const [accountAction, setAccountAction] = useState<{ kind: AccountActionKind; user: LocalAccount } | { kind: 'suspend' | 'reactivate'; tenant: Tenant } | null>(null);
   const [tempPassword, setTempPassword] = useState('');
   const [stepUpCode, setStepUpCode] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
@@ -168,8 +171,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   const runAccountAction = async () => {
     if (!accountAction) return;
-    const { kind, user } = accountAction;
-    if (kind === 'reset-password' && tempPassword.length < 12) {
+    if (accountAction.kind === 'reset-password' && tempPassword.length < 12) {
       setAccountActionError('The temporary password must be at least 12 characters.');
       return;
     }
@@ -180,18 +182,29 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     setAccountBusy(true);
     setAccountActionError(null);
     try {
-      if (kind === 'reset-password') {
-        await ApiClient.adminResetPassword(user.id, tempPassword, stepUpCode);
-        setAccountNotice(`${user.email}: the temporary password is set. They must change it at their next sign-in, and set up two-step verification again. Give it to them through a separate secure channel.`);
-      } else if (kind === 'reset-mfa') {
-        await ApiClient.adminResetMfa(user.id, stepUpCode);
-        setAccountNotice(`${user.email}: two-step verification was removed and their sessions were signed out.`);
-      } else if (kind === 'disable') {
-        await ApiClient.disableUser(user.id, stepUpCode);
-        setAccountNotice(`${user.email} is disabled and cannot sign in. Their sessions were signed out and their two-step verification was removed.`);
+      if ('tenant' in accountAction) {
+        await suspendTenant(accountAction.tenant.id, accountAction.kind === 'suspend', stepUpCode);
+        setNotificationToast({
+          type: 'success',
+          message: accountAction.kind === 'suspend'
+            ? `Enclave "${accountAction.tenant.name}" is suspended. Its members can no longer open or change its data.`
+            : `Enclave "${accountAction.tenant.name}" is active again. Its members can open it as before.`,
+        });
       } else {
-        await ApiClient.enableUser(user.id, stepUpCode);
-        setAccountNotice(user.disabledReason === 'dormant' ? restoreSuccessText(user.email) : `${user.email} can sign in again. They will need to set up two-step verification again if it is required.`);
+        const { kind, user } = accountAction;
+        if (kind === 'reset-password') {
+          await ApiClient.adminResetPassword(user.id, tempPassword, stepUpCode);
+          setAccountNotice(`${user.email}: the temporary password is set. They must change it at their next sign-in, and set up two-step verification again. Give it to them through a separate secure channel.`);
+        } else if (kind === 'reset-mfa') {
+          await ApiClient.adminResetMfa(user.id, stepUpCode);
+          setAccountNotice(`${user.email}: two-step verification was removed and their sessions were signed out.`);
+        } else if (kind === 'disable') {
+          await ApiClient.disableUser(user.id, stepUpCode);
+          setAccountNotice(`${user.email} is disabled and cannot sign in. Their sessions were signed out and their two-step verification was removed.`);
+        } else {
+          await ApiClient.enableUser(user.id, stepUpCode);
+          setAccountNotice(user.disabledReason === 'dormant' ? restoreSuccessText(user.email) : `${user.email} can sign in again. They will need to set up two-step verification again if it is required.`);
+        }
       }
       closeAccountAction();
       setUsersVersion((v) => v + 1);
@@ -200,7 +213,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       if (reason === 'invalid_code') {
         setAccountActionError('That code is not correct or was already used. Wait for the next code in your authenticator app and try again.');
       } else if (reason === 'mfa_not_enrolled') {
-        setAccountActionError('Set up two-step verification on your own account before you manage accounts.');
+        setAccountActionError('Set up two-step verification on your own account before you manage accounts or organizations.');
       } else {
         setAccountActionError(errorMessage(err) || 'The action failed.');
       }
@@ -316,7 +329,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const menuHeight = tenant.serverBacked ? 350 : 230; // the server-backed note is taller than the button
+    const menuHeight = tenant.serverBacked ? 350 : 270; // the server-backed note is taller than the button
     const spaceBelow = window.innerHeight - rect.bottom;
     const top = spaceBelow < menuHeight ? rect.top - menuHeight - 6 : rect.bottom + 6;
     const right = Math.max(16, window.innerWidth - rect.right);
@@ -372,6 +385,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       } else {
         await generateEnclaveHandoverPackage(tenant.id, tenant, assets, undefined, undefined, { overlays: readBrowserOverlayFilters(tenant.id) });
       }
+      // #419: recorded by kind and format only, under the exported enclave (which may not be the active one)
+      void recordDocumentExport(
+        { tenantId: tenant.id, programId: selection?.kind === 'program' ? selection.programId : null, user: currentUser },
+        selection?.kind === 'all' ? 'OFFBOARDING_BUNDLE' : 'OFFBOARDING_PACKAGE', 'json');
       setNotificationToast({
         type: 'success',
         message: selection?.kind === 'all'
@@ -389,17 +406,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
-  // Toggle Enclave Suspension
-  const handleToggleSuspension = (tenant: Tenant) => {
+  // Suspend and reactivate are confirmed in the step-up dialog (runAccountAction)
+  const openSuspensionDialog = (tenant: Tenant) => {
     setFloatingMenu(null);
-    const nextSuspended = !tenant.isSuspended;
-    suspendTenant(tenant.id, nextSuspended);
-    setNotificationToast({
-      type: 'info',
-      message: nextSuspended
-        ? `Enclave "${tenant.name}" is now SUSPENDED. User access is frozen.`
-        : `Enclave "${tenant.name}" has been REACTIVATED. Full operational access restored.`,
-    });
+    setAccountAction({ kind: isTenantSuspended(tenant) ? 'reactivate' : 'suspend', tenant });
   };
 
   // Open Edit Modal
@@ -522,8 +532,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   // -------------------------------------------------------------------------
   const filteredTenants = tenants
     .filter(t => {
-      if (enclaveStatusFilter === 'ACTIVE') return !t.isSuspended;
-      if (enclaveStatusFilter === 'SUSPENDED') return Boolean(t.isSuspended);
+      if (enclaveStatusFilter === 'ACTIVE') return !isTenantSuspended(t);
+      if (enclaveStatusFilter === 'SUSPENDED') return isTenantSuspended(t);
       return true;
     })
     .filter(t =>
@@ -539,8 +549,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   );
 
   const pendingInvitesCount = invitations.filter(i => i.status === 'PENDING').length;
-  const activeEnclavesCount = tenants.filter(t => !t.isSuspended).length;
-  const suspendedEnclavesCount = tenants.filter(t => t.isSuspended).length;
+  const activeEnclavesCount = tenants.filter(t => !isTenantSuspended(t)).length;
+  const suspendedEnclavesCount = tenants.filter(isTenantSuspended).length;
   // Enclaves per primary framework
   const programCounts = tenants.reduce<Record<string, number>>((acc, t) => {
     const key = t.primaryFramework || 'CMMC_L1';
@@ -794,7 +804,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   const activeFrameworks = t.enabledFrameworks && t.enabledFrameworks.length > 0
                     ? t.enabledFrameworks
                     : [t.primaryFramework || 'CMMC_L1'];
-                  const isSuspended = Boolean(t.isSuspended);
+                  const isSuspended = isTenantSuspended(t);
 
                   return (
                     <tr
@@ -889,7 +899,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                             <span className="badge inline-flex items-center gap-1 text-amber-400 font-bold font-mono text-xs bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30">
                               <PauseCircle className="w-3 h-3" /> Suspended
                             </span>
-                            <div className="text-xs text-slate-400">Access Frozen</div>
+                            <div className="text-xs text-slate-400">Members refused</div>
                           </div>
                         ) : (
                           <div className="space-y-0.5">
@@ -1084,6 +1094,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   {accountAction.kind === 'reset-mfa' && 'Reset two-step verification'}
                   {accountAction.kind === 'disable' && 'Disable account'}
                   {accountAction.kind === 'enable' && (accountAction.user.disabledReason === 'dormant' ? DORMANCY_TEXT.restoreTitle : 'Enable account')}
+                  {accountAction.kind === 'suspend' && 'Suspend organization'}
+                  {accountAction.kind === 'reactivate' && 'Reactivate organization'}
                 </DialogTitle>
                 <p className="text-slate-300 leading-relaxed">
                   {accountAction.kind === 'reset-password' && <>Set a temporary password for <strong className="text-white font-mono">{accountAction.user.email}</strong>. They are signed out everywhere, lose their two-step verification and recovery codes, and must change this password at their next sign-in.</>}
@@ -1092,6 +1104,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   {accountAction.kind === 'enable' && (accountAction.user.disabledReason === 'dormant'
                     ? <>Allow <strong className="text-white font-mono">{accountAction.user.email}</strong> {DORMANCY_TEXT.adminRestoreBody}</>
                     : <>Allow <strong className="text-white font-mono">{accountAction.user.email}</strong> to sign in again. Their two-step verification is not restored.</>)}
+                  {accountAction.kind === 'suspend' && <>Members of <strong className="text-white">{accountAction.tenant.name}</strong> will no longer be able to open or change its data, and scanner pushes will be refused. Nothing is deleted. Platform administrators who are members keep access.</>}
+                  {accountAction.kind === 'reactivate' && <>Members of <strong className="text-white">{accountAction.tenant.name}</strong> will be able to open and change its data again, and scanner pushes will be accepted.</>}
                 </p>
                 {accountAction.kind === 'reset-password' && (
                   <div>
@@ -1120,10 +1134,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       aria-describedby="admin-step-up-help"
                       className="w-full px-3 py-2 text-xs bg-slate-900 border border-slate-700 rounded-xl text-white font-mono tracking-widest focus:outline-none focus:border-brand-500"
                     />
-                    <p id="admin-step-up-help" className="mt-1 text-slate-400">Each account action needs a fresh code. A code works once.</p>
+                    <p id="admin-step-up-help" className="mt-1 text-slate-400">Each action needs a fresh code. A code works once.</p>
                   </div>
                 ) : (
-                  <p className="text-amber-300 leading-relaxed">Set up two-step verification on your own account before you manage accounts.</p>
+                  <p className="text-amber-300 leading-relaxed">Set up two-step verification on your own account before you manage accounts or organizations.</p>
                 )}
                 <ErrorNotice message={accountActionError} />
                 <div className="flex justify-end gap-2">
@@ -1401,26 +1415,30 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           </button>
 
           {/* 3. Suspend / Reactivate Enclave */}
-          <button
-            onClick={() => handleToggleSuspension(floatingMenu.tenant)}
-            className={`w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
-              floatingMenu.tenant.isSuspended
-                ? 'text-emerald-300 hover:bg-emerald-950/40 hover:text-emerald-200'
-                : 'text-amber-300 hover:bg-amber-950/40 hover:text-amber-200'
-            }`}
-          >
-            {floatingMenu.tenant.isSuspended ? (
-              <>
-                <PlayCircle className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Reactivate Enclave</span>
-              </>
-            ) : (
-              <>
-                <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
-                <span>Suspend Enclave</span>
-              </>
-            )}
-          </button>
+          {floatingMenu.tenant.serverBacked ? (
+            <button
+              onClick={() => openSuspensionDialog(floatingMenu.tenant)}
+              className={`w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center gap-2.5 transition-colors ${
+                isTenantSuspended(floatingMenu.tenant)
+                  ? 'text-emerald-300 hover:bg-emerald-950/40 hover:text-emerald-200'
+                  : 'text-amber-300 hover:bg-amber-950/40 hover:text-amber-200'
+              }`}
+            >
+              {isTenantSuspended(floatingMenu.tenant) ? (
+                <>
+                  <PlayCircle className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Reactivate Enclave</span>
+                </>
+              ) : (
+                <>
+                  <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Suspend Enclave</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <p className="px-3 py-2 text-xs text-slate-400 leading-relaxed">This enclave exists only in this browser, so there is no server access to suspend.</p>
+          )}
 
           <div className="my-1 border-t border-slate-800" />
 

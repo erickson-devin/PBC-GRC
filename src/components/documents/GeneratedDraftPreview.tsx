@@ -3,6 +3,7 @@ import { Download, FileText, Sparkles, X } from 'lucide-react';
 import { DialogOverlay, DialogTitle } from '../common/DialogOverlay';
 import { MarkdownPreview } from '../common/MarkdownPreview';
 import { useTenant } from '../../context/TenantContext';
+import { useRecordExport } from '../../hooks/useRecordExport';
 import { useFipsModules } from '../../hooks/useFipsModules';
 import { withEffectiveStack } from '../../data/effectiveStackProfile';
 import { parseGeneratedSeed, renderGeneratedDraft } from '../../data/documents/generatedDrafts';
@@ -25,6 +26,7 @@ const secondaryButton = 'px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 
  */
 export const GeneratedDraftPreview: React.FC<GeneratedDraftPreviewProps> = ({ doc, onClose }) => {
   const { currentTenant, activeProgram } = useTenant();
+  const recordExport = useRecordExport();
   const cryptoModules = useFipsModules();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const seed = useMemo(() => parseGeneratedSeed(doc.seedKey), [doc.seedKey]);
@@ -44,6 +46,7 @@ export const GeneratedDraftPreview: React.FC<GeneratedDraftPreviewProps> = ({ do
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    void recordExport('GENERATED_DRAFT', 'md');
   };
 
   const copy = (): void => {

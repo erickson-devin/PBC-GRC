@@ -23,6 +23,7 @@ import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { MarkdownPreview } from '../components/common/MarkdownPreview';
 import { ErrorNotice } from '../components/common/ErrorNotice';
 import { useTenant } from '../context/TenantContext';
+import { useRecordExport } from '../hooks/useRecordExport';
 import { useAssessment } from '../context/AssessmentContext';
 import { useDocumentRegister } from '../hooks/useDocumentRegister';
 import { generatedSeedKey } from '../data/documents/generatedDrafts';
@@ -212,6 +213,7 @@ const NIST_171_R3_FAMILIES: { code: string; letter: string; title: string }[] = 
 
 const PolicyLibraryViewContent: React.FC = () => {
   const { currentTenant, setIsStackSurveyModalOpen, canEdit, activeFramework, activeProgram } = useTenant();
+  const recordExport = useRecordExport();
   const cryptoModules = useFipsModules();
   const [referenceControlId, setReferenceControlId] = useState<string | null>(null);
 
@@ -334,6 +336,7 @@ const PolicyLibraryViewContent: React.FC = () => {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    void recordExport('FAMILY_POLICY', 'md');
   };
 
   const handleRecompile = () => {

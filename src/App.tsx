@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { AssessmentProvider, useAssessment } from './context/AssessmentContext';
 import { Header } from './components/layout/Header';
 import { MembershipNotices } from './components/layout/MembershipNotices';
+import { SuspendedOrganizationNotice } from './components/layout/SuspendedOrganizationNotice';
 import { Sidebar } from './components/layout/Sidebar';
 import { ComplianceOverview } from './components/dashboard/ComplianceOverview';
 import { InspectDocumentModal } from './components/matrix/InspectDocumentModal';
@@ -71,6 +72,7 @@ const AppContent: React.FC = () => {
     programs,
     programsStatus,
     canManagePrograms,
+    tenantBlocked,
   } = useTenant();
   // No active program: the pages whose data belongs to a program show a notice instead (the others keep working)
   const programBlocked = PROGRAM_SCOPED_TABS.has(activeTab) && programGate({ programsStatus, programs, canManagePrograms }) !== null;
@@ -297,10 +299,13 @@ const AppContent: React.FC = () => {
             {/* Main Workspace Layout */}
             <div className="flex-1 flex flex-col md:flex-row max-w-7xl w-full mx-auto">
               {/* Navigation Sidebar */}
-              <Sidebar />
+              {!tenantBlocked && <Sidebar />}
 
               {/* Dynamic Tab Content Area */}
               <main id="app-main" tabIndex={-1} className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto min-w-0 focus:outline-none">
+                {/* A suspended organization (#416) shows the notice and none of its pages */}
+                {tenantBlocked ? <SuspendedOrganizationNotice /> : (
+                <>
                 {!programBlocked && <ProgramJourneyBar />}
                 {programBlocked ? <NoProgramNotice /> : (
                 <>
@@ -342,12 +347,18 @@ const AppContent: React.FC = () => {
                 {activeTab === 'reviewqueue' && <ReviewQueueView />}
                 </>
                 )}
+                </>
+                )}
               </main>
             </div>
 
             {/* Enclave Modals */}
-            <InspectDocumentModal />
-            <EvidencePreviewModal />
+            {!tenantBlocked && (
+              <>
+                <InspectDocumentModal />
+                <EvidencePreviewModal />
+              </>
+            )}
           </div>
         </ProtectedRoute>
       )}
@@ -377,34 +388,38 @@ const AppContent: React.FC = () => {
         initialTab={legalModalState.tab}
         onClose={closeLegalModal}
       />
-      <OnboardingModal
-        isOpen={currentRoute === 'app' && (isOnboardingModalOpen || needsOnboarding)}
-        onClose={() => setIsOnboardingModalOpen(false)}
-      />
-      {/* An organization with no program yet: a write role (Tenant Owner, Admin or MSP Admin) is asked to create the first one (after onboarding) */}
-      {currentRoute === 'app' && <FirstProgramPrompt />}
-      <DeferredMount when={isTeamModalOpen}>
-        <TeamSettingsModal
-          isOpen={isTeamModalOpen}
-          onClose={() => setIsTeamModalOpen(false)}
-        />
-      </DeferredMount>
-      <DeferredMount when={isStigModalOpen}>
-        <StigAutomationModal
-          isOpen={isStigModalOpen}
-          onClose={() => setIsStigModalOpen(false)}
-        />
-      </DeferredMount>
-      <DeferredMount when={isExportModalOpen}>
-        <ArtifactExportModal
-          isOpen={isExportModalOpen}
-          onClose={() => setIsExportModalOpen(false)}
-        />
-      </DeferredMount>
-      <EnclaveStackSurveyModal
-        isOpen={isStackSurveyModalOpen}
-        onClose={() => setIsStackSurveyModalOpen(false)}
-      />
+      {!tenantBlocked && (
+        <>
+          <OnboardingModal
+            isOpen={currentRoute === 'app' && (isOnboardingModalOpen || needsOnboarding)}
+            onClose={() => setIsOnboardingModalOpen(false)}
+          />
+          {/* An organization with no program yet: a write role (Tenant Owner, Admin or MSP Admin) is asked to create the first one (after onboarding) */}
+          {currentRoute === 'app' && <FirstProgramPrompt />}
+          <DeferredMount when={isTeamModalOpen}>
+            <TeamSettingsModal
+              isOpen={isTeamModalOpen}
+              onClose={() => setIsTeamModalOpen(false)}
+            />
+          </DeferredMount>
+          <DeferredMount when={isStigModalOpen}>
+            <StigAutomationModal
+              isOpen={isStigModalOpen}
+              onClose={() => setIsStigModalOpen(false)}
+            />
+          </DeferredMount>
+          <DeferredMount when={isExportModalOpen}>
+            <ArtifactExportModal
+              isOpen={isExportModalOpen}
+              onClose={() => setIsExportModalOpen(false)}
+            />
+          </DeferredMount>
+          <EnclaveStackSurveyModal
+            isOpen={isStackSurveyModalOpen}
+            onClose={() => setIsStackSurveyModalOpen(false)}
+          />
+        </>
+      )}
       {/* Unsaved text rescued when the server ended a session (memory only): shown on every route, revealed to the same user only */}
       <UnsavedTextBanner />
       {sessionGuard}

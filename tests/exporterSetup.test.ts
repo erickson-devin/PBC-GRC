@@ -125,7 +125,7 @@ function main() {
   assert(scanners.includes('ApiClient.listVmSources(tenantId)') && scanners.includes('ApiClient.listVmRuns(tenantId,') && scanners.includes('ErrorNotice') && !/console\.|dangerouslySetInnerHTML/.test(scanners), 'the scanners panel loads through ApiClient and shows a fixed error');
   const helper = read('src/data/telemetry/exporterSetup.ts');
   const nonTypeImports = helper.split('\n').filter((l) => /^import /.test(l) && !/^import type /.test(l));
-  assert(nonTypeImports.length === 0 && !/react|console\.|localStorage|sessionStorage|fetch\(/.test(helper.replace(/\/\*[\s\S]*?\*\//, '')), 'the helper module is pure');
+  assert(nonTypeImports.length === 0 && !/\breact\b|console\.|localStorage|sessionStorage|fetch\(/.test(helper.replace(/\/\*[\s\S]*?\*\//, '')), 'the helper module is pure');
 
   console.log('--- pbc-vm-exporter init emits the same keys ---');
   const initSrc = read('exporters/pbc-vm-exporter/pbc_vm_exporter/init.py');

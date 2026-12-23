@@ -30,7 +30,7 @@ export interface Tenant {
   updatedAt: string; // ISO string
   isConfigured?: boolean; // false if setup wizard / initial onboarding is needed
   systemBoundaryScope?: string;
-  isSuspended?: boolean; // When true, access to this enclave is frozen while preserving records
+  isSuspended?: boolean; // Server-backed organizations only: the server refuses members while true (issue #416)
   enabledFrameworks?: ComplianceFramework[]; // Enclave-scoped enabled frameworks e.g. ['CMMC_L1', 'CMMC_L2']
   primaryFramework?: ComplianceFramework;   // Default framework to render for this enclave
   stackProfile?: EnclaveStackProfile;

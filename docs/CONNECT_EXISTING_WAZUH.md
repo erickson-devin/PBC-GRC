@@ -201,6 +201,7 @@ in the first column. The second column is the same wording as the exporter's hin
 | WAZUH_API_URL ends in :9200 | WAZUH_API_URL points at port 9200, which is the Wazuh indexer; the manager API listens on port 55000 |
 | WAZUH_API_URL is required for this mode | set WAZUH_MODE=indexer to read the indexer only; auto and api modes also need WAZUH_API_URL, WAZUH_API_USER and WAZUH_API_PASSWORD |
 | PBC-GRC answers HTTP 403 vm_insecure_transport | PBC-GRC saw plain http: serve the app over HTTPS, and set TRUST_PROXY on the server when a reverse proxy terminates TLS (vm_insecure_transport); for a development install over plain http set VM_ALLOW_INSECURE_TOKENS=true on PBC-GRC and PBC_ALLOW_INSECURE_TRANSPORT=true here |
+| PBC-GRC answers HTTP 403 tenant_suspended | the organization is suspended in PBC-GRC: a platform administrator has to reactivate it; the token itself is fine |
 | PBC-GRC answers HTTP 401 | the service token is wrong, expired or revoked: create a new one in PBC-GRC (API tokens) and paste it |
 | PBC-GRC answers HTTP 403 insufficient_scope | the token lacks the vm:ingest scope (insufficient_scope) |
 | PBC-GRC is reachable: HTTP 302 (any 3xx) | redirect refused; set PBC_URL to the final https URL |

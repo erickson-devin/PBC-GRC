@@ -28,6 +28,7 @@ CASES = [
     (401, "pbc", "https://grc", "token_invalid"),
     (403, "pbc", "https://grc", "insufficient_scope"),
     ("HTTP 403 vm_insecure_transport", "pbc", "https://grc", "insecure_transport"),
+    ("HTTP 403 tenant_suspended", "pbc", "https://grc", "tenant_suspended"),
     (401, "indexer", "https://wazuh:55000", "port_swapped"),
     (requests.ConnectionError("Connection refused"), "indexer", "https://wazuh:55000/", "port_swapped"),
     (401, "manager", "https://wazuh:9200", "port_swapped"),
