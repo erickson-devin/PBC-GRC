@@ -1390,6 +1390,65 @@ export async function setTenantSuspension(
   }
 }
 
+/** One organization as the platform administrator's list shows it (issue #424): nothing about its programs, settings or people. */
+interface PlatformTenant {
+  id: string;
+  name: string;
+  suspendedAt: string | null;
+  /** Memberships that are active now: a valid role and an access expiry that has not passed. */
+  memberCount: number;
+  /** The caller has an active membership. */
+  isMember: boolean;
+}
+
+/** The most organizations one list returns; `truncated` says there are more. */
+const MAX_PLATFORM_TENANTS = 500;
+
+/**
+ * Every organization of the installation, by name (the route enforces who may). On PostgreSQL this is the ONE place that sets
+ * app.platform_directory (rls_tenants_platform_directory), in a read-only transaction; members are then counted one tenant at a time under
+ * that tenant's own context, so no setting ever opens tenant_users across tenants.
+ */
+export async function listPlatformTenants(callerUserId: string): Promise<{ tenants: PlatformTenant[]; truncated: boolean }> {
+  const nowMs = membershipNowMs();
+  const summarize = (members: Array<{ user_id: string; role: unknown; access_expires_on?: unknown }>) => {
+    const active = members.filter((m) => isTenantRole(m.role) && !membershipExpired(dateOnly(m.access_expires_on), nowMs));
+    return { memberCount: active.length, isMember: active.some((m) => m.user_id === callerUserId) };
+  };
+
+  if (isMemoryMode()) {
+    const key = (t: TenantRecord) => t.name.toLowerCase();
+    const all = [...memoryTenants.values()].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.id < b.id ? -1 : 1));
+    return {
+      tenants: all.slice(0, MAX_PLATFORM_TENANTS).map((t) => ({
+        id: t.id, name: t.name, suspendedAt: t.suspendedAt,
+        ...summarize([...memoryTenantUsers.values()].filter((m) => m.tenant_id === t.id)),
+      })),
+      truncated: all.length > MAX_PLATFORM_TENANTS,
+    };
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    await client.query("SELECT set_config('app.platform_directory', 'on', true)");
+    const { rows } = await client.query('SELECT id, name, suspended_at FROM tenants ORDER BY lower(name), id LIMIT $1', [MAX_PLATFORM_TENANTS + 1]);
+    const tenants: PlatformTenant[] = [];
+    for (const r of rows.slice(0, MAX_PLATFORM_TENANTS)) {
+      await client.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', r.id]);
+      const members = await client.query('SELECT user_id, role, access_expires_on FROM tenant_users WHERE tenant_id = $1', [r.id]);
+      tenants.push({ id: r.id, name: r.name, suspendedAt: r.suspended_at ? new Date(r.suspended_at).toISOString() : null, ...summarize(members.rows) });
+    }
+    await client.query('COMMIT');
+    return { tenants, truncated: rows.length > MAX_PLATFORM_TENANTS };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 /** Removes a member from a tenant. Returns false if they were not a member. Tenant-scoped (RLS). */
 export async function removeTenantMember(tenantId: string, userId: string): Promise<boolean> {
   if (isMemoryMode()) return memoryTenantUsers.delete(tenantId + "__" + userId);

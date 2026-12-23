@@ -6,7 +6,7 @@ import util from 'util';
 import { server } from '../server/index';
 import { base32Decode, generateTotp } from '../server/auth/totp';
 import { __resetMemoryLocalUsersForTests, createLocalUser } from '../server/auth/localUsers';
-import { __resetMemoryTenantsForTests, createTenantWithOwner, getTenantSuspendedAt, setTenantSuspension, upsertTenantMember } from '../server/db';
+import { __resetMemoryTenantsForTests, createTenantWithOwner, getTenantSuspendedAt, setTenantSuspension, updateTenantMemberProfile, upsertTenantMember } from '../server/db';
 import { __resetMemoryInvitationsForTests } from '../server/invitations';
 import { __resetPlatformSetupForTests, addPlatformAdmin } from '../server/platformSetup';
 import { __resetLoginThrottleForTests, __resetMfaStateForTests, __setMfaClockForTests } from '../server/routes/auth';
@@ -20,7 +20,8 @@ import { firstProgram } from './programFixture';
 /**
  * Organization suspension (issue #416), end to end through the real server: the platform administrator's suspend and reactivate
  * (step-up code, idempotence), what a suspended organization refuses (signed-in members and service tokens), what stays open, and the
- * account events that record it (ids only). Boots the server on port 8080: run it alone.
+ * account events that record it (ids only). Also the platform administrator's list of organizations (issue #424): who may read it, the
+ * exact fields, the active member count and membership. Boots the server on port 8080: run it alone.
  */
 const BASE = 'http://127.0.0.1:8080/api/v1';
 const PW = 'correct horse battery staple';
@@ -154,8 +155,10 @@ async function run() {
   const putWithCode = (id: string, suspended: unknown) => put(id, { suspended, code: fresh(adm) });
   const controls = (token: string, tenant: string) => call('GET', '/controls', { token, tenant });
   const whoami = () => call('GET', '/vm/whoami', { token: vmToken, headers: HTTPS });
+  const list = (token?: string) => call('GET', '/platform/tenants', { token });
+  const rowOf = async (id: string) => (await list(adminTok)).body?.tenants?.find((t: any) => t.id === id);
 
-  out.log('--- TS1 to TS20: suspend, what is refused and what stays open, reactivate ---');
+  out.log('--- TS1 to TS26: suspend, what is refused and what stays open, reactivate, the organization list ---');
   console.log = grab;
   console.warn = grab;
   console.error = grab;
@@ -232,8 +235,44 @@ async function run() {
   const ts13 = await controls(adminTok, T1);
   assert(ts13.status === 403 && ts13.body?.reason !== 'tenant_suspended', 'TS13: a platform administrator who is not a member -> 403 as before, not tenant_suspended', [ts13.status, ts13.body]);
 
+  const ts21 = await list();
+  assert(ts21.status === 401 && ts21.body?.tenants === undefined, 'TS21: GET /platform/tenants with no session -> 401, no organizations', [ts21.status, ts21.body]);
+
+  const ts22 = await list(aliceTok);
+  assert(
+    ts22.status === 403 &&
+      util.isDeepStrictEqual(ts22.body, { error: 'Forbidden: only a platform administrator can list the organizations' }) &&
+      [T1, T2, NAME_1, NAME_2].every((s) => !ts22.text.includes(s)),
+    'TS22: an organization owner who is not a platform administrator -> 403, no name or id',
+    [ts22.status, ts22.body]
+  );
+
+  // TS6 and TS8 already prove suspending a non-member organization and refusing its members; TS23 proves the admin was not a member.
+  const ts23 = await list(adminTok);
+  assert(
+    ts23.status === 200 && /no-store/.test(ts23.headers.get('cache-control') ?? '') &&
+      util.isDeepStrictEqual(ts23.body, {
+        tenants: [
+          { id: T2, name: NAME_2, suspendedAt: null, memberCount: 1, isMember: false },
+          { id: T1, name: NAME_1, suspendedAt: at, memberCount: 2, isMember: false },
+        ],
+        truncated: false,
+      }),
+    'TS23: the platform administrator gets every organization by name, with exactly these fields',
+    [ts23.status, ts23.body]
+  );
+
+  await updateTenantMemberProfile(T1, bob.id, { accessExpiresOn: '2020-01-01' }, alice.id);
+  const expiredCount = (await rowOf(T1))?.memberCount;
+  await updateTenantMemberProfile(T1, bob.id, { accessExpiresOn: null }, alice.id);
+  const restoredCount = (await rowOf(T1))?.memberCount;
+  assert(expiredCount === 1 && restoredCount === 2, 'TS24: an expired membership is not counted, and counts again once the expiry is cleared', [expiredCount, restoredCount]);
+
   await upsertTenantMember(T1, { userId: adm.id, email: adm.email, name: 'Name admin416', role: 'VIEWER' });
-  const ts14 = await controls(adminTok, T1);
+  const ts25a = await rowOf(T1);
+  const ts25b = await rowOf(T2);
+  assert(ts25a?.isMember === true && ts25a?.memberCount === 3 && ts25b?.isMember === false, 'TS25: once the administrator joins T1 the list marks it, and not T2', [ts25a, ts25b]);
+  const ts14= await controls(adminTok, T1);
   assert(ts14.status === 200, 'TS14: a platform administrator who is a member of T1 reads it while suspended', [ts14.status, ts14.body?.error]);
 
   const ts15a = await whoami();
@@ -250,6 +289,8 @@ async function run() {
   const who = await whoami();
   assert(after.status === 200 && who.status === 200, 'TS16: the earlier session reads T1 again and the same service token works', [after.status, who.status]);
   assert(after.text.includes(CONTROL) && !after.text.includes('ZQ416-WRITE'), 'TS9: the refused write left no trace on the control');
+  const ts26 = await rowOf(T1);
+  assert(ts26?.suspendedAt === null, 'TS26: the list shows T1 as not suspended after the reactivation', ts26);
 
   const ts17 = await putWithCode(T1, false);
   assert(
