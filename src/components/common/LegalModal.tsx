@@ -54,7 +54,7 @@ Because our customers operate under strict Department of Defense (DoD) regulator
       content: `• Customer Account & Identity Information: Contact name, corporate work email, direct phone number, organization name, CAGE Code, SAM.gov status, and in-scope user count.
 • Local Account Credentials: Your name, work email and a password you choose. Passwords are stored only as salted bcrypt hashes on the customer's own infrastructure; plaintext passwords are never stored or transmitted to Pitch Black Cyber. Sessions use locally signed tokens that expire after 8 hours.
 • Compliance Assessment & Evidence Data: System Security Plan (SSP) details, network boundary narratives, designated system owners, custom control implementation statements, and uploaded audit evidence artifacts stored in the customer's on-premises evidence vault.
-• Security & Audit Logs: Timestamps of control modifications, evidence uploads, export operations, IP addresses, and diagnostic telemetry necessary for CMMC Level 1 security audit trails.`,
+• Security & Audit Logs: Timestamps and acting accounts of control modifications, evidence uploads and other recorded actions, kept in the installation's audit records. The server log records the network address of failed sign-in attempts. No diagnostic telemetry is sent to Pitch Black Cyber.`,
     },
     {
       title: '3. How We Use Your Information',
@@ -63,7 +63,7 @@ Because our customers operate under strict Department of Defense (DoD) regulator
 2. Generating compliance deliverables (System Security Plans, SPRS matrices, and evidence packages).
 3. Identity verification with local password accounts (accounts lock after repeated failed attempts) and time-based one-time-password multi-factor authentication, which the operator can require for every account or for privileged accounts.
 4. Providing technical support and solutions architect guidance.
-5. Maintaining immutable audit logs and detecting unauthorized access.
+5. Maintaining audit records and detecting unauthorized access.
 
 We DO NOT sell, monetize, rent, or trade your personal or organizational data. We DO NOT use your compliance narratives or evidence files to train public artificial intelligence models.`,
     },
@@ -82,8 +82,8 @@ We DO NOT sell, monetize, rent, or trade your personal or organizational data. W
     },
     {
       title: '6. Data Retention & Deletion',
-      content: `• Active Subscriptions: Retained for the duration of your active license agreement to support ongoing assessment baselines and C3PAO audits.
-• Upon Contract Termination: Within thirty (30) days of subscription termination or upon explicit written request, customer tenant databases and evidence objects will be permanently purged in accordance with DoD 5220.22-M / NIST SP 800-88 sanitization guidelines.
+      content: `• While the Software Is in Use: Tenant configuration, compliance narratives and evidence files are kept on the customer's own infrastructure for as long as the customer keeps them there. Pitch Black Cyber holds no copy.
+• Upon Contract Termination: The customer operates the installation and holds its data. Pitch Black Cyber has no access to it and cannot delete it. Removing the database, the evidence files and any backups at the end of a contract is the customer's own action on its own servers and storage. The software does not overwrite or sanitize storage media.
 • Customer Backups: Administrators may export a complete JSON or Markdown archive of their entire assessment state and evidence manifest at any time via the top navigation bar.`,
     },
     {
@@ -110,7 +110,7 @@ BY ACCESSING THE SERVICE, EXECUTING AN ORDER FORM, OR SIGNING IN, YOU AGREE TO B
     {
       title: '3. CMMC Regulatory Disclaimer & Advisory Nature',
       content: `CRITICAL NOTICE REGARDING DEFENSE CERTIFICATIONS:
-PBC-GRC is a software-as-a-service compliance documentation, readiness tracking, and System Security Plan (SSP) generation tool.
+PBC-GRC is compliance documentation, readiness tracking, and System Security Plan (SSP) generation software installed on the customer's own infrastructure.
 1. Not a Certified C3PAO: Pitch Black Cyber is a technology provider, not a Certified Third-Party Assessment Organization (C3PAO), nor a representative of the Department of Defense (DoD) or the Cyber AB.
 2. Readiness Tool: While PBC-GRC structures your evidence, narratives, and procedures strictly in accordance with FAR 52.204-21, DFARS 252.204-7012, and CMMC 2.0 Level 1 requirements, the use of this software does not constitute an official Department of Defense assessment or guarantee certification.
 3. Customer Responsibility: Customer remains solely responsible for the actual implementation, enforcement, operational verification, and accuracy of the technical security safeguards and statements documented within the platform.`,
@@ -124,7 +124,7 @@ PBC-GRC is a software-as-a-service compliance documentation, readiness tracking,
     {
       title: '5. Acceptable Use Policy & Defense Security Standards',
       content: `Customer agrees that it shall not, and shall not permit any authorized user to:
-1. Classified Information Prohibition: Upload, transmit, or process any Classified National Security Information (Confidential, Secret, or Top Secret) within the Service. PBC-GRC is designed for Federal Contract Information (FCI) and unclassified compliance assessments.
+1. Classified Information Prohibition: Upload, transmit, or process any Classified National Security Information (Confidential, Secret, or Top Secret) within the Service. PBC-GRC is designed for unclassified compliance work, including Federal Contract Information (FCI) and Controlled Unclassified Information (CUI) kept on the customer's own infrastructure.
 2. Tampering & Reverse Engineering: Reverse engineer, decompile, disassemble, or attempt to derive the source code or underlying schemas of the Service.
 3. Unauthorized Penetration Testing: Perform denial-of-service (DoS) attacks, automated penetration scans, or vulnerability exploitation against the production infrastructure without prior written authorization from Pitch Black Cyber.
 4. Credential Security: Share user login credentials, or bypass or weaken the authentication controls of the Service or of the customer's enclave.`,
@@ -243,7 +243,7 @@ Website: https://pitchblackcyber.com`,
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Defense Industrial Base compliance policies & SaaS subscription agreement
+                Defense Industrial Base compliance policies & software license agreement
               </p>
             </div>
           </div>

@@ -33,7 +33,7 @@ When using the PBC-GRC platform to document compliance:
 
 ### C. Technical & Usage Information
 When interacting with our web application:
-- **Session & Audit Logs:** Timestamps of control modifications, evidence uploads, export operations, IP addresses, browser user agent, and diagnostic telemetry necessary for security audit trails required by CMMC Level 1 (e.g., FAR 52.204-21(b)(1)(vi)).
+- **Session & Audit Logs:** Timestamps and acting accounts of control modifications, evidence uploads and other recorded actions, kept in the installation's audit records. The server log records the network address of failed sign-in attempts. No diagnostic telemetry is sent to Pitch Black Cyber.
 
 ---
 
@@ -44,7 +44,7 @@ We process customer data exclusively to deliver and secure our compliance enclav
 2. **Generating Compliance Deliverables:** To automate the compilation of auditor-ready System Security Plans (SSPs), SPRS score calculation matrices, and evidence packages.
 3. **Identity Verification & Access Control:** To authenticate defense assessors, system owners, and compliance personnel with local password accounts (accounts lock after repeated failed attempts) and time-based one-time-password multi-factor authentication, which the operator can require for every account or for privileged accounts.
 4. **Customer Support & Solution Architecture:** To assist your team with CMMC boundary scoping, platform configuration, and license management.
-5. **Security & Regulatory Compliance:** To maintain immutable audit logs, prevent unauthorized access, and detect system anomalies.
+5. **Security & Regulatory Compliance:** To maintain audit records, prevent unauthorized access, and detect system anomalies.
 
 **We do NOT sell, monetize, rent, or trade your personal or organizational data. We do NOT use your compliance narratives or evidence files to train public artificial intelligence models.**
 
@@ -70,8 +70,8 @@ The platform runs entirely on the customer's own infrastructure and engages no t
 
 ## 6. Data Retention & Deletion
 
-- **Active Subscriptions:** We retain your tenant configuration, compliance narratives, and evidence files for the duration of your active license agreement to support ongoing assessment baselines and C3PAO audits.
-- **Upon Contract Termination:** Within thirty (30) days of subscription termination or upon explicit written request, customer tenant databases and evidence files will be permanently purged in accordance with DoD 5220.22-M / NIST SP 800-88 sanitization guidelines.
+- **While the Software Is in Use:** Tenant configuration, compliance narratives and evidence files are kept on the customer's own infrastructure for as long as the customer keeps them there. Pitch Black Cyber holds no copy.
+- **Upon Contract Termination:** The customer operates the installation and holds its data. Pitch Black Cyber has no access to it and cannot delete it. Removing the database, the evidence files and any backups at the end of a contract is the customer's own action on its own servers and storage. The software does not overwrite or sanitize storage media.
 - **Customer Backups:** Administrators may export a complete JSON or Markdown archive of their entire assessment state and evidence manifest at any time via the top navigation bar.
 
 ---
