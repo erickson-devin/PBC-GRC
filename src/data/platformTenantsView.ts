@@ -49,6 +49,11 @@ export function enclaveCounts(tenants: readonly Tenant[], others: readonly Other
   return { all, active: all - suspended, suspended };
 }
 
+/** Names for the account events (#429): every organization the server listed, then the ones the console already shows, whose names win. */
+export function enclaveNames(list: PlatformTenantList | null, tenants: readonly Tenant[]): Array<{ id: string; name: string }> {
+  return [...(list?.tenants ?? []).map((o) => ({ id: o.id, name: o.name || o.id })), ...tenants.map((t) => ({ id: t.id, name: t.name }))];
+}
+
 /** The line above the table. Says when the server has more organizations than it listed. */
 export function platformListSummary(list: PlatformTenantList): string {
   if (list.tenants.length === 0) return 'There are no enclaves on this server yet.';

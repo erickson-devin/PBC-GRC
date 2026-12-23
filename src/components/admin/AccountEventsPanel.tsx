@@ -2,7 +2,6 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { History, RotateCw, X } from 'lucide-react';
 import { ApiClient, ApiError } from '../../services/apiClient';
 import type { AccountEvent, AccountEventFilter, LocalAccount } from '../../services/apiClient';
-import type { Tenant } from '../../types/tenant';
 import { ErrorNotice } from '../common/ErrorNotice';
 import {
   ACCOUNT_EVENTS_FILTERED_EMPTY, ACCOUNT_EVENTS_OLDER_ERROR, ACCOUNT_EVENTS_OLDEST, ACCOUNT_EVENTS_OLDEST_MATCHING, ACCOUNT_EVENTS_PAGE_SIZE,
@@ -11,7 +10,8 @@ import {
 
 interface AccountEventsPanelProps {
   localUsers: LocalAccount[] | null;
-  tenants: Tenant[];
+  /** Id and name of every organization the console knows, joined or not (#429). */
+  tenants: Array<{ id: string; name: string }>;
   /** Changes after every account action, so the list reloads. */
   refreshKey: number;
   /** The account / event filter (#194); the console owns it so a History button on an account row can set it. */

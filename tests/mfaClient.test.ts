@@ -11,6 +11,7 @@ import { ACCOUNT_EVENTS_PAGE_SIZE, ACCOUNT_EVENT_FILTER_ACTIONS, ACCOUNT_EVENT_L
 import { showOwnerMfaNotice } from '../src/utils/sessionLock';
 import type { AccountEvent } from '../src/services/apiClient';
 import { accountEventDetails } from '../src/utils/accountEvents';
+import { enclaveNames } from '../src/data/platformTenantsView';
 import { acknowledgeSystemUseNotice, acknowledgedSystemUseNotice, resetSystemUseNoticeAck } from '../src/services/systemUseNoticeAck';
 import { DEFAULT_SYSTEM_USE_NOTICE, SYSTEM_USE_NOTICE_MAX, noticeGateView, parseSystemUseNotice, validateNoticeDraft, type NoticeLoad } from '../src/data/systemUseNotice';
 
@@ -404,6 +405,10 @@ const headerOf = (c: Call, name: string): string | undefined => (c.init.headers 
     const r4 = accountEventRows([ev({ action: 'role_changed', tenantId: 't1', details: { previousRole: 'ASSESSOR', newRole: 'TENANT_OWNER', via: 'member_update' } })], [], [{ id: 't1', name: 'Acme' }])[0];
     assert(JSON.stringify(r4.details) === JSON.stringify(['Previous role: Assessor', 'New role: Tenant Owner', 'Via: team settings']) && r4.tenant === 'Acme', 'S40-U4 role change details use role labels and the tenant name', r4);
     assert(accountEventRows([ev({ tenantId: 't9' })], [], [{ id: 't1', name: 'Acme' }])[0].tenant === 't9', 'S40-U4 a tenant that is not listed shows its id');
+    // #429: an organization the administrator has not joined is named from the platform list
+    const names429 = enclaveNames({ tenants: [{ id: 't1', name: 'Stale name', suspendedAt: null, memberCount: 1, isMember: true }, { id: 'o1', name: 'Other Org', suspendedAt: null, memberCount: 2, isMember: false }, { id: 'o2', name: '', suspendedAt: null, memberCount: 0, isMember: false }], truncated: false }, [{ id: 't1', name: 'Acme' } as never]);
+    const tenantOf429 = (id: string) => accountEventRows([ev({ action: 'tenant_suspended', tenantId: id })], [], names429)[0].tenant;
+    assert(tenantOf429('o1') === 'Other Org' && tenantOf429('t1') === 'Acme' && tenantOf429('o2') === 'o2' && tenantOf429('zz') === 'zz' && JSON.stringify(enclaveNames(null, [])) === '[]', 'EV429-1 a suspension names an organization the administrator has not joined; the console\'s own name wins; an unknown id stays an id', [tenantOf429('o1'), tenantOf429('t1'), tenantOf429('o2')]);
     assert(JSON.stringify(accountEventRows([ev({ details: { mustChangePassword: true } })], [], [])[0].details) === JSON.stringify(['Must change password: yes']), 'S40-U5 booleans read yes/no');
     assert(JSON.stringify(accountEventRows([ev({ details: { attempted: 'disable' } })], [], [])[0].details) === JSON.stringify(['Attempted: disable account']), 'S40-U5 attempted actions read in words');
     assert(JSON.stringify(accountEventRows([ev({ details: { foo: 'bar', nested: { a: 1 } } })], [], [])[0].details) === JSON.stringify(['foo: bar']), 'S40-U5 unknown string keys follow; nested values are not shown');
@@ -412,7 +417,7 @@ const headerOf = (c: Call, name: string): string | undefined => (c.init.headers 
     assert(rTok.actor === 't@x.test' && rTok.target.startsWith('Service token vmt_0123') && rTok.tenant === 'Acme' && JSON.stringify(rTok.details) === JSON.stringify(['Service token: vmt_0123456789abcdef']), 'S40-U6 a service token event names the person, the token id and the tenant', rTok);
     const panelSrc = readUi('src/components/admin/AccountEventsPanel.tsx');
     const dashSrc = readUi('src/components/admin/SuperAdminDashboard.tsx');
-    assert(['ApiClient.listAccountEvents(ACCOUNT_EVENTS_PAGE_SIZE, nextBefore, filter)', 'Load older', 'No account events have been recorded yet.', '<caption className="sr-only">', 'scope="col"'].every((s) => panelSrc.includes(s)) && !/dangerouslySetInnerHTML|console\.|errorMessage\(|\.message/.test(panelSrc) && dashSrc.includes('<AccountEventsPanel localUsers={localUsers} tenants={tenants} refreshKey={usersVersion} filter={eventFilter} onFilterChange={setEventFilter} headingRef={eventsHeadingRef} />'), 'S40-U7 the panel pages, has a captioned table, shows no raw message; the console mounts it');
+    assert(['ApiClient.listAccountEvents(ACCOUNT_EVENTS_PAGE_SIZE, nextBefore, filter)', 'Load older', 'No account events have been recorded yet.', '<caption className="sr-only">', 'scope="col"'].every((s) => panelSrc.includes(s)) && !/dangerouslySetInnerHTML|console\.|errorMessage\(|\.message/.test(panelSrc) && dashSrc.includes('<AccountEventsPanel localUsers={localUsers} tenants={eventTenants} refreshKey={usersVersion} filter={eventFilter} onFilterChange={setEventFilter} headingRef={eventsHeadingRef} />'), 'S40-U7 the panel pages, has a captioned table, shows no raw message; the console mounts it');
     // #194: the account / event filter
     assert(ACCOUNT_EVENT_FILTER_ACTIONS.join() === Object.keys(ACCOUNT_EVENT_LABELS).join() && ACCOUNT_EVENT_FILTER_ACTIONS[0] === 'password_changed' && ACCOUNT_EVENT_FILTER_ACTIONS.includes('vm_token_revoked'), 'S194-U1 the event filter offers every labelled action in label order');
     assert(!accountEventFilterActive({}) && !accountEventFilterActive({ target: '' }) && !accountEventFilterActive({ target: null, action: null }) && accountEventFilterActive({ target: 'u' }) && accountEventFilterActive({ action: 'x' }), 'S194-U2 an empty or blank filter is not active');

@@ -1,5 +1,5 @@
 import { assetBackendMode, getAssetBackend } from '../../services/assetService';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Shield,
@@ -40,7 +40,7 @@ import { frameworkLabel, frameworkPolicySummary } from '../../data/tenantFramewo
 import { isTenantSuspended } from '../../data/tenantSync';
 import { recordDocumentExport } from '../../data/audit/documentExport';
 import { ApiClient, ApiError, type AccountEventFilter, type LocalAccount, type PlatformTenantList } from '../../services/apiClient';
-import { PLATFORM_LIST_TEXT, enclaveCounts, filterOtherEnclaves, otherEnclaves, platformListSummary, type EnclaveStatusFilter } from '../../data/platformTenantsView';
+import { PLATFORM_LIST_TEXT, enclaveCounts, enclaveNames, filterOtherEnclaves, otherEnclaves, platformListSummary, type EnclaveStatusFilter } from '../../data/platformTenantsView';
 import { EnclaveStatusBadge, OtherEnclaveRows } from './OtherEnclaveRows';
 import { DORMANCY_TEXT, NEVER_SIGNED_IN, disabledDetail, dormancyPolicyText, formatLastSignIn, restoreSuccessText } from '../../data/dormancyView';
 import { ErrorNotice } from '../common/ErrorNotice';
@@ -587,6 +587,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   const pendingInvitesCount = invitations.filter(i => i.status === 'PENDING').length;
   const others = otherEnclaves(platformList, tenants);
+  const eventTenants = useMemo(() => enclaveNames(platformList, tenants), [platformList, tenants]);
   const filteredOthers = filterOtherEnclaves(others, enclaveStatusFilter, tenantSearch);
   const counts = enclaveCounts(tenants, others);
   const more = platformList?.truncated ? '+' : ''; // the server has more than it listed
@@ -1215,7 +1216,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         )}
 
         {/* Section 2c: Account events (read-only, platform administrators) */}
-        <AccountEventsPanel localUsers={localUsers} tenants={tenants} refreshKey={usersVersion} filter={eventFilter} onFilterChange={setEventFilter} headingRef={eventsHeadingRef} />
+        <AccountEventsPanel localUsers={localUsers} tenants={eventTenants} refreshKey={usersVersion} filter={eventFilter} onFilterChange={setEventFilter} headingRef={eventsHeadingRef} />
 
         {/* Section 2d: System use notice shown before sign-in (issue #256) */}
         <SystemUseNoticeSection />
