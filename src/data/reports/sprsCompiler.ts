@@ -1,7 +1,7 @@
 /**
- * Event Horizon: Singularity - Automated SPRS & DoD eMASS Export Engine
+ * Event Horizon: Singularity - Automated SPRS Scoring & Control Matrix Export
  * Computes official DoD Supplier Performance Risk System (SPRS) scores (-203 to +110)
- * and generates structured eMASS Control Implementation Matrix CSVs.
+ * and generates the control matrix CSV (our own column layout).
  *
  * Source: NIST SP 800-171 DoD Assessment Methodology, Version 1.2.1 (24 June 2020), Annex A.
  * Method: start at 110; for each requirement that is NOT implemented, subtract its value (5, 3 or 1).
@@ -201,8 +201,11 @@ export function calculateSprsScore(
 /** SPRS point values exist only for CMMC Level 2 (NIST SP 800-171). */
 export const sprsAppliesTo = (framework: string | null | undefined): boolean => framework === 'CMMC_L2';
 
-/** Plain-language notes on what the eMASS CSV contains for a framework. */
-export function emassCsvNotes(framework: string): string[] {
+/** What the control matrix CSV is, said wherever it is offered (#280). */
+export const CONTROL_MATRIX_CSV_NOTE = 'A control matrix in our own column layout. It is not an eMASS import file.';
+
+/** Plain-language notes on what the control matrix CSV contains for a framework. */
+export function controlMatrixCsvNotes(framework: string): string[] {
   const notes = ['One row per control of this program: its ID, title, domain, implementation status, narrative, responsible role, evaluation date and verified artifacts.'];
   if (framework === 'CMMC_L1' || framework === 'CMMC_L2') notes[0] += ' For CMMC controls the narrative includes the objective narratives.';
   if (!sprsAppliesTo(framework)) notes.push('The SPRS Weight column reads N/A: SPRS point values exist only for CMMC Level 2.');
@@ -212,10 +215,9 @@ export function emassCsvNotes(framework: string): string[] {
 }
 
 /**
- * Generates RFC 4180 compliant eMASS Control Implementation Matrix CSV.
- * Formatted for direct upload to DoD Enterprise Mission Assurance Support Service.
+ * Generates the control matrix as an RFC 4180 CSV, in our own 13-column layout.
  */
-export function generateEmassControlMatrixCsv(
+export function generateControlMatrixCsv(
   controls: FrameworkControlDefinition[],
   controlStates: Record<string, ControlState>,
   metadata: ReportMetadata,
@@ -249,9 +251,9 @@ export function generateEmassControlMatrixCsv(
     const nistId = extractNistRequirementId(ctrl.id);
     const weight = getSprsPointDeduction(ctrl.id);
 
-    let emassStatus = 'Not Implemented';
-    if (status === 'MET') emassStatus = 'Implemented';
-    else if (status === 'IN_PROGRESS') emassStatus = 'Planned / In Progress';
+    let implementationStatus = 'Not Implemented';
+    if (status === 'MET') implementationStatus = 'Implemented';
+    else if (status === 'IN_PROGRESS') implementationStatus = 'Planned / In Progress';
 
     const narrative = appendRemediationPolicyParagraph(
       composeImplementationStatement(ctrl.id, state?.implementationNotes, objectives, metadata.framework, { providerNames: metadata.providerNames }).text || ctrl.plainEnglishSummary || 'Pending assessor evaluation.',
@@ -271,7 +273,7 @@ export function generateEmassControlMatrixCsv(
       csvCell(isRev3 ? ctrl.id : mapsTo171 ? nistId : 'N/A'),
       csvCell(ctrl.title),
       csvCell(ctrl.domain),
-      csvCell(emassStatus),
+      csvCell(implementationStatus),
       csvCell(!sprsApplies ? 'N/A' : status === 'MET' || weight === 0 ? 0 : -weight),
       csvCell(narrative),
       csvCell(role),
@@ -359,21 +361,21 @@ export function generateSprsAssessmentSummary(
 }
 
 /**
- * Downloads the eMASS Control Matrix CSV.
+ * Downloads the control matrix CSV.
  */
-export function downloadEmassCsv(
+export function downloadControlMatrixCsv(
   controls: FrameworkControlDefinition[],
   controlStates: Record<string, ControlState>,
   metadata: ReportMetadata,
   objectives?: Record<string, AssessmentObjective>
 ): void {
-  const csv = generateEmassControlMatrixCsv(controls, controlStates, metadata, objectives);
+  const csv = generateControlMatrixCsv(controls, controlStates, metadata, objectives);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const safeName = (metadata.systemName || 'enclave').toLowerCase().replace(/[^a-z0-9]/g, '_');
   a.href = url;
-  a.download = `${safeName}_emass_matrix_${new Date().toISOString().split('T')[0]}.csv`;
+  a.download = `${safeName}_control_matrix_${new Date().toISOString().split('T')[0]}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

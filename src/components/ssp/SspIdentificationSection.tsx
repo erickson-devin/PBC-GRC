@@ -116,7 +116,7 @@ export const SspIdentificationSection: React.FC<SspIdentificationSectionProps> =
             className={`${INPUT} font-mono`}
             placeholder="e.g. DCIN-001 (the identifier your organization or agency assigns)"
           />
-          <p className="mt-1 text-[11px] text-slate-500">Printed in the SSP and in the eMASS export.</p>
+          <p className="mt-1 text-[11px] text-slate-500">Printed in the SSP and in the control matrix (CSV).</p>
         </div>
 
         {/* CAGE Code */}

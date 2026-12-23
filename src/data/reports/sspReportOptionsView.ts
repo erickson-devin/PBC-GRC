@@ -6,7 +6,7 @@ import { isTailoredSspReport, type SspReportOptionKey as OptionKey } from '../ss
 
 export const SSP_REPORT_OPTIONS_COPY = {
   legend: 'Report options',
-  intro: 'Tailor the System Security Plan for its reader. These options change Download Official Document, Print / Save PDF and Download Word (.docx); the JSON package and the POA&M, eMASS and SPRS files always hold everything.',
+  intro: 'Tailor the System Security Plan for its reader. These options change Download Official Document, Print / Save PDF and Download Word (.docx); the JSON package and the POA&M, control matrix and SPRS files always hold everything.',
   introProgram: "Changing an option changes this export only. A Tenant Owner or Admin can save the options as the program's default, and the export window then opens on them for everyone in the program.",
   introBrowserOnly: 'Changing an option changes this export only, and nothing is saved: this organization is kept in this browser, so the export window always opens on the full plan.',
   presetLegend: 'Start from',

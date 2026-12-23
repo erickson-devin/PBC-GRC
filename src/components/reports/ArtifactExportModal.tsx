@@ -68,11 +68,13 @@ import { providerNameMap } from '../../data/objectiveResponsibility';
 import {
   calculateSprsScore,
   formatSprsScore,
-  downloadEmassCsv,
+  downloadControlMatrixCsv,
   downloadSprsSummaryJson,
   sprsAppliesTo,
-  emassCsvNotes,
+  controlMatrixCsvNotes,
+  CONTROL_MATRIX_CSV_NOTE,
 } from '../../data/reports/sprsCompiler';
+import { recordAuditEvent } from '../../data/audit/auditLogger';
 import { FRAMEWORK_REGISTRY } from '../../data/frameworks';
 import { cmmcDisplayId } from '../../data/cmmcGuide/displayId';
 
@@ -132,6 +134,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     canManagePrograms,
     updateProgram,
     currentRole,
+    currentUser,
   } = useTenant();
 
   // The SSP boundary summary and FIPS list: the active program's declared assets, or the whole inventory while it declares
@@ -161,7 +164,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   // Active View Tab: 'preview' | 'metadata' | 'poam' | 'sprs' | 'versions'
   const [activeTab, setActiveTab] = useState<'preview' | 'metadata' | 'poam' | 'sprs' | 'versions'>(propInitialTab ?? 'preview');
 
-  // The inventory documents have no POA&M or SPRS / eMASS view: leave those tabs if one is selected
+  // The inventory documents have no POA&M or SPRS / control matrix view: leave those tabs if one is selected
   const isInventoryDoc = isInventoryDocumentType(selectedDocType);
   // The tenant's software entries (server-backed organizations): tenant-wide ones, and those on an asset in the boundary
   const software = useSoftwareItems({ enabled: isOpen && selectedDocType === 'SOFTWARE_INVENTORY' });
@@ -243,7 +246,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     framework: activeFramework,
   });
 
-  // The profile rides on the form values (set only when one exists) so the compiled SSP, the eMASS CSV and the SPRS summary print it
+  // The profile rides on the form values (set only when one exists) so the compiled SSP, the control matrix CSV and the SPRS summary print it
   useEffect(() => {
     setFormData((prev) => {
       if (prev.sspProfile === (sspProfile.profile ?? undefined)) return prev;
@@ -291,7 +294,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [docxExportError, setDocxExportError] = useState<string | null>(null);
   const sprsApplies = sprsAppliesTo(activeFramework);
-  const emassHeadingId = useId();
+  const matrixHeadingId = useId();
   // #361 / #362: the saved SSP versions (Revision history, and the version choice of an SPRS submission) and the recorded SPRS submissions; loaded only while their view is open
   const archived = Boolean(activeProgram?.archived);
   const sspVersions = useSspVersions({ enabled: isOpen && (activeTab === 'versions' || (activeTab === 'sprs' && sprsApplies)) });
@@ -517,6 +520,21 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
     downloadPoamCsv(entries, formData.systemName);
   };
 
+  // #280: the export is recorded in the audit ledger by framework and row count only (no system name, file name or narrative)
+  const handleDownloadControlMatrix = () => {
+    downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives);
+    recordAuditEvent({
+      tenantId: currentTenant.id,
+      metadata: { programId: activeProgram?.id ?? null },
+      actorId: currentUser.id,
+      actorEmail: currentUser.email,
+      actorRole: currentUser.roles[currentTenant.id] || 'Operator',
+      actionType: 'DOCUMENT_EXPORTED',
+      targetEntity: 'CONTROL_MATRIX_CSV',
+      newState: { format: 'csv', framework: activeFramework, controlCount: frameworkControls.length },
+    }).catch(() => {});
+  };
+
   if (!isOpen) return null;
 
   const frameworkDef = FRAMEWORK_REGISTRY[activeFramework] || FRAMEWORK_REGISTRY.CMMC_L1;
@@ -675,7 +693,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                 }`}
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-300" />
-                <span>{sprsApplies ? 'SPRS / eMASS' : 'eMASS'}</span>
+                <span>{sprsApplies ? 'SPRS / Control matrix' : 'Control matrix'}</span>
                 {sprsApplies && sprsResult && (
                   <span className={`badge text-xs font-mono px-1.5 py-0.5 rounded font-bold ${
                     sprsResult.score === null
@@ -1220,7 +1238,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
               onNavigateAway={embedded ? undefined : onClose} />
           )}
 
-          {/* TAB 4: SPRS / eMASS SUBMISSION ENGINE */}
+          {/* TAB 4: SPRS SCORE AND CONTROL MATRIX */}
           {activeTab === 'sprs' && sprsApplies && sprsResult && (
             <div className="max-w-4xl mx-auto space-y-6 animate-fadeIn">
               <SspGateBanner sprs={sprsResult} />
@@ -1378,17 +1396,17 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                 {/* Direct Exporter Actions Bar */}
                 <div className="pt-4 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
                   <div className="text-xs text-slate-400 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
-                    <span>Formatted for instant entry into DoD PIEE (Procurement Integrated Enterprise Environment).</span>
+                    <Info className="w-4 h-4 text-cyan-400 shrink-0" aria-hidden="true" />
+                    <span>{CONTROL_MATRIX_CSV_NOTE} The SPRS record is a summary for your files: enter the score in SPRS yourself.</span>
                   </div>
 
                   <div className="flex items-center gap-2.5 w-full sm:w-auto">
                     <button
-                      onClick={() => downloadEmassCsv(frameworkControls, state.controls, formData, state.objectives)}
+                      onClick={handleDownloadControlMatrix}
                       className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-cyan-300 border border-cyan-500/40 text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
                     >
                       <FileSpreadsheet className="w-4 h-4" />
-                      <span>Download eMASS (CSV)</span>
+                      <span>Download control matrix (CSV)</span>
                     </button>
 
                     <button
@@ -1424,14 +1442,14 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
             </div>
           )}
 
-          {/* TAB 4 (other frameworks): eMASS export only, SPRS scoring is CMMC Level 2 only */}
+          {/* TAB 4 (other frameworks): control matrix export only, SPRS scoring is CMMC Level 2 only */}
           {activeTab === 'sprs' && !sprsApplies && (
             <div className="max-w-4xl mx-auto space-y-6 animate-fadeIn">
-              <section aria-labelledby={emassHeadingId} className="p-6 sm:p-8 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-5">
+              <section aria-labelledby={matrixHeadingId} className="p-6 sm:p-8 rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl space-y-5">
                 <div className="border-b border-slate-800 pb-5">
                   <span className="badge px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 uppercase tracking-wider">{frameworkDef.shortName}</span>
-                  <h3 id={emassHeadingId} className="text-xl font-black text-white tracking-tight mt-2">eMASS Control Export</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">A spreadsheet of the {frameworkControls.length} controls of this program, for import into eMASS or a similar tracker.</p>
+                  <h3 id={matrixHeadingId} className="text-xl font-black text-white tracking-tight mt-2">Control matrix (CSV)</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">One row for each of the {frameworkControls.length} controls of this program. {CONTROL_MATRIX_CSV_NOTE}</p>
                 </div>
                 <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 leading-relaxed">
                   <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" aria-hidden="true" />
@@ -1440,14 +1458,14 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
                 <div className="space-y-2">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">What the CSV contains</h4>
                   <ul className="list-disc pl-5 text-xs text-slate-400 space-y-1 leading-relaxed">
-                    {emassCsvNotes(activeFramework).map((t) => <li key={t}>{t}</li>)}
+                    {controlMatrixCsvNotes(activeFramework).map((t) => <li key={t}>{t}</li>)}
                   </ul>
                 </div>
                 <div className="pt-4 border-t border-slate-800 flex justify-end">
-                  <button type="button" onClick={() => downloadEmassCsv(frameworkControls, state.controls, formData, state.objectives)}
+                  <button type="button" onClick={handleDownloadControlMatrix}
                     className="w-full sm:w-auto px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-cyan-300 border border-cyan-500/40 text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-sm">
                     <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-                    <span>Download eMASS (CSV)</span>
+                    <span>Download control matrix (CSV)</span>
                   </button>
                 </div>
               </section>

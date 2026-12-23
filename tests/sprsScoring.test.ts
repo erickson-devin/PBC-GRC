@@ -8,7 +8,7 @@ import {
   extractNistRequirementId,
   formatSprsScore,
   generateSprsAssessmentSummary,
-  generateEmassControlMatrixCsv,
+  generateControlMatrixCsv,
   getSprsPointDeduction,
   isSspComplete,
 } from '../src/data/reports/sprsCompiler';
@@ -169,8 +169,8 @@ assert(
 );
 
 console.log('\n--- SPRS exports state only what is recorded (#198) ---');
-const blankCsv = generateEmassControlMatrixCsv(CONTROLS.slice(0, 3), {}, { ...meta, systemName: '' });
-assert(!blankCsv.includes('Information System Security Officer') && !blankCsv.includes('90 Days from Baseline') && !blankCsv.includes('Enclave System'), 'the eMASS matrix invents no role, system name or remediation window');
+const blankCsv = generateControlMatrixCsv(CONTROLS.slice(0, 3), {}, { ...meta, systemName: '' });
+assert(!blankCsv.includes('Information System Security Officer') && !blankCsv.includes('90 Days from Baseline') && !blankCsv.includes('Enclave System'), 'the control matrix invents no role, system name or remediation window');
 const gapSummary = generateSprsAssessmentSummary(CONTROLS, {}, meta, generatePOAMEntries(CONTROLS.slice(0, 3), {})) as { remediationMilestonesSummary: Record<string, unknown> };
 assert(gapSummary.remediationMilestonesSummary.estimatedRemediationHorizon === NOT_RECORDED, 'the remediation horizon is not recorded when weaknesses are open');
 

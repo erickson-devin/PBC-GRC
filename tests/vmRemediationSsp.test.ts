@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { compileNistSSP, compileReportDocument } from '../src/data/reports/documentCompilers';
-import { generateEmassControlMatrixCsv } from '../src/data/reports/sprsCompiler';
+import { generateControlMatrixCsv } from '../src/data/reports/sprsCompiler';
 import { getFrameworkControls } from '../src/data/frameworks';
 import { cmmcDisplayId } from '../src/data/cmmcGuide/displayId';
 import { composeImplementationStatement } from '../src/data/cmmcGuide/sspStatement';
@@ -12,7 +12,7 @@ import type { ControlState } from '../src/types/cmmc';
 
 /**
  * The generated remediation-policy paragraph of the CMMC SSP (#268): what it says for each policy shape, that it is appended (labelled, at export time)
- * to RA.L2-3.11.3 and SI.L1-3.14.1 only, in the SSP document and the eMASS control matrix, only for CMMC Level 1 and 2 and only when the policy is given,
+ * to RA.L2-3.11.3 and SI.L1-3.14.1 only, in the SSP document and the control matrix, only for CMMC Level 1 and 2 and only when the policy is given,
  * and that it never touches a control state or the recorded narrative. Pure: no server, no database.
  */
 let passed = 0;
@@ -102,11 +102,11 @@ assert(cell(l1doc, cmmcDisplayId(SI, 'CMMC_L1')).endsWith(DEF_PARAGRAPH), 'SSP2 
 const viaReport = compileReportDocument('NIST_SP_800_18_SSP', meta('CMMC_L2', true), l2, states, []);
 assert(cell(viaReport as ReturnType<typeof compileNistSSP>, dRA).endsWith(DEF_PARAGRAPH), 'SSP2 compileReportDocument (what the export screen calls) carries it as well');
 
-console.log('\n--- SSP5: the eMASS control matrix ---');
-const csvWith = generateEmassControlMatrixCsv(l2, states, meta('CMMC_L2', true));
-const csvWithout = generateEmassControlMatrixCsv(l2, states, meta('CMMC_L2', false));
+console.log('\n--- SSP5: the control matrix ---');
+const csvWith = generateControlMatrixCsv(l2, states, meta('CMMC_L2', true));
+const csvWithout = generateControlMatrixCsv(l2, states, meta('CMMC_L2', false));
 const csvRow = (csv: string, display: string): string => csv.split('\r\n').find((l) => l.includes(`"${display}"`) || l.includes(`,${display},`)) ?? '';
-assert(csvRow(csvWith, dSI).includes(VM_POLICY_SSP_LABEL_PREFIX) && csvRow(csvWith, dRA).includes(VM_POLICY_SSP_LABEL_PREFIX) && csvRow(csvWith, dSI).includes('Patches are applied monthly.'), 'SSP5 the eMASS row of SI.L1-3.14.1 (and RA.L2-3.11.3) holds the narrative and the labelled paragraph');
+assert(csvRow(csvWith, dSI).includes(VM_POLICY_SSP_LABEL_PREFIX) && csvRow(csvWith, dRA).includes(VM_POLICY_SSP_LABEL_PREFIX) && csvRow(csvWith, dSI).includes('Patches are applied monthly.'), 'SSP5 the control matrix row of SI.L1-3.14.1 (and RA.L2-3.11.3) holds the narrative and the labelled paragraph');
 assert(!csvRow(csvWith, dAC).includes(VM_POLICY_SSP_LABEL_PREFIX) && csvRow(csvWith, dAC) === csvRow(csvWithout, dAC) && !csvWithout.includes(VM_POLICY_SSP_LABEL_PREFIX), 'SSP5 other rows, and a matrix built without the policy, are unchanged');
 assert(JSON.stringify(states) === statesBefore, 'SSP6 building the matrix never changes a control state either');
 

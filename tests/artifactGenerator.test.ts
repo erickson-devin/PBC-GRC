@@ -33,7 +33,7 @@ import { NO_CSP_RECORDED as NO_CSP_DEFAULT, NO_ORGANIZATION_RECORDED, NO_SYSTEM_
 import { getExportGaps } from '../src/data/reports/exportReadiness';
 import { controlPoamMap } from '../src/data/reports/controlPoamView';
 import type { ControlPoamRecord } from '../src/types/controlPoam';
-import { generateEmassControlMatrixCsv } from '../src/data/reports/sprsCompiler';
+import { generateControlMatrixCsv } from '../src/data/reports/sprsCompiler';
 import { computeSspCompleteness, sspCompletenessFromReport } from '../src/data/ssp/sspCompleteness';
 import { NO_MAINTENANCE_EXCEPTIONS_RECORDED } from '../src/data/ssp/sspOutput';
 import type { SspProfile } from '../src/types/sspProfile';
@@ -826,7 +826,7 @@ async function runArtifactGeneratorTests() {
     assert(scGaps.length === 5 && scGaps.filter(g => g.advisory).length === 1 && scGaps.find(g => g.advisory)?.field === 'serviceCommitments', 'S199-3 a blank SOC 2 description has one advisory gap, the service commitments');
     assert(getExportGaps('SOC_2_SYSTEM_DESCRIPTION', { ...mockMetadata, serviceCommitments: 'x' }).length === 0, 'S199-4 a complete SOC 2 description with service commitments has no gaps');
 
-    // SSP profile (#238, #241, #242, #246): export readiness, the compiled outline, the Markdown and the eMASS column
+    // SSP profile (#238, #241, #242, #246): export readiness, the compiled outline, the Markdown and the control matrix column
     const profMeta = { ...mockMetadata, framework: 'CMMC_L2' as const };
     const profItems = computeSspCompleteness(sspCompletenessFromReport(profMeta, null)).sections.flatMap(s => s.items);
     const profGaps = getExportGaps('NIST_SP_800_18_SSP', profMeta, { profile: null, framework: 'CMMC_L2' });
@@ -862,9 +862,9 @@ async function runArtifactGeneratorTests() {
     assert(sspMd.includes(`**System Unique Identifier:** ${NOT_RECORDED}`) && sspMd.includes('## 2.3 Hardware and Software Maintenance and Ownership') && headingsHaveBlankLine(profMd) && profMd.split('\n### ').length - 1 === sspMdControls.length, 'AG-P7 without a profile the Markdown says not recorded; every heading keeps its blank line and one ### per control');
 
     const emassMeta = { ...mockMetadata, systemName: 'Enclave', framework: 'CMMC_L2' as const };
-    const emassWith = generateEmassControlMatrixCsv(cmmcL2Controls.slice(0, 1), {}, { ...emassMeta, sspProfile: { systemIdentifier: 'SYS-ID-1' } });
-    const emassWithout = generateEmassControlMatrixCsv(cmmcL2Controls.slice(0, 1), {}, emassMeta);
-    assert(emassWith.split('\n')[1].startsWith('"SYS-ID-1 / Enclave"') && emassWithout.split('\n')[1].startsWith('"Enclave"'), 'AG-P8 the eMASS System ID / Name leads with the identifier when one is recorded and is unchanged without');
+    const emassWith = generateControlMatrixCsv(cmmcL2Controls.slice(0, 1), {}, { ...emassMeta, sspProfile: { systemIdentifier: 'SYS-ID-1' } });
+    const emassWithout = generateControlMatrixCsv(cmmcL2Controls.slice(0, 1), {}, emassMeta);
+    assert(emassWith.split('\n')[1].startsWith('"SYS-ID-1 / Enclave"') && emassWithout.split('\n')[1].startsWith('"Enclave"'), 'AG-P8 the control matrix System ID / Name leads with the identifier when one is recorded and is unchanged without');
 
     // Extra: no label next to the blank signature rows asserts an attestation or assertion date
     assert(attestDocs.every(d => !JSON.stringify(d).includes('Attestation Date') && !JSON.stringify(d).includes('Date of Assertion')), 'S197-6 no document labels a generated date as an attestation or assertion date');
