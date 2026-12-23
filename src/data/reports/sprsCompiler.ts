@@ -11,7 +11,8 @@
  */
 
 import { FrameworkControlDefinition } from '../../types/framework';
-import { ControlState, SSPMetadata } from '../../types/cmmc';
+import { ControlState, EvidenceItem, SSPMetadata } from '../../types/cmmc';
+import { ControlPoamRecord } from '../../types/controlPoam';
 import { ReportMetadata, POAMEntry } from '../../types/report';
 import { SprsScoreResult } from '../../types/audit';
 import { NOT_RECORDED, recordedRole } from './documentDefaults';
@@ -206,7 +207,7 @@ export const CONTROL_MATRIX_CSV_NOTE = 'A control matrix in our own column layou
 
 /** Plain-language notes on what the control matrix CSV contains for a framework. */
 export function controlMatrixCsvNotes(framework: string): string[] {
-  const notes = ['One row per control of this program: its ID, title, domain, implementation status, narrative, responsible role, evaluation date and verified artifacts.'];
+  const notes = ['One row per control of this program: its ID, title, domain, implementation status, narrative, responsible role, the date its record was last updated, the number of evidence files linked to it, and the scheduled completion date of its POA&M entry when one is recorded.'];
   if (framework === 'CMMC_L1' || framework === 'CMMC_L2') notes[0] += ' For CMMC controls the narrative includes the objective narratives.';
   if (!sprsAppliesTo(framework)) notes.push('The SPRS Weight column reads N/A: SPRS point values exist only for CMMC Level 2.');
   if (framework === 'NIST_800_171_R3') notes.push('The NIST SP 800-171 Ref column repeats the Rev. 3 requirement ID.');
@@ -214,14 +215,23 @@ export function controlMatrixCsvNotes(framework: string): string[] {
   return notes;
 }
 
+/** What the control matrix reads besides the control records: the evidence list (counted per control, never named) and the recorded POA&M fields of control entries. */
+interface ControlMatrixExtras {
+  evidence?: EvidenceItem[];
+  controlPoam?: Record<string, ControlPoamRecord>;
+}
+
 /**
  * Generates the control matrix as an RFC 4180 CSV, in our own 13-column layout.
+ * #418: each column holds what its header says. Without `extras` the evidence count reads 0 and the POA&M date Not recorded.
  */
+
 export function generateControlMatrixCsv(
   controls: FrameworkControlDefinition[],
   controlStates: Record<string, ControlState>,
   metadata: ReportMetadata,
-  objectives?: Record<string, AssessmentObjective>
+  objectives?: Record<string, AssessmentObjective>,
+  extras?: ControlMatrixExtras
 ): string {
   const headers = [
     'System ID / Name',
@@ -234,12 +244,14 @@ export function generateControlMatrixCsv(
     'SPRS Weight',
     'Implementation Narrative / Justification',
     'Responsible Role',
-    'Test / Evaluation Date',
-    'Verified Artifacts',
-    'POA&M Scheduled Date',
+    'Record Last Updated',
+    'Evidence Files (count)',
+    'POA&M Scheduled Completion',
   ];
 
   let csv = headers.map(h => `"${h}"`).join(',') + '\r\n';
+  const evidenceCounts = new Map<string, number>();
+  for (const e of extras?.evidence ?? []) evidenceCounts.set(e.controlId, (evidenceCounts.get(e.controlId) ?? 0) + 1);
   const sprsApplies = sprsAppliesTo(metadata.framework);
   const mapsTo171 = metadata.framework === 'CMMC_L1' || metadata.framework === 'CMMC_L2';
   // A Rev. 3 control is itself a NIST SP 800-171 requirement: the column shows its own id.
@@ -262,7 +274,7 @@ export function generateControlMatrixCsv(
       metadata.vmRemediationPolicy,
     );
     const role = recordedRole(state?.responsibleRole);
-    const evalDate = state?.lastUpdated ? state.lastUpdated.split('T')[0] : metadata.assessmentDate || new Date().toISOString().split('T')[0];
+    const lastUpdated = state?.lastUpdated ? state.lastUpdated.split('T')[0] : NOT_RECORDED;
 
     // The unique identifier leads the column when the SSP profile records one ("SYS-1 / Enclave")
     const systemId = (metadata.sspProfile?.systemIdentifier ?? '').trim();
@@ -277,9 +289,9 @@ export function generateControlMatrixCsv(
       csvCell(!sprsApplies ? 'N/A' : status === 'MET' || weight === 0 ? 0 : -weight),
       csvCell(narrative),
       csvCell(role),
-      csvCell(evalDate),
-      csvCell(state?.tags ? state.tags.join('; ') : 'Self-Assessment Narrative'),
-      csvCell(status !== 'MET' ? NOT_RECORDED : 'N/A'),
+      csvCell(lastUpdated),
+      csvCell(evidenceCounts.get(ctrl.id) ?? 0),
+      csvCell(status !== 'MET' ? extras?.controlPoam?.[ctrl.id]?.scheduledCompletion || NOT_RECORDED : 'N/A'),
     ];
 
     csv += row.join(',') + '\r\n';
@@ -367,9 +379,10 @@ export function downloadControlMatrixCsv(
   controls: FrameworkControlDefinition[],
   controlStates: Record<string, ControlState>,
   metadata: ReportMetadata,
-  objectives?: Record<string, AssessmentObjective>
+  objectives?: Record<string, AssessmentObjective>,
+  extras?: ControlMatrixExtras
 ): void {
-  const csv = generateControlMatrixCsv(controls, controlStates, metadata, objectives);
+  const csv = generateControlMatrixCsv(controls, controlStates, metadata, objectives, extras);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

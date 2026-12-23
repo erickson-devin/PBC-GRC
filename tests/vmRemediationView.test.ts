@@ -444,7 +444,7 @@ console.log('\n--- SC1-SC2 wiring ---');
   assert(scanner.includes('<VmFindingDecisionDialog') && scanner.includes('max-w-4xl rounded-2xl') && !list.includes('ApiClient'), 'SC2 the scanner dialog opens it, and the list still has no ApiClient');
   assert(
     exportModal.includes('useVmRemediationPolicy(') && exportModal.includes('vmRemediationPolicy') && exportModal.includes('<GeneratedParagraphText') && exportModal.includes('data-testid="vm-policy-paragraph-note"') &&
-      exportModal.split('downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives)').length - 1 === 1,
+      exportModal.split('downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives, { evidence: state.evidenceIndex, controlPoam: controlPoamRecorded })').length - 1 === 1,
     'SP5 the export modal carries the policy, notes it, styles the paragraph and keeps the pinned control matrix call',
   );
 }

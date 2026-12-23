@@ -342,7 +342,7 @@ async function runTestSuite() {
   assert(modalSrc.includes('sprsAppliesTo(activeFramework)'), 'SP4: modal derives sprsApplies from the active framework');
   assert(modalSrc.includes("{sprsApplies ? 'SPRS / Control matrix' : 'Control matrix'}"), 'SP4: modal tab label depends on sprsApplies');
   assert(modalSrc.includes("activeTab === 'sprs' && !sprsApplies"), 'SP4: modal has a control-matrix-only panel for non-L2 frameworks');
-  assert(modalSrc.split('downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives)').length - 1 === 1, 'SP4: the one control matrix download passes the objectives');
+  assert(modalSrc.split('downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives, { evidence: state.evidenceIndex, controlPoam: controlPoamRecorded })').length - 1 === 1, 'SP4: the one control matrix download passes the objectives');
   assert(modalSrc.split('onClick={handleDownloadControlMatrix}').length - 1 === 2, 'SP4: both panels offer the control matrix through the same handler');
 
   // E1-E7 (#302): the control matrix narrative column carries the objective narratives of a CMMC control
@@ -532,9 +532,28 @@ async function runTestSuite() {
     { [s237Controls[0].id]: { id: s237Controls[0].id, status: 'NOT_MET', implementationNotes: '=1+1', responsibleRole: 'Lead', lastUpdated: '', tags: ['-x', 'y'] } as ControlState },
     sampleMeta
   );
-  assert(s237Csv.includes(`"'=1+1"`) && s237Csv.includes(`"'-x; y"`), 'S237-3: the control matrix CSV neutralises formula cells');
+  assert(s237Csv.includes(`"'=1+1"`) && !s237Csv.includes('-x; y'), 'S237-3: the control matrix CSV neutralises formula cells, and prints no tags (#418)');
   const s237Read = (rel: string) => fs.readFileSync(path.join(process.cwd(), 'src', 'data', 'reports', rel), 'utf8').replace(/\r\n/g, '\n');
   assert(['reportExporters.ts', 'sprsCompiler.ts', 'inventoryDocuments.ts', 'inventoryRegisterCsv.ts', 'documentRegisterCsv.ts'].every((f) => s237Read(f).includes("from './csv'") && !s237Read(f).includes(`replace(/"/g, '""')`)), 'S237-4: every CSV writer uses csvCell and none has its own quote escaping');
+
+  // S418: the last three columns hold what their headers say
+  {
+    const [c0, c1, c2] = CMMC_LEVEL_2_CONTROLS;
+    const st = (id: string, status: string, lastUpdated: string) => ({ id, status, implementationNotes: 'n', responsibleRole: 'Lead', lastUpdated, tags: ['policy'] }) as unknown as ControlState;
+    const tail = (csv: string, row: number) => csv.split('\r\n')[row].split('","').slice(-3).map((c) => c.replace(/"/g, ''));
+    const ev = (id: string, controlId: string) => ({ id, tenantId: 't', controlId, name: 'secret-network-diagram.pdf', fileSize: 1, mimeType: 'application/pdf', uploadedAt: '2026-01-01T00:00:00Z' });
+    const poam = { [c0.id]: { controlId: c0.id, owner: 'o', scheduledCompletion: '2027-03-31', requiredResources: '', plan: '', milestones: [], createdAt: '', updatedAt: '' }, [c1.id]: { controlId: c1.id, owner: '', scheduledCompletion: '2027-04-30', requiredResources: '', plan: '', milestones: [], createdAt: '', updatedAt: '' } } as any;
+    const states = { [c0.id]: st(c0.id, 'NOT_MET', '2026-11-05T10:00:00Z'), [c1.id]: st(c1.id, 'MET', '2026-11-06T10:00:00Z') };
+    const csv = generateControlMatrixCsv([c0, c1, c2], states, sampleMeta, undefined, { evidence: [ev('e1', c0.id), ev('e2', c0.id), ev('e3', c1.id), ev('e4', 'OTHER')], controlPoam: poam });
+    assert(csv.split('\r\n')[0].endsWith('"Record Last Updated","Evidence Files (count)","POA&M Scheduled Completion"') && !/Verified Artifacts|Test \/ Evaluation Date/.test(csv), 'S418-1: the three headers say what the columns hold');
+    assert(JSON.stringify(tail(csv, 1)) === JSON.stringify(['2026-11-05', '2', '2027-03-31']), 'S418-2: an open control prints its record date, its evidence count and its POA&M completion date', tail(csv, 1).join('|'));
+    assert(JSON.stringify(tail(csv, 2)) === JSON.stringify(['2026-11-06', '1', 'N/A']), 'S418-3: a Met control prints N/A for the POA&M date even when one is recorded', tail(csv, 2).join('|'));
+    assert(JSON.stringify(tail(csv, 3)) === JSON.stringify(['Not recorded', '0', 'Not recorded']), 'S418-4: a control with no record prints Not recorded and 0, never today or the assessment date', tail(csv, 3).join('|'));
+    assert(!csv.includes('secret-network-diagram') && !csv.includes('policy') && !csv.includes('Self-Assessment Narrative'), 'S418-5: no evidence file name, tag or filler text is printed');
+    const bare = generateControlMatrixCsv([c0], states, sampleMeta);
+    assert(JSON.stringify(tail(bare, 1)) === JSON.stringify(['2026-11-05', '0', 'Not recorded']), 'S418-6: without the extras the count is 0 and the POA&M date Not recorded', tail(bare, 1).join('|'));
+    assert(controlMatrixCsvNotes('CMMC_L2')[0].includes('the number of evidence files linked to it') && !controlMatrixCsvNotes('CMMC_L2')[0].includes('verified'), 'S418-7: the note on the screen describes the same columns');
+  }
 
   // S280: the control matrix CSV is called what it is, and its export is recorded
   const s280Src = srcFiles
