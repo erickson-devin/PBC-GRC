@@ -381,6 +381,20 @@ console.log('\n--- MFA, TLS and evidence wording in the legal text (#411) ---');
   const missing411 = NEW_411.filter((s) => both411.some((t) => !t.includes(s))).map((s) => s.slice(0, 40));
   assert(missing411.length === 0, 'S411-2: both documents carry the same signed-off wording', missing411);
   assert(legal411.includes("protected at rest by the customer's volume encryption.") && policy411.includes("encryption at rest is provided by the customer's disk or volume encryption"), 'S411-3: each document keeps its at-rest sentence');
+
+  // #415, #417: the product is installed on the customer's infrastructure, so the vendor purges nothing and hosts nothing
+  const OLD_415 = ['5220', '800-88', 'days of subscription termination', 'permanently purged', 'software-as-a-service', 'saas', 'immutable', 'user agent', 'diagnostic telemetry necessary', 'ip addresses', 'we retain your', 'designed for federal contract information (fci) and'];
+  const terms415 = fs.readFileSync(path.join(root, 'docs/TERMS_OF_SERVICE.md'), 'utf8').replace(/\r\n/g, '\n').replace(/\*\*/g, '');
+  const left415 = OLD_415.filter((s) => [...both411, terms415].some((t) => t.toLowerCase().includes(s)));
+  assert(left415.length === 0, 'S415-1: no purge standard, hosted-service wording, immutable-log claim or unrecorded log field is left in the legal text', left415);
+  const NEW_415 = [
+    "While the Software Is in Use: Tenant configuration, compliance narratives and evidence files are kept on the customer's own infrastructure for as long as the customer keeps them there. Pitch Black Cyber holds no copy.",
+    "Upon Contract Termination: The customer operates the installation and holds its data. Pitch Black Cyber has no access to it and cannot delete it. Removing the database, the evidence files and any backups at the end of a contract is the customer's own action on its own servers and storage. The software does not overwrite or sanitize storage media.",
+    "Audit Logs: Timestamps and acting accounts of control modifications, evidence uploads and other recorded actions, kept in the installation's audit records. The server log records the network address of failed sign-in attempts. No diagnostic telemetry is sent to Pitch Black Cyber.",
+  ];
+  const missing415 = NEW_415.filter((s) => both411.some((t) => !t.includes(s))).map((s) => s.slice(0, 40));
+  assert(missing415.length === 0, 'S415-2: both documents carry the same retention and audit-log wording', missing415);
+  assert(legal411.includes("software installed on the customer's own infrastructure.") && legal411.includes('Controlled Unclassified Information (CUI) kept on the customer') && legal411.includes('software license agreement') && legal411.includes('5. Maintaining audit records and detecting unauthorized access.') && policy411.includes('To maintain audit records, prevent unauthorized access'), 'S415-3: the Legal Center describes installed software that handles CUI, and neither document calls its logs immutable');
 }
 
 // ----------------------------------------------------------------------------- Part 2: container and config shape

@@ -22,7 +22,7 @@ PBC-GRC is licensed to Customer under the terms of the order form or written agr
 ## 3. CMMC Regulatory Disclaimer & Advisory Nature
 
 **CRITICAL NOTICE REGARDING DEFENSE CERTIFICATIONS:**  
-PBC-GRC is a software-as-a-service compliance documentation, readiness tracking, and System Security Plan (SSP) generation tool. 
+PBC-GRC is compliance documentation, readiness tracking, and System Security Plan (SSP) generation software installed on the customer's own infrastructure. 
 
 1. **Not a Certified C3PAO:** Pitch Black Cyber is a technology provider, not a Certified Third-Party Assessment Organization (C3PAO), nor a representative of the Department of Defense (DoD) or the Cyber AB.
 2. **Readiness Tool:** While PBC-GRC structures your evidence, narratives, and procedures strictly in accordance with FAR 52.204-21, DFARS 252.204-7012, and CMMC 2.0 Level 1 requirements, the use of this software **does not constitute an official Department of Defense assessment or guarantee certification**.
@@ -46,7 +46,7 @@ Customer may export its complete compliance dataset, System Security Plans, and 
 ## 5. Acceptable Use Policy & Defense Security Standards
 
 Customer agrees that it shall not, and shall not permit any authorized user to:
-1. **Classified Information Prohibition:** Upload, transmit, or process any **Classified National Security Information** (Confidential, Secret, or Top Secret) within the Service. PBC-GRC is designed for Federal Contract Information (FCI) and unclassified compliance assessments.
+1. **Classified Information Prohibition:** Upload, transmit, or process any **Classified National Security Information** (Confidential, Secret, or Top Secret) within the Service. PBC-GRC is designed for unclassified compliance work, including Federal Contract Information (FCI) and Controlled Unclassified Information (CUI) kept on the customer's own infrastructure.
 2. **Tampering & Reverse Engineering:** Reverse engineer, decompile, disassemble, or attempt to derive the source code or underlying schemas of the Service.
 3. **Unauthorized Penetration Testing:** Perform denial-of-service (DoS) attacks, automated penetration scans, or vulnerability exploitation against the production infrastructure without prior written authorization from Pitch Black Cyber.
 4. **Credential Security:** Share user login credentials, or bypass or weaken the authentication controls of the Service or of the customer's enclave.
