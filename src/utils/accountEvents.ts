@@ -25,6 +25,8 @@ export const ACCOUNT_EVENT_LABELS: Record<string, string> = {
   membership_updated: 'Membership details changed',
   announcement_posted: 'Announcement posted',
   announcement_withdrawn: 'Announcement withdrawn',
+  tenant_suspended: 'Organization suspended',
+  tenant_reactivated: 'Organization reactivated',
 };
 
 export function accountEventLabel(action: string): string {
@@ -80,6 +82,7 @@ const ATTEMPTED_TEXT: Record<string, string> = {
   restore: 'restore an account blocked for inactivity',
   'system-use-notice': 'change the system use notice',
   announcement: 'post or withdraw an announcement',
+  'tenant-suspension': 'suspend or reactivate an organization',
 };
 
 function detailValue(key: string, value: string | boolean): string {

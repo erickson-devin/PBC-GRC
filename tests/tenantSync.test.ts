@@ -12,6 +12,7 @@ import {
   parseServerTenants,
   planStackProfileUpload,
   isPasswordChangeRequired,
+  isTenantSuspended,
   pickActiveTenantId,
   provisionalRoleForTenant,
   serverTenantToTenant,
@@ -203,6 +204,18 @@ function pureTests() {
     planStackProfileUpload({ stackProfile: null }, okta)?.identityProvider === 'OKTA' && planStackProfileUpload({ stackProfile: okta }, entra) === null && planStackProfileUpload({ stackProfile: null }, undefined) === null && planStackProfileUpload({ stackProfile: null }, { identityProvider: 'OKTA' }) === null,
     'TS-SP5 planStackProfileUpload returns the cached profile only when it is valid and the server holds none'
   );
+
+  console.log('\n--- suspended organizations (#416) ---');
+  const parsedSu = parseServerTenants({ tenants: [
+    { id: 'su1', role: 'VIEWER', suspendedAt: '2026-12-01T00:00:00Z' },
+    { id: 'su2', role: 'VIEWER', suspendedAt: 5 },
+  ] });
+  assert(parsedSu[0].suspendedAt === '2026-12-01T00:00:00Z' && !('suspendedAt' in parsedSu[1]), 'SU1 parseServerTenants keeps a suspendedAt string and leaves anything else out', parsedSu);
+  assert(
+    serverTenantToTenant(srv({ id: 'a', suspendedAt: '2026-12-01T00:00:00Z' }), undefined, NOW.toISOString()).isSuspended === true && serverTenantToTenant(srv({ id: 'a' }), local({ id: 'a', isSuspended: true }), NOW.toISOString()).isSuspended === false,
+    'SU2 the server decides isSuspended and overwrites a stale cached value'
+  );
+  assert(isTenantSuspended({ isSuspended: true }) === false && isTenantSuspended({ serverBacked: true, isSuspended: true }) === true && isTenantSuspended({ serverBacked: true }) === false, 'SU3 only a server-backed organization can be suspended');
 
   console.log('\n--- pickActiveTenantId ---');
   const list = [local({ id: 'placeholder' }), local({ id: 'a' }), local({ id: 'b' })];
