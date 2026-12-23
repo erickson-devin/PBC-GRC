@@ -19,6 +19,7 @@ import { SHUTDOWN_CANCEL_MESSAGE, VM_SHUTDOWN_MESSAGE, createShutdown, installSi
 import { cancelJob, isJobActive } from './ssp/runner';
 import { updateJob } from './ssp/store';
 import { assertRequireTlsConfig, createRequireTls, ollamaTransportWarnings, transportWarnings } from './transportSecurity';
+import { apiErrorHandler } from './middleware/errorHandler';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -106,6 +107,10 @@ app.use((req, res, next) => {
     }
   });
 });
+
+// Last: a request that fails outside a route's own handling (a body that does not parse, most often) answers with a fixed
+// message, and nothing of the request reaches the log (#437)
+app.use(apiErrorHandler);
 
 // Server Initialization
 export const server = app.listen(PORT, BIND_ADDRESS, async () => {
