@@ -45,9 +45,9 @@ export const LegalModal: React.FC<LegalModalProps> = ({
   const privacySections = [
     {
       title: '1. Overview & Commitment to Defense Data Protection',
-      content: `Pitch Black Cyber provides cybersecurity compliance software, automated System Security Plan (SSP) authoring tools, and cryptographic evidence vault management to Defense Industrial Base (DIB) contractors, aerospace organizations, and Managed Service Providers (MSPs).
+      content: `Pitch Black Cyber provides cybersecurity compliance software, automated System Security Plan (SSP) authoring tools, and evidence vault management to Defense Industrial Base (DIB) contractors, aerospace organizations, and Managed Service Providers (MSPs).
 
-Because our customers operate under strict Department of Defense (DoD) regulatory standards—including FAR 52.204-21, DFARS 252.204-7012, NIST SP 800-171, and CMMC 2.0 Level 1—we have designed our data practices around strict tenant isolation, cryptographic verification, and minimal data collection.`,
+Because our customers operate under strict Department of Defense (DoD) regulatory standards—including FAR 52.204-21, DFARS 252.204-7012, NIST SP 800-171, and CMMC 2.0 Level 1—we have designed our data practices around strict tenant isolation, recorded evidence hashes, and minimal data collection.`,
     },
     {
       title: '2. Information We Collect',
@@ -61,7 +61,7 @@ Because our customers operate under strict Department of Defense (DoD) regulator
       content: `We process customer data exclusively to deliver and secure our compliance enclave services:
 1. Provisioning isolated tenant enclaves in the customer's on-premises PostgreSQL database and evidence vault.
 2. Generating compliance deliverables (System Security Plans, SPRS matrices, and evidence packages).
-3. Identity verification with local password accounts (accounts lock after repeated failed attempts); multi-factor authentication within the platform is planned.
+3. Identity verification with local password accounts (accounts lock after repeated failed attempts) and time-based one-time-password multi-factor authentication, which the operator can require for every account or for privileged accounts.
 4. Providing technical support and solutions architect guidance.
 5. Maintaining immutable audit logs and detecting unauthorized access.
 
@@ -72,7 +72,7 @@ We DO NOT sell, monetize, rent, or trade your personal or organizational data. W
       content: `• Evidence File Hashes: For an organization kept on the on-premises server, the server computes the SHA-256 of each evidence file it receives and records it with the file. The server can check a stored file against its recorded SHA-256 when a user asks for it. Opening or downloading a file does not run that check.
 • Organizations Kept Only in a Browser: Evidence files stay in that browser unless the organization is moved to the server. The browser records a file's SHA-256 only when the page is opened over HTTPS, or as localhost on the computer that runs PBC-GRC; otherwise none is recorded. The check on request is not available for these files.
 • Tenant Partitioning: Database records are partitioned using PostgreSQL Row-Level Security (RLS) ensuring strict logical segregation between contractor enclaves.
-• Encryption in Transit & at Rest: All data in transit is encrypted using TLS 1.3. All persistent data resides on customer-controlled on-premises storage and is protected at rest by the customer's volume encryption.
+• Encryption in Transit & at Rest: When the installation is served over HTTPS with the supplied nginx configuration, data in transit between a browser and the installation is encrypted using TLS 1.3. The operator can require HTTPS; plain-HTTP requests are then refused or redirected, except the health check. All persistent data resides on customer-controlled on-premises storage and is protected at rest by the customer's volume encryption.
 • Hosting: PBC-GRC is hosted on-premises by the customer; documents and CUI never leave the customer's enclave.`,
     },
     {

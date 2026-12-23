@@ -364,6 +364,25 @@ console.log('\n--- Evidence hash wording in the legal text (#385) ---');
   assert(NEW_385.every((s) => legal385.includes(s) && policy385.includes(s)), 'S385-3: the Legal Center and docs/PRIVACY_POLICY.md carry the same signed-off wording', NEW_385.filter((s) => !legal385.includes(s) || !policy385.includes(s)).map((s) => s.slice(0, 40)));
 }
 
+console.log('\n--- MFA, TLS and evidence wording in the legal text (#411) ---');
+{
+  const legal411 = (text.get('src/components/common/LegalModal.tsx') ?? '').replace(/\r\n/g, '\n');
+  const policy411 = fs.readFileSync(path.join(root, 'docs/PRIVACY_POLICY.md'), 'utf8').replace(/\r\n/g, '\n').replace(/\*\*/g, '');
+  const both411 = [legal411, policy411];
+  const OLD_411 = ['multi-factor authentication within the platform is planned', 'all data in transit is encrypted', 'cryptographic evidence vault', 'cryptographic verification'];
+  const left411 = OLD_411.filter((s) => both411.some((t) => t.toLowerCase().includes(s)));
+  assert(legal411.length > 0 && left411.length === 0, 'S411-1: the Legal Center and the privacy policy no longer say MFA is planned, all traffic is encrypted, or evidence is verified cryptographically', left411);
+  const NEW_411 = [
+    'local password accounts (accounts lock after repeated failed attempts) and time-based one-time-password multi-factor authentication, which the operator can require for every account or for privileged accounts.',
+    'Encryption in Transit & at Rest: When the installation is served over HTTPS with the supplied nginx configuration, data in transit between a browser and the installation is encrypted using TLS 1.3. The operator can require HTTPS; plain-HTTP requests are then refused or redirected, except the health check.',
+    'System Security Plan (SSP) authoring tools, and evidence vault management to Defense Industrial Base',
+    'strict tenant isolation, recorded evidence hashes, and minimal data collection.',
+  ];
+  const missing411 = NEW_411.filter((s) => both411.some((t) => !t.includes(s))).map((s) => s.slice(0, 40));
+  assert(missing411.length === 0, 'S411-2: both documents carry the same signed-off wording', missing411);
+  assert(legal411.includes("protected at rest by the customer's volume encryption.") && policy411.includes("encryption at rest is provided by the customer's disk or volume encryption"), 'S411-3: each document keeps its at-rest sentence');
+}
+
 // ----------------------------------------------------------------------------- Part 2: container and config shape
 
 console.log('\n--- docker-compose.yml ---');
