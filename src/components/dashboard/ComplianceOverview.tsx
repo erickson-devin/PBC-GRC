@@ -192,7 +192,7 @@ export const ComplianceOverview: React.FC = () => {
             <p className="text-sm text-slate-300 leading-relaxed max-w-xl">
               {metrics.isSprsReady ? (
                 <>
-                  All {totalCount} {guidance.standardRef} practices for <strong>{currentTenant.name}</strong> are evaluated as <strong>MET</strong> with cryptographic evidence assurance.
+                  All {totalCount} {guidance.standardRef} practices for <strong>{currentTenant.name}</strong> are marked <strong>MET</strong>.
                   {' '}Your organization satisfies the {frameworkTitle} baseline and is ready for formal System Security Plan export.
                 </>
               ) : (

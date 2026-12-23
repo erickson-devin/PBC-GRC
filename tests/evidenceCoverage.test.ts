@@ -123,6 +123,11 @@ assert(vault.includes('downloadFailure?.id === item.id') && times(vault, 'setDow
 assert(!vault.includes("console.error('Upload failed:'"), 'UF10 the vault does not log the upload error');
 assert(/\{!canEdit && \([\s\S]*?CONTROL_READ_ONLY_NOTE/.test(modal) && vault.includes('Evidence uploads are disabled in Read-Only Viewer mode.'), 'UF11 a read-only role is told inline in both screens');
 
+// #412: the dashboard banner is driven by control statuses only, so it claims nothing about evidence
+const assuranceAt = walk('src').filter((f) => /cryptographic evidence assurance/i.test(fs.readFileSync(f, 'utf8'))).map((f) => f.split(path.sep).join('/'));
+assert(assuranceAt.length === 0, 'CB412-1 no file in src/ claims cryptographic evidence assurance', assuranceAt);
+assert(read('src/components/dashboard/ComplianceOverview.tsx').includes('for <strong>{currentTenant.name}</strong> are marked <strong>MET</strong>.'), 'CB412-2 the banner says the practices are marked MET, and stops there');
+
 // #408: a page that cannot hash stores one fixed placeholder, and no export or ledger entry carries it as a hash
 assert(recordedSha256(NO_SHA256) === null && NO_SHA256 === 'sha256-unavailable', 'PH408-1 the placeholder is not a recorded SHA-256');
 const consoleError = console.error;

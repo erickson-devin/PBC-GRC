@@ -16,10 +16,8 @@ export type AuditActionType =
   | 'DOCUMENT_GENERATED'
   | 'DOCUMENT_EXPORTED'
   | 'SPRS_CALCULATED'
-  | 'EMASS_EXPORTED'
   | 'RBAC_ROLE_MODIFIED'
   | 'DATA_RETENTION_APPLIED'
-  | 'CRYPTOGRAPHIC_WIPE_PERFORMED'
   | 'ASSESSMENT_RESET'
   | 'TELEMETRY_INGESTED'
   | 'LOCAL_ASSETS_CLAIMED'
@@ -62,7 +60,9 @@ export interface AuditFilterOptions {
   searchQuery?: string;
 }
 
+/** The record of removing a browser-only enclave from this browser. Not a signature and not proof of media sanitization. */
 export interface CertificateOfDestruction {
+  recordType: 'BROWSER_DATA_REMOVAL_RECORD';
   certificateId: string;
   tenantId: string;
   systemName: string;
@@ -70,11 +70,12 @@ export interface CertificateOfDestruction {
   actorName: string;
   actorEmail: string;
   destructionDate: string;
-  complianceStandard: 'DFARS 252.204-7012' | 'NIST SP 800-88 Rev 1' | 'DoD 5220.22-M';
-  sanitizationMethod: 'Cryptographic Erase (Overwriting + Key Revocation)';
+  removalMethod: string;
+  clearedStores: string[];
+  limits: string;
   purgedObjectsCount: number;
-  auditTrailReference: string;
-  certificateSha256: string;
+  /** SHA-256 of the canonical JSON of every other field; null when this page cannot compute one. */
+  certificateSha256: string | null;
 }
 
 export interface SprsScoreResult {

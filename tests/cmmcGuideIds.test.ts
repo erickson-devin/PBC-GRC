@@ -11,7 +11,7 @@ import type { ReportMetadata } from '../src/types/report';
 import type { Tenant } from '../src/types/tenant';
 import { compileNistSSP, generatePOAMEntries } from '../src/data/reports/documentCompilers';
 import { generatePoamCsv } from '../src/data/reports/reportExporters';
-import { calculateSprsScore, generateEmassControlMatrixCsv, generateSprsAssessmentSummary, getSspGaps } from '../src/data/reports/sprsCompiler';
+import { calculateSprsScore, generateControlMatrixCsv, generateSprsAssessmentSummary, getSspGaps } from '../src/data/reports/sprsCompiler';
 import { generatePolicyDocument } from '../src/data/reports/policyDocumentGenerator';
 import { buildSspMarkdown, createInitialState } from '../src/services/storageService';
 
@@ -141,8 +141,8 @@ const sspL2 = compileNistSSP(meta('CMMC_L2'), l2, statesOf(l2, 'NOT_STARTED'));
 const acRowsL2 = (sspL2.sections[3].subsections || []).flatMap((s) => s.table?.rows || []).map(cellsOf);
 assert(acRowsL2.some((r) => r[0] === 'AC.L2-3.1.1') && !acRowsL2.some((r) => r[0] === 'AC.L1-3.1.1'), 'E1: the Level 2 SSP row shows the guide id of AC.L1-3.1.1');
 
-const emass = generateEmassControlMatrixCsv(l2, statesOf(l2, 'NOT_STARTED'), meta('CMMC_L2'));
-assert(emass.includes('"AC.L2-3.1.1","3.1.1"') && !emass.includes('"AC.L1-3.1.1"'), 'E2: the eMASS Control ID column shows the guide id, the 800-171 reference stays');
+const emass = generateControlMatrixCsv(l2, statesOf(l2, 'NOT_STARTED'), meta('CMMC_L2'));
+assert(emass.includes('"AC.L2-3.1.1","3.1.1"') && !emass.includes('"AC.L1-3.1.1"'), 'E2: the control matrix Control ID column shows the guide id, the 800-171 reference stays');
 
 const poamL2 = generatePOAMEntries(l2, {}, undefined, 'CMMC_L2');
 const poamCsv = generatePoamCsv(poamL2);

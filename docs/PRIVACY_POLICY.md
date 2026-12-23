@@ -9,9 +9,9 @@
 
 ## 1. Overview & Commitment to Defense Data Protection
 
-Pitch Black Cyber provides cybersecurity compliance software, automated System Security Plan (SSP) authoring tools, and cryptographic evidence vault management to Defense Industrial Base (DIB) contractors, aerospace organizations, and Managed Service Providers (MSPs). 
+Pitch Black Cyber provides cybersecurity compliance software, automated System Security Plan (SSP) authoring tools, and evidence vault management to Defense Industrial Base (DIB) contractors, aerospace organizations, and Managed Service Providers (MSPs). 
 
-Because our customers operate under strict Department of Defense (DoD) regulatory standards—including **FAR 52.204-21**, **DFARS 252.204-7012**, **NIST SP 800-171**, and the **Cybersecurity Maturity Model Certification (CMMC 2.0)**—we have designed our data practices around strict tenant isolation, cryptographic verification, and minimal data collection.
+Because our customers operate under strict Department of Defense (DoD) regulatory standards—including **FAR 52.204-21**, **DFARS 252.204-7012**, **NIST SP 800-171**, and the **Cybersecurity Maturity Model Certification (CMMC 2.0)**—we have designed our data practices around strict tenant isolation, recorded evidence hashes, and minimal data collection.
 
 This Privacy Policy explains how we collect, handle, protect, and process information when you visit `grc.pitchblackcyber.com` or subscribe to our compliance enclave software.
 
@@ -42,7 +42,7 @@ When interacting with our web application:
 We process customer data exclusively to deliver and secure our compliance enclave services:
 1. **Provisioning Isolated Enclaves:** To configure logical tenant boundaries in the PostgreSQL database and evidence storage hosted on the customer's own infrastructure.
 2. **Generating Compliance Deliverables:** To automate the compilation of auditor-ready System Security Plans (SSPs), SPRS score calculation matrices, and evidence packages.
-3. **Identity Verification & Access Control:** To authenticate defense assessors, system owners, and compliance personnel with local password accounts (accounts lock after repeated failed attempts). Multi-factor authentication within the platform is planned.
+3. **Identity Verification & Access Control:** To authenticate defense assessors, system owners, and compliance personnel with local password accounts (accounts lock after repeated failed attempts) and time-based one-time-password multi-factor authentication, which the operator can require for every account or for privileged accounts.
 4. **Customer Support & Solution Architecture:** To assist your team with CMMC boundary scoping, platform configuration, and license management.
 5. **Security & Regulatory Compliance:** To maintain immutable audit logs, prevent unauthorized access, and detect system anomalies.
 
@@ -56,7 +56,7 @@ PBC-GRC employs defense-in-depth architectural safeguards to maintain rigorous t
 - **Evidence File Hashes:** For an organization kept on the on-premises server, the server computes the SHA-256 of each evidence file it receives and records it with the file. The server can check a stored file against its recorded SHA-256 when a user asks for it. Opening or downloading a file does not run that check.
 - **Organizations Kept Only in a Browser:** Evidence files stay in that browser unless the organization is moved to the server. The browser records a file's SHA-256 only when the page is opened over HTTPS, or as localhost on the computer that runs PBC-GRC; otherwise none is recorded. The check on request is not available for these files.
 - **Tenant Partitioning:** Database records are partitioned using PostgreSQL Row-Level Security (RLS) ensuring strict logical segregation between contractor enclaves.
-- **Encryption in Transit & at Rest:** All data in transit is encrypted using TLS 1.3. Persistent data is stored on the customer's own infrastructure, where encryption at rest is provided by the customer's disk or volume encryption and managed with customer-controlled keys.
+- **Encryption in Transit & at Rest:** When the installation is served over HTTPS with the supplied nginx configuration, data in transit between a browser and the installation is encrypted using TLS 1.3. The operator can require HTTPS; plain-HTTP requests are then refused or redirected, except the health check. Persistent data is stored on the customer's own infrastructure, where encryption at rest is provided by the customer's disk or volume encryption and managed with customer-controlled keys.
 - **On-Premises Hosting:** PBC-GRC is hosted on the customer's own infrastructure. Documents and CUI never leave the customer's enclave, and no cloud provider processes customer data.
 
 ---

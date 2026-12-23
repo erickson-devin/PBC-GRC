@@ -52,6 +52,7 @@ import {
   generateEnclaveHandoverPackage,
   executeCryptographicDestruction,
   EVIDENCE_CLEAR_FAILED_MESSAGE,
+  SERVER_BACKED_REMOVAL_MESSAGE,
 } from '../../data/storage/offboardingEngine';
 import { readBrowserOverlayFilters } from '../../data/browserOverlays';
 import { CertificateOfDestruction } from '../../types/audit';
@@ -315,7 +316,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const menuHeight = 230;
+    const menuHeight = tenant.serverBacked ? 350 : 230; // the server-backed note is taller than the button
     const spaceBelow = window.innerHeight - rect.bottom;
     const top = spaceBelow < menuHeight ? rect.top - menuHeight - 6 : rect.bottom + 6;
     const right = Math.max(16, window.innerWidth - rect.right);
@@ -416,6 +417,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   // Open Destruction Confirmation Modal
   const handleOpenDestructionModal = (tenant: Tenant) => {
+    if (tenant.serverBacked) return; // its data is on the server: see SERVER_BACKED_REMOVAL_MESSAGE
     setSelectedTenantForDestruction(tenant);
     setDestructionConfirmInput('');
     setDestructionCertificate(null);
@@ -424,15 +426,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     setFloatingMenu(null);
   };
 
-  // Execute Cryptographic Destruction
+  // Remove a browser-only enclave from this browser
   const handleExecuteDestruction = async () => {
     if (!selectedTenantForDestruction) return;
+    const latest = tenants.find((t) => t.id === selectedTenantForDestruction.id) ?? selectedTenantForDestruction;
 
     setDestructionError(null);
     setIsDestroying(true);
     try {
       const cert = await executeCryptographicDestruction({
         tenantId: selectedTenantForDestruction.id,
+        serverBacked: latest.serverBacked === true,
         systemName: selectedTenantForDestruction.systemName,
         cageCode: selectedTenantForDestruction.cageCode,
         actorName: currentUser.name || currentUser.email || NOT_RECORDED,
@@ -444,14 +448,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       setDestructionCertificate(cert);
       setNotificationToast({
         type: 'success',
-        message: `Enclave "${selectedTenantForDestruction.name}" cryptographically destroyed. Certificate ${cert.certificateId} downloaded.`,
+        message: `Enclave "${selectedTenantForDestruction.name}" was removed from this browser. Removal record ${cert.certificateId} downloaded.`,
       });
     } catch (err: unknown) {
       console.error('Cryptographic destruction failed:', err instanceof Error ? err.name : 'unknown error');
       setDestructionError(
         err instanceof Error && err.message === EVIDENCE_CLEAR_FAILED_MESSAGE
           ? EVIDENCE_CLEAR_FAILED_MESSAGE
-          : 'The destruction did not complete and no Certificate of Destruction was issued. Check the enclave before trying again.',
+          : 'The removal did not complete and no removal record was issued. Some data may already be deleted. Check the enclave before trying again.',
       );
     } finally {
       setIsDestroying(false);
@@ -647,7 +651,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               Tenant Provisioning & Enclave Management
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Initialize cryptographic defense enclaves, configure boundaries, export compliance offboarding bundles, and execute NIST SP 800-88 sanitized deletion.
+              Initialize defense enclaves, configure boundaries, export compliance offboarding bundles, and remove browser-only enclaves from this browser.
             </p>
           </div>
 
@@ -1420,14 +1424,18 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
           <div className="my-1 border-t border-slate-800" />
 
-          {/* 4. Cryptographic Sanitize & Destroy */}
-          <button
-            onClick={() => handleOpenDestructionModal(floatingMenu.tenant)}
-            className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 flex items-center gap-2.5 transition-colors"
-          >
-            <Flame className="w-3.5 h-3.5 text-rose-500" />
-            <span>Sanitize & Destroy</span>
-          </button>
+          {/* 4. Remove from this browser (browser-only enclaves); an enclave on the server cannot be deleted from here */}
+          {floatingMenu.tenant.serverBacked ? (
+            <p className="px-3 py-2 text-xs text-slate-400 leading-relaxed">{SERVER_BACKED_REMOVAL_MESSAGE}</p>
+          ) : (
+            <button
+              onClick={() => handleOpenDestructionModal(floatingMenu.tenant)}
+              className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 flex items-center gap-2.5 transition-colors"
+            >
+              <Flame className="w-3.5 h-3.5 text-rose-500" />
+              <span>Remove from This Browser</span>
+            </button>
+          )}
         </div>,
         document.body
       )}
@@ -1484,7 +1492,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         }}
       />
 
-      {/* 5. Two-Step NIST SP 800-88 Cryptographic Sanitization & Destruction Modal */}
+      {/* 5. Remove a browser-only enclave from this browser */}
       {isDestructionModalOpen && selectedTenantForDestruction && (
         <DialogOverlay onClose={isDestroying ? undefined : () => { setIsDestructionModalOpen(false); setSelectedTenantForDestruction(null); }} className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-950/85 backdrop-blur-md overflow-y-auto">
           <div className="relative w-full max-w-xl my-auto p-1.5 rounded-[2rem] bg-gradient-to-b from-rose-900/40 via-slate-900/60 to-slate-950 ring-1 ring-rose-700/60 shadow-2xl shadow-rose-950/40 animate-scaleUp">
@@ -1497,10 +1505,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   </div>
                   <div>
                     <span className="badge text-xs uppercase font-mono font-extrabold tracking-widest px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">
-                      NIST SP 800-88 PROTOCOL
+                      BROWSER-ONLY ENCLAVE
                     </span>
                     <DialogTitle as="h2" className="text-xl font-black text-white tracking-tight pt-1">
-                      Cryptographic Sanitize & Destroy
+                      Remove Enclave from This Browser
                     </DialogTitle>
                   </div>
                 </div>
@@ -1523,30 +1531,31 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 text-emerald-300 space-y-2 text-xs">
                     <div className="flex items-center gap-2 font-bold text-sm text-emerald-200">
                       <FileCheck2 className="w-5 h-5 text-emerald-400" />
-                      <span>Certificate of Destruction Issued & Signed</span>
+                      <span>Removal Record Created</span>
                     </div>
                     <p className="text-slate-300">
-                      Enclave records were overwritten with pseudo-random cryptographic noise and purged in compliance with NIST SP 800-88 Rev 1.
+                      The data listed in the record was deleted from this browser. The record is not stored anywhere else: keep the downloaded file.
                     </p>
                   </div>
 
                   <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-2 text-xs font-mono">
                     <div className="flex justify-between text-slate-400">
-                      <span>Certificate ID:</span>
+                      <span>Record ID:</span>
                       <span className="text-cyan-300 font-bold">{destructionCertificate.certificateId}</span>
                     </div>
                     <div className="flex justify-between text-slate-400">
-                      <span>Purged Objects:</span>
+                      <span>Entries Removed (controls, evidence items, SSP details):</span>
                       <span className="text-white font-bold">{destructionCertificate.purgedObjectsCount}</span>
                     </div>
                     <div className="flex justify-between text-slate-400">
                       <span>Method:</span>
-                      <span className="text-slate-200">{destructionCertificate.sanitizationMethod}</span>
+                      <span className="text-slate-200">{destructionCertificate.removalMethod}</span>
                     </div>
+                    <p className="font-sans text-slate-400">{destructionCertificate.limits}</p>
                     <div className="pt-2 border-t border-slate-800">
                       <span className="text-slate-400 block mb-1">SHA-256 Checksum:</span>
                       <span className="text-xs text-purple-300 break-all bg-slate-950 p-2 rounded block">
-                        {destructionCertificate.certificateSha256}
+                        {destructionCertificate.certificateSha256 ?? NOT_RECORDED}
                       </span>
                     </div>
                   </div>
@@ -1568,10 +1577,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   <div className="w-14 h-14 mx-auto rounded-full border-4 border-rose-500/20 border-t-rose-500 animate-spin motion-reduce:animate-none" />
                   <div className="space-y-1">
                     <h3 className="text-base font-bold text-white">
-                      Executing 3-Pass Cryptographic Wipe...
+                      Removing the Enclave from This Browser...
                     </h3>
                     <p className="text-xs text-slate-400 font-mono">
-                      Overwriting local keys • Revoking certificates • Writing audit block
+                      Deleting evidence files • Deleting stored entries • Creating the removal record
                     </p>
                   </div>
                 </div>
@@ -1581,19 +1590,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   <div className="p-4 rounded-2xl bg-rose-950/30 border border-rose-500/30 text-xs space-y-2 text-rose-200">
                     <div className="font-bold flex items-center gap-2 text-rose-300">
                       <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                      <span>Warning: Permanent & Irreversible Destruction</span>
+                      <span>Warning: This Cannot Be Undone</span>
                     </div>
                     <p className="text-slate-300 leading-relaxed">
-                      Executing this command will cryptographically overwrite all compliance assessments, control narratives, SSP drafts, and evidence indices for <strong className="text-white">{selectedTenantForDestruction.name}</strong> ({selectedTenantForDestruction.id}).
+                      This deletes the assessments, control notes, SSP details, evidence files, asset inventory and activity ledger this browser holds for <strong className="text-white">{selectedTenantForDestruction.name}</strong> ({selectedTenantForDestruction.id}). There is no copy on the server. Export the offboarding package first if you need one: it lists the evidence files but does not contain them.
                     </p>
                     <p className="text-slate-400 text-xs">
-                      A formal, digitally signed Certificate of Destruction will be generated, registered in the immutable audit ledger, and downloaded to your browser.
+                      A removal record is then downloaded. It is not digitally signed; it carries a SHA-256 checksum when this page is opened over HTTPS or localhost. Entries are deleted, not overwritten: this is not media sanitization, and copies in other browsers, backups and exported files stay.
                     </p>
                   </div>
 
                   <div className="space-y-2 pt-2">
                     <label className="text-xs text-slate-300 font-medium block">
-                      To confirm cryptographic deletion, type <code className="font-mono font-bold text-rose-300 bg-rose-950/60 px-2 py-0.5 rounded border border-rose-800/60 select-all">{destructionExpectedChallenge}</code> below:
+                      To confirm, type <code className="font-mono font-bold text-rose-300 bg-rose-950/60 px-2 py-0.5 rounded border border-rose-800/60 select-all">{destructionExpectedChallenge}</code> below:
                     </label>
 
                     <input
@@ -1625,7 +1634,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       className="btn-danger px-5 py-2.5 rounded-xl text-xs flex items-center gap-2"
                     >
                       <Flame className="w-4 h-4" />
-                      <span>Execute Cryptographic Wipe & Destroy</span>
+                      <span>Remove from This Browser</span>
                     </button>
                   </div>
                 </div>

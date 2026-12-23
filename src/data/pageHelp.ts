@@ -376,7 +376,7 @@ export const PAGE_HELP: Readonly<Record<PageHelpId, PageHelpEntry>> = {
       'Compile the documents an assessment needs from what is recorded in this program: the system security plan, the POA&M, inventories and an evidence package, previewed here before you download them.',
       {
         cmmcL2: 'For CMMC Level 2 it also calculates the SPRS score and keeps a record of the scores you submitted.',
-        nist53: 'For NIST SP 800-53 it can also export the controls for eMASS.',
+        nist53: 'For NIST SP 800-53 it can also export the controls as a control matrix (CSV).',
       },
     ],
     assessor: [
