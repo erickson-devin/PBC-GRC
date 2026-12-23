@@ -8,7 +8,7 @@ import path from 'path';
 import {
   FAILED_MOVES_KEY, readFailedMoves, recordFailedMove, failedMovesFor, setFailedMoveAssets, type FailedMoveRecord,
   FAILED_CONTROL_MOVES_KEY, FAILED_MOVE_NOTES_KEY_PREFIX, readFailedControlMoves, failedControlMovesFor, recordFailedControlMove,
-  readPendingControlAnswers, settleFailedControls, pruneOrphanControlNotes, type FailedControlMoveRecord, type PendingControlAnswer,
+  readPendingControlAnswers, settleFailedControls, pruneOrphanControlNotes, removeFailedMovesTo, type FailedControlMoveRecord, type PendingControlAnswer,
 } from '../src/services/failedMoves';
 import { retryPendingControls, type ControlRetryDeps } from '../src/services/controlMove';
 import { toAssetInput, pushAssetsToServer } from '../src/services/assetMove';
@@ -293,6 +293,45 @@ async function main() {
       && hook.includes('canManageTenant') && hook.includes("'LOCAL_ASSETS_DISCARDED'") && hook.includes("'LOCAL_ASSETS_CLAIMED'")
       && readSrc('src/types/audit.ts').includes('LOCAL_ASSETS_CLAIMED') && readSrc('src/types/audit.ts').includes('LOCAL_ASSETS_DISCARDED'),
     'S112-10 the service is pure, and the hook gates on canManageTenant and records both actions'
+  );
+
+  console.log('\n--- Removal for a dropped organization (#432) ---');
+  const moved = (): MemoryStorage => {
+    const store = new MemoryStorage();
+    for (const [from, to] of [['old1', 'srvB'], ['old2', 'srvA']]) {
+      recordFailedMove(store, rec({ fromTenantId: from, toTenantId: to }));
+      store.setItem(ENCLAVE_ASSETS_KEY_PREFIX + from, 'x');
+      recordFailedControlMove(store, { fromTenantId: from, toTenantId: to, at: 'x', controlIds: ['c1'] }, { c1: { status: 'IMPLEMENTED', implementationNotes: 'n', responsibleRole: 'r' } });
+    }
+    return store;
+  };
+  const left = (store: MemoryStorage, from: string) => [
+    store.getItem(ENCLAVE_ASSETS_KEY_PREFIX + from) !== null,
+    store.getItem(FAILED_MOVE_NOTES_KEY_PREFIX + from) !== null,
+    readFailedMoves(store).some(r => r.fromTenantId === from),
+    readFailedControlMoves(store).some(r => r.fromTenantId === from),
+  ];
+  const allLeft = (store: MemoryStorage, from: string) => left(store, from).every(Boolean);
+  const noneLeft = (store: MemoryStorage, from: string) => !left(store, from).some(Boolean);
+  const dump = (store: MemoryStorage) => JSON.stringify(Array.from({ length: store.length }, (_, i) => [store.key(i), store.getItem(store.key(i)!)]));
+
+  const fr1 = moved();
+  assert(removeFailedMovesTo(fr1, 'srvB', new Set()) && noneLeft(fr1, 'old1') && allLeft(fr1, 'old2'), 'FR1 removes the asset list, notes and records of one new tenant and nothing else', dump(fr1));
+  const fr2 = moved();
+  const fr2Before = dump(fr2);
+  assert(removeFailedMovesTo(fr2, 'srvB', new Set(['old1'])) && dump(fr2) === fr2Before, 'FR2 a kept old id stays');
+  const fr3 = moved();
+  const fr3Before = dump(fr3);
+  assert(removeFailedMovesTo(fr3, 'zzz', new Set()) && dump(fr3) === fr3Before, 'FR3 an unknown new tenant changes nothing');
+  const fr4 = moved();
+  fr4.removeItem = () => { throw new Error('blocked'); };
+  assert(!removeFailedMovesTo(fr4, 'srvB', new Set()) && allLeft(fr4, 'old1'), 'FR4 a removal that fails reports false and keeps the records');
+  const fr5 = moved();
+  recordFailedControlMove(fr5, { fromTenantId: 'old1', toTenantId: 'srvB', at: 'x', controlIds: ['c1'] }, {});
+  recordFailedMove(fr5, rec({ fromTenantId: 'old1', toTenantId: 'srvA' }));
+  assert(
+    removeFailedMovesTo(fr5, 'srvB', new Set()) && JSON.stringify(left(fr5, 'old1')) === JSON.stringify([true, false, true, false]),
+    'FR5 an old id whose asset move went elsewhere keeps its asset list and record', left(fr5, 'old1')
   );
 
   console.log('\n--- Source checks ---');

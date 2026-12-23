@@ -58,7 +58,7 @@ import {
 } from '../data/teamSync';
 import { findControlDefinition, getFrameworkControls } from '../data/frameworks';
 import { migrateCachedObjectives } from '../data/cmmcGuide/migration';
-import { reconcileOrganizationCaches, removeOrganizationCache } from '../services/organizationCache';
+import { removeDroppedOrganizations, removeOrganizationCache } from '../services/organizationCache';
 import { tabOwnsStoredSession } from '../services/tabSession';
 import { isTabLocked, waitForUnlock } from '../services/idleLock';
 import { MAX_OBJECTIVE_BULK, MAX_OBJECTIVE_IMPORT, type LoweredControl, type ObjectiveImportResult, type ObjectiveInput, type ObjectiveRecord } from '../types/controlObjectives';
@@ -72,6 +72,15 @@ import {
   CiaTriadSelection,
   ImpactLevel,
 } from '../types/framework';
+
+/** Every evidence copy of one organization in this browser, older keys without an organization included. Rejects on failure. */
+const clearOrganizationEvidence = async (id: string): Promise<void> => {
+  let unread = false; // the listing skips what it cannot read: the removal must then fail, so the next sync retries
+  const note = (err: unknown): never => { unread = true; throw err; };
+  const copies = await listLocalEvidenceCopies({ keys: () => idbKeys().then(undefined, note), get: k => idbGet(k).then(undefined, note) }, id, new Set());
+  await EvidenceVault.clearTenantStrict(id, copies.filter(c => c.key === `pbc_evidence_${c.evidenceId}`).map(c => c.evidenceId));
+  if (unread) throw new Error('An evidence copy could not be read');
+};
 
 // Storage Version 4 Keys
 const LIVE_TENANTS_STORAGE_KEY = 'pbc_live_tenants_v4';
@@ -615,6 +624,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const liveTenantsRef = useRef(liveTenants);
   liveTenantsRef.current = liveTenants;
   const syncInFlight = useRef<Promise<Tenant[] | null> | null>(null);
+  const syncSeq = useRef(0); // the newest sync started: an older answer removes nothing
   // #84: tenants whose browser-held stack profile is settled (the server holds one, there was nothing to send, or the one-time upload
   // succeeded), and the tenants whose boundary text is being sent or was refused this session (one try per load). The tick re-runs the
   // effect that sets `browserFieldsMigratedAt`.
@@ -655,6 +665,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const run = (async (): Promise<Tenant[] | null> => {
       const epoch = teamEpoch.current; // moves on at sign-out: an answer that arrives after it removes nothing
+      const seq = ++syncSeq.current;
       setTenantSync((prev) => ({ ...prev, status: 'syncing', error: null }));
       try {
         const [listed, platform] = await Promise.all([ApiClient.listMyTenantsResult(ref), ApiClient.getPlatformStatus(ref)]);
@@ -680,8 +691,10 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // A user who already has tenants on the server does not need the first-run wizard
         if (server.length > 0 || expired.length > 0) setIsOnboardingModalOpen(false);
         setTenantSync({ status: 'synced', lastSyncedAt: new Date().toISOString(), error: null, outcome: 'verified' });
-        // #430: only a complete answer, for a session that is still this tab's, may remove another copy
-        if (listed.listing && isCurrentResponse(epoch, teamEpoch.current) && tabOwnsStoredSession()) reconcileOrganizationCaches(localStorage, listed.listing, cachedTenants);
+        // #430: only a complete answer, for a session that is still this tab's, may remove another copy. The evidence removal
+        // is not awaited, so a slow IndexedDB cannot hold up the sync
+        const isCurrent = () => isCurrentResponse(epoch, teamEpoch.current) && isCurrentResponse(seq, syncSeq.current) && tabOwnsStoredSession();
+        if (listed.listing && isCurrent()) void removeDroppedOrganizations(localStorage, listed.listing, cachedTenants, clearOrganizationEvidence, isCurrent);
         // #84: a stack profile only this browser holds is sent to the server once (write roles: Tenant Owner, Admin and MSP Admin; the server keeps the first one
         // until somebody edits it). Nothing is awaited: the sync result does not depend on it, and a failure retries on the next load.
         for (const s of server) {
