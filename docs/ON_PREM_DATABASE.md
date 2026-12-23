@@ -452,6 +452,9 @@ afterwards, and it is all intended.
   * The account event log accepts `tenant_suspended` and `tenant_reactivated`, another one-way widening of the check.
   * **Rolling back:** an older image ignores the column, so it stops enforcing a suspension. Before rolling back, decide how
     to keep people out of a suspended organization (for example by removing its members).
+* **Platform organization list (issue #424).** Platform administrators can list every organization: name, id, suspension,
+  active member count and whether they belong to it. An upgrade adds one SELECT-only policy
+  (`rls_tenants_platform_directory`) and changes no rows.
 * **Member access expiry, affiliation, US person flag and primary contact (issues #258, #259).** `tenant_users` gains the
   columns `access_expires_on` (a date), `affiliation`, `us_person`, `us_person_recorded_by`, `us_person_recorded_at` and
   `is_primary_contact`, two value checks and a unique index that allows one primary contact per tenant. No rows are changed:

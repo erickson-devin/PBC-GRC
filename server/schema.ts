@@ -2152,6 +2152,7 @@ const inviteTokenPredicate = "NULLIF(current_setting('app.invite_token_hash', tr
 const vmTokenPredicate = "NULLIF(current_setting('app.vm_token_hash', true), '')";
 const vmSchedulerPredicate = "NULLIF(current_setting('app.vm_scheduler', true), '')";
 const eventRetentionPredicate = "NULLIF(current_setting('app.event_retention', true), '')";
+const platformDirectoryPredicate = "NULLIF(current_setting('app.platform_directory', true), '')";
 
 /**
  * Tenant DISCOVERY: lets a signed-in user see which tenants they belong to ("list my tenants") without any
@@ -2214,6 +2215,13 @@ export const DISCOVERY_POLICIES: readonly DiscoveryPolicy[] = [
     table: 'programs',
     name: 'rls_programs_retention_sweep',
     using: `${eventRetentionPredicate} = 'on'`,
+  },
+  // Platform organization list (issue #424): listPlatformTenants (and only it) sets app.platform_directory = 'on' for one read-only
+  // transaction, after the route has checked for a platform administrator. tenants only: tenant_users has no such policy.
+  {
+    table: 'tenants',
+    name: 'rls_tenants_platform_directory',
+    using: `${platformDirectoryPredicate} = 'on'`,
   },
 ];
 

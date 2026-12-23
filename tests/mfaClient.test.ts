@@ -317,6 +317,18 @@ const headerOf = (c: Call, name: string): string | undefined => (c.init.headers 
   // #416
   assert(runBody.includes('await suspendTenant(') && apiCalls.length === 4, 'TSU3 suspending uses the same step-up dialog and adds no fifth ApiClient call', apiCalls);
   assert(!dashLf.includes('User access is frozen') && !dashLf.includes('Full operational access restored') && dashLf.includes('This enclave exists only in this browser, so there is no server access to suspend.'), 'TSU4 the console claims no freeze it cannot enforce');
+  // #424: the organizations of the whole server, held by the console alone
+  const listAt = dashLf.indexOf('const [platformList');
+  const listBody = dashLf.slice(listAt, dashLf.indexOf('[isSuperAdmin, tenantSyncSettled, platformVersion]', listAt));
+  const callAt = listBody.indexOf('ApiClient.listPlatformTenants()');
+  assert(listAt > 0 && callAt > 0 && ['if (!isSuperAdmin)', 'if (!tenantSyncSettled) return;'].every((s) => listBody.indexOf(s) >= 0 && listBody.indexOf(s) < callAt), 'PT13 the list is asked for only by an administrator, after the tenant sync');
+  const src424 = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+  assert(
+    !/localStorage|sessionStorage|indexedDB/.test(listBody + src424('src/data/platformTenantsView.ts') + src424('src/components/admin/OtherEnclaveRows.tsx'))
+      && ['src/context/TenantContext.tsx', 'src/components/layout/TenantSwitcher.tsx'].every((f) => !/listPlatformTenants|PlatformTenant/.test(src424(f))),
+    'PT14 the list is not stored in the browser and never reaches the tenant context or the switcher',
+  );
+  assert(['PLATFORM_LIST_TEXT.loadError', 'Try again', 'aria-busy={platformListLoading}', 'registryHeadingRef.current?.focus()'].every((s) => dashLf.includes(s)), 'PT15 the console says when the list failed, offers a retry and keeps focus');
 
   console.log('\n--- S163: idle lock and role change ---');
   assert(mfaErrorMessage(401, { reason: 'mfa_required' }) === MFA_REQUIRED_MESSAGE, 'S163-M1 mfa_required has its plain text');

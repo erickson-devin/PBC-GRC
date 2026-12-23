@@ -1827,10 +1827,10 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   }, [currentTenant.id, currentTenant.serverBacked, canEdit, activeFramework, activeBaselineTier, activeOverlayFilters, liveObjectives, liveScopeKey, scopeNow, updateLiveObjectivesBulk, updateTenant, activeProgram, updateProgram]);
 
-  // #416: the server enforces the suspension; the browser only shows what the server answered
+  // #416, #424: the server enforces the suspension. An organization this person is not a member of is unknown here and must stay so.
   const suspendTenant = useCallback(async (tenantId: string, suspend: boolean, code: string): Promise<void> => {
-    if (!liveTenantsRef.current.find(t => t.id === tenantId)?.serverBacked) throw new Error('This enclave exists only in this browser, so there is no server access to suspend.');
     const saved = await ApiClient.setTenantSuspension(tenantId, suspend, code);
+    if (!liveTenantsRef.current.some(t => t.id === tenantId && t.serverBacked)) return;
     setLiveTenants(prev => prev.map(t => (t.id === tenantId ? { ...t, isSuspended: saved.suspended } : t)));
   }, []);
 

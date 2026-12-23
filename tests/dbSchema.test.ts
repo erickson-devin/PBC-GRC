@@ -119,7 +119,15 @@ const tokenCtx = "NULLIF(current_setting('app.invite_token_hash', true), '')";
 const vmTokenCtx = "NULLIF(current_setting('app.vm_token_hash', true), '')";
 const vmSchedulerCtx = "NULLIF(current_setting('app.vm_scheduler', true), '')";
 const retentionCtx = "NULLIF(current_setting('app.event_retention', true), '')";
-assert(DISCOVERY_POLICIES.every((p) => p.using.includes(userCtx) || p.using.includes(tokenCtx) || p.using.includes(vmTokenCtx) || p.using.includes(vmSchedulerCtx) || p.using.includes(retentionCtx)), "an unset or empty user / invite / vm-token / vm-scheduler / event-retention context matches nothing (NULLIF, so '' never equals an id or hash)");
+const directoryCtx = "NULLIF(current_setting('app.platform_directory', true), '')";
+assert(DISCOVERY_POLICIES.every((p) => p.using.includes(userCtx) || p.using.includes(tokenCtx) || p.using.includes(vmTokenCtx) || p.using.includes(vmSchedulerCtx) || p.using.includes(retentionCtx) || p.using.includes(directoryCtx)), "an unset or empty user / invite / vm-token / vm-scheduler / event-retention / platform-directory context matches nothing (NULLIF, so '' never equals an id or hash)");
+const directoryPolicy = byName('rls_tenants_platform_directory');
+assert(
+  directoryPolicy?.table === 'tenants' && directoryPolicy.using === `${directoryCtx} = 'on'`,
+  "PD1 tenants is listable only under app.platform_directory = 'on' (the platform administrator's organization list)",
+  directoryPolicy
+);
+assert(DISCOVERY_POLICIES.filter((p) => p.using.includes('app.platform_directory')).length === 1, 'PD2 exactly one policy reads app.platform_directory');
 const retentionPolicy = byName('rls_programs_retention_sweep');
 assert(
   retentionPolicy?.table === 'programs' && retentionPolicy.using === `${retentionCtx} = 'on'`,

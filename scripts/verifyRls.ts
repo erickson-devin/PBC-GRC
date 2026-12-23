@@ -938,10 +938,13 @@ async function verifyMembershipProfile() {
   }
 }
 
-/** Issue #416: tenants.suspended_at and setTenantSuspension: who reads it, who cannot clear it, and the event written in the same transaction. */
+/**
+ * Issue #416: tenants.suspended_at and setTenantSuspension: who reads it, who cannot clear it, and the event written in the same transaction.
+ * Issue #424: listPlatformTenants and the SELECT-only app.platform_directory setting behind it.
+ */
 async function verifySuspension() {
   console.log('\n--- 4c. Organization suspension ---');
-  const { setTenantSuspension, getTenantSuspendedAt } = await import('../server/db');
+  const { setTenantSuspension, getTenantSuspendedAt, listPlatformTenants } = await import('../server/db');
   const { recordAccountEvent, listAccountEvents } = await import('../server/auth/accountEvents');
   const U1 = 'rls_verify_susp_u1'; // member of X only
   const U2 = 'rls_verify_susp_u2'; // member of Y only
@@ -991,6 +994,45 @@ async function verifySuspension() {
       rejected = true;
     }
     check(rejected && (await getTenantSuspendedAt(TENANT_X)) === at, 'a failed event write rolls the reactivation back');
+
+    // Issue #424: the platform list, and the setting behind it (X is still suspended here)
+    const mineOf = async (user: string) => (await listPlatformTenants(user)).tenants.filter((t) => t.id === TENANT_X || t.id === TENANT_Y);
+    const countOf = async (t: string) => (await queryWithTenant(t, 'SELECT 1 FROM tenant_users WHERE tenant_id = $1', [t])).rows.length;
+    const nx = await countOf(TENANT_X);
+    const ny = await countOf(TENANT_Y);
+    const byAdmin = await mineOf(ADMIN);
+    const ax = byAdmin.find((t) => t.id === TENANT_X);
+    const ay = byAdmin.find((t) => t.id === TENANT_Y);
+    check(ax?.isMember === false && ay?.isMember === false && ax.suspendedAt === at && ay.suspendedAt === null && nx > 0 && ny > 0 && ax.memberCount === nx && ay.memberCount === ny, 'the platform list shows X and Y to a member of neither, with the suspension and member counts', JSON.stringify([byAdmin, nx, ny]));
+    const byMember = await mineOf(U1);
+    check(byMember.find((t) => t.id === TENANT_X)?.isMember === true && byMember.find((t) => t.id === TENANT_Y)?.isMember === false, 'the platform list marks only the organizations the caller belongs to', JSON.stringify(byMember));
+
+    const underDirectory = async (value: string, sql: string, params: string[] = []) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('app.platform_directory', $1, true)", [value]);
+        const res = await client.query(sql, params);
+        return { rows: res.rowCount ?? 0, code: '' };
+      } catch (err) {
+        return { rows: -1, code: String((err as { code?: string }).code) };
+      } finally {
+        await client.query('ROLLBACK').catch(() => undefined);
+        client.release();
+      }
+    };
+    const both = 'SELECT id FROM tenants WHERE id IN ($1, $2)';
+    const ids = [TENANT_X, TENANT_Y];
+    const seen = [await underDirectory('on', both, ids), await underDirectory('off', both, ids), await underDirectory('', both, ids), await underDirectory('ON', both, ids)].map((r) => r.rows);
+    check(JSON.stringify(seen) === '[2,0,0,0]', "tenants: only app.platform_directory = 'on' lists both organizations", JSON.stringify(seen));
+    const people = await underDirectory('on', "SELECT 1 FROM tenant_users WHERE user_id LIKE 'rls_verify_%'");
+    check(people.rows === 0, 'tenant_users: the directory setting shows no membership row', JSON.stringify(people));
+    const dirUpdate = await underDirectory('on', clear, [TENANT_X]);
+    const dirInsert = await underDirectory('on', "INSERT INTO tenants (id, name, system_name, system_owner) VALUES ('rls_verify_dir', 'n', 's', 'o')");
+    check(dirUpdate.rows === 0 && dirInsert.code === '42501', 'tenants: the directory setting is SELECT-only', JSON.stringify([dirUpdate, dirInsert]));
+    const asX = await queryWithTenant(TENANT_X, both, ids);
+    const bare = await pool.query(both, ids);
+    check(asX.rows.length === 1 && asX.rows[0].id === TENANT_X && bare.rows.length === 0, "after the platform list, tenant X still reads only its own row and no context reads none", JSON.stringify([asX.rows, bare.rows]));
 
     const back = await setTenantSuspension(TENANT_X, false, record('tenant_reactivated'));
     const actions = (await listAccountEvents({ limit: 200 })).filter((e) => e.targetUserId === ADMIN).map((e) => e.action);
