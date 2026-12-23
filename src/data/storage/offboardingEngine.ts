@@ -1,10 +1,9 @@
 /**
- * Event Horizon: Singularity - Enclave Offboarding & NIST SP 800-88 Cryptographic Destruction Engine
- * 
+ * Event Horizon: Singularity - Enclave Offboarding
+ *
  * Provides automated offboarding data compilation:
  * 1. Contract Handover Package: Aggregates SSP, POA&M, evidence index, and SHA-256 audit ledger into an immutable export.
- * 2. Cryptographic Wipe & Destruction: Executes NIST SP 800-88 Rev 1 Clear & Purge overwriting protocols,
- *    purges database/cache records, and generates an official signed Certificate of Destruction.
+ * 2. Browser removal: deletes a browser-only enclave's data from this browser and creates a removal record. Refused for an enclave kept on the server.
  */
 
 import { Tenant } from '../../types/tenant';
@@ -15,7 +14,7 @@ import type { AssessmentObjective } from '../../types/assessment';
 import { CompiledDocument, POAMEntry } from '../../types/report';
 import { CertificateOfDestruction, AuditLogEntry } from '../../types/audit';
 import { StorageService } from '../../services/storageService';
-import { FLEET_KEY_PREFIX } from '../../services/browserStorageScrub';
+import { ENCLAVE_ASSETS_KEY_PREFIX, FLEET_KEY_PREFIX } from '../../services/browserStorageScrub';
 import { loadLedger, computeSha256, canonicalJson } from '../audit/auditLogger';
 import { compileNistSSP, generatePOAMEntries } from '../reports/documentCompilers';
 import { summarizeScope } from '../telemetry/assetScope';
@@ -27,7 +26,7 @@ import type { Program } from '../../types/program';
 import type { OverlayFilters } from '../../types/framework';
 import type { ControlPoamRecord } from '../../types/controlPoam';
 import { browserTenantOverlays } from '../browserOverlays';
-import { purgeTenantData, downloadCertificateOfDestruction } from './retentionPolicy';
+import { buildBrowserRemovalRecord, downloadCertificateOfDestruction } from './retentionPolicy';
 import { EvidenceVault } from '../../services/evidenceVault';
 import { recordedSha256 } from '../evidenceRecordView';
 
@@ -107,7 +106,10 @@ export interface HandoverOptions {
 }
 
 /** Thrown (and shown to the operator as is) when the evidence files cannot be cleared; it holds no tenant data. */
-export const EVIDENCE_CLEAR_FAILED_MESSAGE = 'Could not clear the enclave\'s evidence files from this browser; no Certificate of Destruction was issued.';
+export const EVIDENCE_CLEAR_FAILED_MESSAGE = 'Could not clear the enclave\'s evidence files from this browser; no removal record was issued.';
+
+/** Shown in the console for an enclave kept on the server, and thrown if a caller tries anyway. */
+export const SERVER_BACKED_REMOVAL_MESSAGE = 'This enclave is kept on the server and cannot be deleted from here. Its database records and evidence files stay until the operator of the server removes them there, along with any backups.';
 
 /**
  * Resolves a Tenant entity by ID from storage if not provided directly
@@ -277,11 +279,12 @@ export async function generateEnclaveHandoverPackage(
       : {}),
   };
 
-  const canonicalString = canonicalJson(rawPayload);
-  const integrityChecksum = await computeSha256(canonicalString);
+  // #413: hash what the file will hold. JSON drops undefined fields and canonicalJson does not (the audit ledger relies on that, so it stays as it is)
+  const writtenPayload = JSON.parse(JSON.stringify(rawPayload)) as typeof rawPayload;
+  const integrityChecksum = await computeSha256(canonicalJson(writtenPayload));
 
   const handoverPackage: EnclaveHandoverPackage = {
-    ...rawPayload,
+    ...writtenPayload,
     integrityChecksum,
   };
 
@@ -313,13 +316,13 @@ export function downloadHandoverPackage(pkg: EnclaveHandoverPackage): void {
 }
 
 /**
- * Performs NIST SP 800-88 cryptographic sanitization & purge on tenant records:
- * 1. Executes 3-pass overwrite and key revocation via purgeTenantData().
- * 2. Overwrites and removes all local database/cache keys.
- * 3. Issues and downloads an official Certificate of Destruction JSON artifact.
+ * Removes a browser-only enclave from this browser, then creates and downloads a removal record.
+ * Refuses an enclave kept on the server (its data would remain there). Fails closed: no record unless every deletion succeeded.
  */
 export async function executeCryptographicDestruction(params: {
   tenantId: string;
+  /** Required so every caller has to say it; the browser's tenant registry is checked as well. */
+  serverBacked: boolean;
   systemName?: string;
   cageCode?: string;
   actorName: string;
@@ -329,10 +332,19 @@ export async function executeCryptographicDestruction(params: {
   clearEvidenceFiles?: (tenantId: string) => Promise<void>;
 }): Promise<CertificateOfDestruction> {
   const tenant = resolveTenant(params.tenantId);
+  if (params.serverBacked || tenant.serverBacked) throw new Error(SERVER_BACKED_REMOVAL_MESSAGE);
   const state = params.state || StorageService.loadAssessment(tenant);
 
-  // 0. Fail closed: evidence files live in IndexedDB. If they cannot be cleared this throws, so no certificate
-  //    is issued or downloaded for a deletion that did not happen.
+  // Built first (it counts what is about to go), handed out last
+  const record = await buildBrowserRemovalRecord({
+    tenantId: params.tenantId,
+    systemName: params.systemName || tenant.systemName,
+    cageCode: params.cageCode || tenant.cageCode,
+    actorName: params.actorName,
+    actorEmail: params.actorEmail,
+    state,
+  });
+
   const clearEvidenceFiles = params.clearEvidenceFiles
     ?? (typeof indexedDB !== 'undefined'
       ? (id: string) => EvidenceVault.clearTenantStrict(id, (state.evidenceIndex || []).map((e) => e.id))
@@ -345,38 +357,23 @@ export async function executeCryptographicDestruction(params: {
     }
   }
 
-  // 1. Execute formal NIST SP 800-88 cryptographic wipe and ledger recording
-  const cert = await purgeTenantData({
-    tenantId: params.tenantId,
-    systemName: params.systemName || tenant.systemName,
-    cageCode: params.cageCode || tenant.cageCode,
-    actorName: params.actorName,
-    actorEmail: params.actorEmail,
-    state,
-  });
-
-  // 2. Clear all local storage records for this tenant
   if (typeof window !== 'undefined' && window.localStorage) {
-    const keysToPurge = [
+    const storage = window.localStorage;
+    const keysToRemove = [
       `pbc_cmmc_assessment_v3_${params.tenantId}`,
       `pbc_assessment_${params.tenantId}`,
       `pbc_audit_ledger_${params.tenantId}`,
       `${FLEET_KEY_PREFIX}${params.tenantId}`,
+      `${ENCLAVE_ASSETS_KEY_PREFIX}${params.tenantId}`,
       // every other program's assessment cache (pbc_cmmc_assessment_v3_<tenant>::<program>) and the active-program choice
       ...StorageService.listProgramKeys(params.tenantId),
     ];
-
-    keysToPurge.forEach(key => {
-      try {
-        // Multi-pass noise fill before removal
-        window.localStorage.setItem(key, JSON.stringify({ wiped: '0'.repeat(512) }));
-        window.localStorage.removeItem(key);
-      } catch {}
-    });
+    for (const key of keysToRemove) storage.removeItem(key);
+    if (keysToRemove.some((key) => storage.getItem(key) !== null)) {
+      throw new Error('Could not clear all of the enclave\'s data from this browser; no removal record was issued.');
+    }
   }
 
-  // 3. Automatically download signed Certificate of Destruction
-  downloadCertificateOfDestruction(cert);
-
-  return cert;
+  downloadCertificateOfDestruction(record);
+  return record;
 }

@@ -297,8 +297,6 @@ async function main() {
     'src/context/AuthContext.tsx',
     'src/context/TenantContext.tsx',
     'src/data/audit/auditLogger.ts',
-    'src/data/storage/offboardingEngine.ts',
-    'src/data/storage/retentionPolicy.ts',
     'src/data/telemetry/assetRegistry.ts',
     'src/hooks/useCatalogUpdateChanges.ts', // that the user dismissed the objective-update notice: a timestamp under a key of ids, never an answer or CUI (#287)
     'src/services/browserStorageScrub.ts',

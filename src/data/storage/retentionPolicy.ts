@@ -1,23 +1,29 @@
 /**
- * Event Horizon: Singularity - DFARS 252.204-7012 Data Retention & Cryptographic Destruction Engine
- * Implements 3-year minimum audit retention and NIST SP 800-88 Rev 1 media sanitization protocols.
+ * Event Horizon: Singularity - Audit retention periods, and the record of removing a browser-only enclave from this browser
  */
 
 import { CertificateOfDestruction } from '../../types/audit';
 import { AssessmentState } from '../../types/cmmc';
-import { recordAuditEvent, computeSha256 } from '../audit/auditLogger';
+import { computeSha256, canonicalJson } from '../audit/auditLogger';
+import { recordedSha256 } from '../evidenceRecordView';
 import { NOT_RECORDED } from '../reports/documentDefaults';
 
 export const MIN_RETENTION_DAYS = 1095; // 3 Years (DFARS 252.204-7012 & FAR 4.703)
 export const MIN_INCIDENT_RETENTION_DAYS = 90; // Minimum 90 days following forensic report
 
+/** What executeCryptographicDestruction deletes. Keep in step with its key list. */
+const CLEARED_STORES = [
+  'Evidence files (IndexedDB)',
+  'Assessments of every program: control records and notes, objectives, SSP details and evidence list',
+  'Asset inventory',
+  'Activity ledger',
+  'Active-program choice',
+];
+
 /**
- * Performs a cryptographic data wipe on tenant enclave records following
- * NIST SP 800-88 Rev 1 (Guidelines for Media Sanitization) Clear & Purge standards.
- * Overwrites data records with cryptographic noise before removal and records
- * a formal Certificate of Destruction in the immutable audit ledger.
+ * Builds the record of a removal; it deletes nothing itself. The caller hands it out only after every deletion succeeded.
  */
-export async function purgeTenantData(params: {
+export async function buildBrowserRemovalRecord(params: {
   tenantId: string;
   systemName?: string;
   cageCode?: string;
@@ -25,85 +31,30 @@ export async function purgeTenantData(params: {
   actorEmail: string;
   state?: AssessmentState;
 }): Promise<CertificateOfDestruction> {
-  const destructionDate = new Date().toISOString();
-  const certificateId = `CERT-DEST-${params.tenantId.toUpperCase()}-${Date.now()}`;
-
-  // Count items being sanitized
   const controlCount = params.state ? Object.keys(params.state.controls).length : 0;
   const evidenceCount = params.state?.evidenceIndex?.length || 0;
-  const totalPurgedCount = controlCount + evidenceCount + 1; // +1 for SSP metadata
 
-  // 3-Pass Overwrite sanitization simulation for local/cached records
-  if (typeof window !== 'undefined' && window.localStorage) {
-    const key = `pbc_assessment_${params.tenantId}`;
-    try {
-      // Pass 1: Zero fill
-      window.localStorage.setItem(key, JSON.stringify({ zeros: '0'.repeat(1024) }));
-      // Pass 2: Ones fill
-      window.localStorage.setItem(key, JSON.stringify({ ones: 'F'.repeat(1024) }));
-      // Pass 3: Pseudo-random wipe
-      const noise = Array.from({ length: 32 }, () => Math.random().toString(36).substring(2)).join('');
-      window.localStorage.setItem(key, JSON.stringify({ noise }));
-      // Remove key
-      window.localStorage.removeItem(key);
-    } catch {}
-  }
-
-  // Compute cryptographic verification checksum for the destruction certificate
-  const canonicalCertificateString = JSON.stringify(
-    {
-      certificateId,
-      tenantId: params.tenantId,
-      systemName: params.systemName || NOT_RECORDED,
-      cageCode: params.cageCode || NOT_RECORDED,
-      actorEmail: params.actorEmail,
-      destructionDate,
-      complianceStandard: 'DFARS 252.204-7012 / NIST SP 800-88 Rev 1',
-      totalPurgedCount,
-    },
-    null,
-    2
-  );
-
-  const certificateSha256 = await computeSha256(canonicalCertificateString);
-
-  const certificate: CertificateOfDestruction = {
-    certificateId,
+  const record: Omit<CertificateOfDestruction, 'certificateSha256'> = {
+    recordType: 'BROWSER_DATA_REMOVAL_RECORD',
+    certificateId: `BROWSER-REMOVAL-${params.tenantId.toUpperCase()}-${Date.now()}`,
     tenantId: params.tenantId,
     systemName: params.systemName || NOT_RECORDED,
     cageCode: params.cageCode || NOT_RECORDED,
     actorName: params.actorName,
     actorEmail: params.actorEmail,
-    destructionDate,
-    complianceStandard: 'DFARS 252.204-7012',
-    sanitizationMethod: 'Cryptographic Erase (Overwriting + Key Revocation)',
-    purgedObjectsCount: totalPurgedCount,
-    auditTrailReference: `audit_${params.tenantId}_${Date.now()}`,
-    certificateSha256,
+    destructionDate: new Date().toISOString(),
+    removalMethod: 'Entries deleted from the storage of this browser (localStorage and IndexedDB)',
+    clearedStores: [...CLEARED_STORES],
+    limits: 'Entries were deleted, not overwritten. This is not media sanitization: traces can remain on the disk, and copies in other browsers, in backups and in exported files are not touched.',
+    purgedObjectsCount: controlCount + evidenceCount + 1, // +1 for the SSP details
   };
 
-  // Record formal tamper-evident block in the immutable audit ledger
-  await recordAuditEvent({
-    tenantId: params.tenantId,
-    actorEmail: params.actorEmail,
-    actorRole: 'Security Officer',
-    actionType: 'CRYPTOGRAPHIC_WIPE_PERFORMED',
-    targetEntity: `Tenant Enclave (${params.tenantId})`,
-    previousState: { status: 'ACTIVE', objectCount: totalPurgedCount },
-    newState: { status: 'PURGED', certificateId, certificateSha256 },
-    metadata: {
-      certificateId,
-      sanitizationMethod: certificate.sanitizationMethod,
-      complianceStandard: certificate.complianceStandard,
-      purgedObjectsCount: totalPurgedCount,
-    },
-  });
-
-  return certificate;
+  // A page without Web Crypto has no SHA-256: the record then says null, never a placeholder
+  return { ...record, certificateSha256: recordedSha256(await computeSha256(canonicalJson(record))) };
 }
 
 /**
- * Downloads the signed Certificate of Destruction as a certified JSON artifact.
+ * Downloads the removal record as a JSON file.
  */
 export function downloadCertificateOfDestruction(certificate: CertificateOfDestruction): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -111,7 +62,7 @@ export function downloadCertificateOfDestruction(certificate: CertificateOfDestr
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `certificate_of_destruction_${certificate.certificateId}.json`;
+  a.download = `browser_removal_record_${certificate.certificateId}.json`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

@@ -2,7 +2,7 @@
  * Event Horizon: Singularity - Ticket 1.4 Automated Test Suite
  * CMMC & DoD Compliance Safeguards:
  * 1. Cryptographically Verifiable Audit Trail (SHA-256 Hash Chaining & Tamper Detection)
- * 2. Automated SPRS & eMASS Submission Export Engine
+ * 2. Automated SPRS Scoring & Control Matrix Export
  * 3. DFARS 252.204-7012 Data Retention & Cryptographic Data Sanitization (NIST SP 800-88 Rev 1)
  */
 
@@ -18,17 +18,17 @@ import {
 import {
   calculateSprsScore,
   getSprsPointDeduction,
-  generateEmassControlMatrixCsv,
+  generateControlMatrixCsv,
   generateSprsAssessmentSummary,
   sprsAppliesTo,
-  emassCsvNotes,
+  controlMatrixCsvNotes,
 } from '../src/data/reports/sprsCompiler';
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
 import { onboardingSummary } from '../src/data/onboardingSummary';
 import fs from 'fs';
 import path from 'path';
 import {
-  purgeTenantData,
+  buildBrowserRemovalRecord,
   MIN_RETENTION_DAYS,
 } from '../src/data/storage/retentionPolicy';
 import * as retentionModule from '../src/data/storage/retentionPolicy';
@@ -182,9 +182,9 @@ async function runTestSuite() {
   }
 
   // ==========================================================================
-  // SECTION 2: AUTOMATED SPRS & eMASS EXPORT ENGINE
+  // SECTION 2: AUTOMATED SPRS & CONTROL MATRIX EXPORT ENGINE
   // ==========================================================================
-  console.log('\n--- Test Group 2: DoD SPRS Score & eMASS Submission Generator ---');
+  console.log('\n--- Test Group 2: DoD SPRS Score & Control Matrix Generator ---');
 
   // Completed-SSP fixture: SPRS only scores when the SSP (3.12.4) exists, so every scored case provides one.
   const SSP_META = {
@@ -280,7 +280,7 @@ async function runTestSuite() {
   assert(count5 + count3 + count1 + count0 === 110, 'All 110 CMMC Level 2 controls accounted for');
   assert(count5 * 5 + count3 * 3 + count1 === 313, 'weights sum to 313 (= 110 - (-203))');
 
-  // 2.5 eMASS Control Matrix CSV Generator
+  // 2.5 Control Matrix CSV Generator
   const sampleMeta: ReportMetadata = {
     systemName: 'Vanguard Tactical Enclave',
     organizationName: 'Vanguard Defense Solutions',
@@ -298,61 +298,61 @@ async function runTestSuite() {
     framework: 'CMMC_L2',
   };
 
-  const emassCsv = generateEmassControlMatrixCsv(CMMC_LEVEL_2_CONTROLS, multiDeficientStates, sampleMeta);
-  assert(emassCsv.includes('"System ID / Name","CAGE Code","Control ID"'), 'eMASS CSV contains expected headers');
-  assert(emassCsv.includes('"9X7B4"'), 'eMASS CSV contains tenant CAGE code');
-  assert(emassCsv.includes('"Implemented"'), 'eMASS CSV tracks implemented controls');
-  assert(emassCsv.includes('"Planned / In Progress"'), 'eMASS CSV tracks in-progress controls');
+  const emassCsv = generateControlMatrixCsv(CMMC_LEVEL_2_CONTROLS, multiDeficientStates, sampleMeta);
+  assert(emassCsv.includes('"System ID / Name","CAGE Code","Control ID"'), 'control matrix CSV contains expected headers');
+  assert(emassCsv.includes('"9X7B4"'), 'control matrix CSV contains tenant CAGE code');
+  assert(emassCsv.includes('"Implemented"'), 'control matrix CSV tracks implemented controls');
+  assert(emassCsv.includes('"Planned / In Progress"'), 'control matrix CSV tracks in-progress controls');
 
-  // SP1: SPRS applies to CMMC Level 2 only; the eMASS CSV notes follow
+  // SP1: SPRS applies to CMMC Level 2 only; the control matrix CSV notes follow
   assert(sprsAppliesTo('CMMC_L2') === true, 'SP1: sprsAppliesTo(CMMC_L2) is true');
   assert(
     [ 'CMMC_L1', 'NIST_800_53_REV5', 'SOC_2_TYPE_II', 'HIPAA_SECURITY', undefined, null ].every((f) => sprsAppliesTo(f) === false),
     'SP1: sprsAppliesTo is false for every other framework and for undefined / null'
   );
-  assert(emassCsvNotes('CMMC_L2').length === 1, 'SP1: CMMC L2 eMASS notes: 1 note');
-  const l1Notes = emassCsvNotes('CMMC_L1');
-  assert(l1Notes.length === 2 && l1Notes[1].includes('SPRS Weight'), 'SP1: CMMC L1 eMASS notes: 2 notes, the second about SPRS Weight');
-  const nistNotes = emassCsvNotes('NIST_800_53_REV5');
-  assert(nistNotes.length === 3 && nistNotes[2].includes('800-171 Ref'), 'SP1: NIST 800-53 eMASS notes: 3 notes, the third about 800-171 Ref');
+  assert(controlMatrixCsvNotes('CMMC_L2').length === 1, 'SP1: CMMC L2 control matrix notes: 1 note');
+  const l1Notes = controlMatrixCsvNotes('CMMC_L1');
+  assert(l1Notes.length === 2 && l1Notes[1].includes('SPRS Weight'), 'SP1: CMMC L1 control matrix notes: 2 notes, the second about SPRS Weight');
+  const nistNotes = controlMatrixCsvNotes('NIST_800_53_REV5');
+  assert(nistNotes.length === 3 && nistNotes[2].includes('800-171 Ref'), 'SP1: NIST 800-53 control matrix notes: 3 notes, the third about 800-171 Ref');
 
   // SP2: the CMMC L2 CSV still carries the point weights
-  assert(emassCsv.includes(',"-5",'), 'SP2: CMMC L2 eMASS CSV still has a "-5" weight cell for an unmet 5-point control');
-  assert(!emassCsv.includes('"N/A","Not Implemented"'), 'SP2: CMMC L2 eMASS CSV has no N/A weight cell');
+  assert(emassCsv.includes(',"-5",'), 'SP2: CMMC L2 control matrix CSV still has a "-5" weight cell for an unmet 5-point control');
+  assert(!emassCsv.includes('"N/A","Not Implemented"'), 'SP2: CMMC L2 control matrix CSV has no N/A weight cell');
 
-  // SP3: eMASS CSV for another framework: one row per control, SPRS Weight and 800-171 Ref read N/A
+  // SP3: control matrix CSV for another framework: one row per control, SPRS Weight and 800-171 Ref read N/A
   const nistControls = getFrameworkControls('NIST_800_53_REV5', 'MOD_MOD_MOD');
-  const nistCsv = generateEmassControlMatrixCsv(nistControls, {}, { ...sampleMeta, framework: 'NIST_800_53_REV5' });
+  const nistCsv = generateControlMatrixCsv(nistControls, {}, { ...sampleMeta, framework: 'NIST_800_53_REV5' });
   const nistLines = nistCsv.split('\r\n');
-  assert(nistLines.length - 2 === nistControls.length, `SP3: NIST 800-53 eMASS CSV has one data row per control (${nistLines.length - 2} / ${nistControls.length})`);
-  assert(!nistCsv.includes('"-1"') && !nistCsv.includes('"-3"') && !nistCsv.includes('"-5"'), 'SP3: NIST 800-53 eMASS CSV has no negative SPRS weight cell');
-  assert(nistLines.slice(1, -1).every((l) => l.includes('"Not Implemented","N/A",')), 'SP3: NIST 800-53 eMASS CSV SPRS Weight cells all read N/A');
-  assert(nistLines.slice(1, -1).every((l) => l.includes(',"N/A","') && /^"[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","N\/A",/.test(l)), 'SP3: NIST 800-53 eMASS CSV 800-171 Ref cells all read N/A');
+  assert(nistLines.length - 2 === nistControls.length, `SP3: NIST 800-53 control matrix CSV has one data row per control (${nistLines.length - 2} / ${nistControls.length})`);
+  assert(!nistCsv.includes('"-1"') && !nistCsv.includes('"-3"') && !nistCsv.includes('"-5"'), 'SP3: NIST 800-53 control matrix CSV has no negative SPRS weight cell');
+  assert(nistLines.slice(1, -1).every((l) => l.includes('"Not Implemented","N/A",')), 'SP3: NIST 800-53 control matrix CSV SPRS Weight cells all read N/A');
+  assert(nistLines.slice(1, -1).every((l) => l.includes(',"N/A","') && /^"[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","N\/A",/.test(l)), 'SP3: NIST 800-53 control matrix CSV 800-171 Ref cells all read N/A');
 
   // SP3b: CMMC L1 maps to 800-171 but has no SPRS weights
   const l1Controls = getFrameworkControls('CMMC_L1');
-  const l1Csv = generateEmassControlMatrixCsv(l1Controls, {}, { ...sampleMeta, framework: 'CMMC_L1' });
+  const l1Csv = generateControlMatrixCsv(l1Controls, {}, { ...sampleMeta, framework: 'CMMC_L1' });
   const l1Rows = l1Csv.split('\r\n').slice(1, -1);
-  assert(l1Rows.length === l1Controls.length, 'SP3b: CMMC L1 eMASS CSV has one data row per control');
-  assert(l1Rows.every((l) => l.includes('"Not Implemented","N/A",')), 'SP3b: CMMC L1 eMASS CSV SPRS Weight cells all read N/A');
-  assert(!l1Rows.every((l) => /^"[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","N\/A",/.test(l)), 'SP3b: CMMC L1 eMASS CSV 800-171 Ref is not N/A');
+  assert(l1Rows.length === l1Controls.length, 'SP3b: CMMC L1 control matrix CSV has one data row per control');
+  assert(l1Rows.every((l) => l.includes('"Not Implemented","N/A",')), 'SP3b: CMMC L1 control matrix CSV SPRS Weight cells all read N/A');
+  assert(!l1Rows.every((l) => /^"[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","[^"]*(?:""[^"]*)*","N\/A",/.test(l)), 'SP3b: CMMC L1 control matrix CSV 800-171 Ref is not N/A');
 
   // SP4 / EX: the export modal gates SPRS on the framework and reports a failed JSON export without leaking the error
   const modalSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'reports', 'ArtifactExportModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
   assert(modalSrc.includes('sprsAppliesTo(activeFramework)'), 'SP4: modal derives sprsApplies from the active framework');
-  assert(modalSrc.includes("{sprsApplies ? 'SPRS / eMASS' : 'eMASS'}"), 'SP4: modal tab label depends on sprsApplies');
-  assert(modalSrc.includes("activeTab === 'sprs' && !sprsApplies"), 'SP4: modal has an eMASS-only panel for non-L2 frameworks');
-  assert(modalSrc.includes('downloadEmassCsv(frameworkControls, state.controls, formData, state.objectives)'), 'SP4: modal still offers the eMASS CSV download');
-  assert(modalSrc.split('downloadEmassCsv(frameworkControls, state.controls, formData, state.objectives)').length - 1 === 2, 'SP4: both eMASS CSV downloads pass the objectives');
+  assert(modalSrc.includes("{sprsApplies ? 'SPRS / Control matrix' : 'Control matrix'}"), 'SP4: modal tab label depends on sprsApplies');
+  assert(modalSrc.includes("activeTab === 'sprs' && !sprsApplies"), 'SP4: modal has a control-matrix-only panel for non-L2 frameworks');
+  assert(modalSrc.split('downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives)').length - 1 === 1, 'SP4: the one control matrix download passes the objectives');
+  assert(modalSrc.split('onClick={handleDownloadControlMatrix}').length - 1 === 2, 'SP4: both panels offer the control matrix through the same handler');
 
-  // E1-E7 (#302): the eMASS narrative column carries the objective narratives of a CMMC control
+  // E1-E7 (#302): the control matrix narrative column carries the objective narratives of a CMMC control
   {
     const eId = CMMC_LEVEL_2_CONTROLS[0].id;
     const [la, lb] = guideObjectives(cmmcNumberOf(eId)!, 'CMMC_L2').map((g) => g.letter);
     const obj = (letter: string, narrative: string, status: string = 'MET') =>
       ({ [`${eId}[${letter}]`]: { id: `${eId}[${letter}]`, controlId: eId, letter, text: '', status, implementationNarrative: narrative } }) as unknown as Record<string, AssessmentObjective>;
     const st = (notes: string): Record<string, ControlState> => ({ [eId]: { status: 'IN_PROGRESS', implementationNotes: notes } as ControlState });
-    const gen = (notes: string, objs?: Record<string, AssessmentObjective>) => generateEmassControlMatrixCsv(CMMC_LEVEL_2_CONTROLS, st(notes), sampleMeta, objs);
+    const gen = (notes: string, objs?: Record<string, AssessmentObjective>) => generateControlMatrixCsv(CMMC_LEVEL_2_CONTROLS, st(notes), sampleMeta, objs);
     const summary = CMMC_LEVEL_2_CONTROLS[0].plainEnglishSummary;
 
     const e1 = gen('', obj(la, 'Obj A'));
@@ -363,7 +363,7 @@ async function runTestSuite() {
     const nistObjs = obj(la, 'Obj A');
     const nistMeta = { ...sampleMeta, framework: 'NIST_800_53_REV5' };
     assert(
-      generateEmassControlMatrixCsv(nistControls, {}, nistMeta, nistObjs) === generateEmassControlMatrixCsv(nistControls, {}, nistMeta),
+      generateControlMatrixCsv(nistControls, {}, nistMeta, nistObjs) === generateControlMatrixCsv(nistControls, {}, nistMeta),
       'E4: another framework prints the same CSV with or without objectives'
     );
     assert(gen('=1+1', obj(la, 'Obj A')).includes(`"'=1+1\n\n[${la}] Obj A"`), 'E5: the formula guard applies to the composed narrative');
@@ -442,9 +442,9 @@ async function runTestSuite() {
   assert(sprsSummary.organizationProfile.cageCode === '9X7B4', 'SPRS summary records CAGE code');
 
   // ==========================================================================
-  // SECTION 3: DFARS 252.204-7012 DATA RETENTION & CRYPTOGRAPHIC WIPE
+  // SECTION 3: DFARS 252.204-7012 DATA RETENTION & BROWSER REMOVAL RECORD
   // ==========================================================================
-  console.log('\n--- Test Group 3: DFARS 252.204-7012 Retention & Cryptographic Sanitization ---');
+  console.log('\n--- Test Group 3: DFARS 252.204-7012 Retention & Browser Removal ---');
 
   // 3.1 Minimum Retention Policy
   assert(MIN_RETENTION_DAYS === 1095, 'Minimum audit retention is 1095 days (3 years)');
@@ -453,30 +453,19 @@ async function runTestSuite() {
   assert(!('generateGcsLifecyclePolicy' in retentionModule) && !('calculateObjectRetentionHeaders' in retentionModule), 'Retention module exports no cloud lifecycle or object-lock helpers');
   assert(Object.keys(retentionModule).every((k) => !/gcs|bucket|objectretention/i.test(k)), 'Retention module exports nothing cloud-specific');
 
-  // 3.3 Cryptographic Tenant Data Wipe & Certificate of Destruction
-  const destructionCert = await purgeTenantData({
+  // 3.3 The record of removing a browser-only enclave claims only what happened, and building it writes nothing
+  const ledgerBefore = getAuditLogs(testTenant).length;
+  const removalRecord = await buildBrowserRemovalRecord({
     tenantId: testTenant,
     systemName: 'Vanguard Tactical Enclave',
     cageCode: '9X7B4',
     actorName: 'Alex Mercer',
     actorEmail: 'alex.mercer@vanguard-defense.us',
   });
-
-  assert(destructionCert.certificateId.startsWith('CERT-DEST-'), 'Certificate ID has CERT-DEST- prefix');
-  assert(destructionCert.sanitizationMethod.includes('Cryptographic Erase'), 'Method is Cryptographic Erase');
-  assert(destructionCert.complianceStandard === 'DFARS 252.204-7012', 'Standard is DFARS 252.204-7012');
-  assert(destructionCert.certificateSha256.length === 64, 'Certificate includes 64-char SHA-256 signature');
-  assert(destructionCert.purgedObjectsCount === 1, 'Certificate counts no invented controls when no state is passed (SSP metadata only)');
-
-  // 3.4 Verification that destruction was recorded in audit ledger
-  const postWipeLogs = getAuditLogs(testTenant);
-  const wipeEntry = postWipeLogs.find(l => l.actionType === 'CRYPTOGRAPHIC_WIPE_PERFORMED');
-  assert(wipeEntry !== undefined, 'Destruction event recorded in immutable audit ledger');
-  assert(wipeEntry?.metadata?.certificateId === destructionCert.certificateId, 'Audit entry references certificate ID');
-
-  // Verify full chain remains cryptographically valid after wipe entry
-  const postWipeVerification = await verifyAuditChain(postWipeLogs);
-  assert(postWipeVerification.isValid === true, 'Audit chain remains 100% cryptographically valid with wipe block appended');
+  assert(removalRecord.certificateId.startsWith('BROWSER-REMOVAL-') && removalRecord.recordType === 'BROWSER_DATA_REMOVAL_RECORD', 'DC-C1: the record is a browser removal record');
+  assert(/^[0-9a-f]{64}$/.test(removalRecord.certificateSha256 ?? ''), 'DC-C2: the record carries a SHA-256 checksum');
+  assert(removalRecord.purgedObjectsCount === 1, 'DC-C3: no invented controls are counted when no state is passed (SSP details only)');
+  assert(getAuditLogs(testTenant).length === ledgerBefore && (await verifyAuditChain(getAuditLogs(testTenant))).isValid, 'DC-C4: building the record writes no ledger entry');
 
   // ==========================================================================
   // SECTION 4: EXPORTER STRINGS RENDER AS TEXT (#65)
@@ -538,14 +527,39 @@ async function runTestSuite() {
   assert(s237Poam.includes(`"'=HYPERLINK(""http://x"",""y"")"`) && s237Poam.includes(`"'@admin"`) && s237Poam.includes(`"'+1"`), 'S237-2a: the POA&M CSV neutralises formula cells');
   assert(s237Poam.includes(`"'- Patch the host\n- Reboot"`) && !s237Poam.includes(',"=HYPERLINK'), 'S237-2b: a bulleted plan gains one apostrophe and no cell starts with a bare formula');
   const s237Controls = CMMC_LEVEL_2_CONTROLS.slice();
-  const s237Csv = generateEmassControlMatrixCsv(
+  const s237Csv = generateControlMatrixCsv(
     s237Controls,
     { [s237Controls[0].id]: { id: s237Controls[0].id, status: 'NOT_MET', implementationNotes: '=1+1', responsibleRole: 'Lead', lastUpdated: '', tags: ['-x', 'y'] } as ControlState },
     sampleMeta
   );
-  assert(s237Csv.includes(`"'=1+1"`) && s237Csv.includes(`"'-x; y"`), 'S237-3: the eMASS CSV neutralises formula cells');
+  assert(s237Csv.includes(`"'=1+1"`) && s237Csv.includes(`"'-x; y"`), 'S237-3: the control matrix CSV neutralises formula cells');
   const s237Read = (rel: string) => fs.readFileSync(path.join(process.cwd(), 'src', 'data', 'reports', rel), 'utf8').replace(/\r\n/g, '\n');
   assert(['reportExporters.ts', 'sprsCompiler.ts', 'inventoryDocuments.ts', 'inventoryRegisterCsv.ts', 'documentRegisterCsv.ts'].every((f) => s237Read(f).includes("from './csv'") && !s237Read(f).includes(`replace(/"/g, '""')`)), 'S237-4: every CSV writer uses csvCell and none has its own quote escaping');
+
+  // S280: the control matrix CSV is called what it is, and its export is recorded
+  const s280Src = srcFiles
+    .filter((f) => !f.rel.startsWith('src/data/stigs/')) // frozen; its text is about the DISA .ckl checklist
+    .flatMap((f) => f.text.split('\n').filter((l) => /emass|Enterprise Mission Assurance/i.test(l) && !l.includes('It is not an eMASS import file.')).map((l) => `${f.rel}: ${l.trim()}`));
+  assert(s280Src.length === 0, 'S280-1: src mentions eMASS only to say the control matrix is not an eMASS import file', s280Src.join(' | '));
+  const s280Docs = ['README.md', ...fs.readdirSync(path.join(process.cwd(), 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)]
+    .filter((rel) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8').split(/\r?\n/).some((l) => /emass/i.test(l) && /upload|import|submi/i.test(l)));
+  assert(s280Docs.length === 0, 'S280-2: no document says a file can be uploaded to, imported into or submitted to eMASS', s280Docs.join(', '));
+  assert(modalSrc.split('{CONTROL_MATRIX_CSV_NOTE}').length - 1 === 2 && modalSrc.split('Download control matrix (CSV)').length - 1 === 2 && !modalSrc.includes('instant entry'), 'S280-3: both panels name the export and say what it is not');
+  const s280Handler = modalSrc.slice(modalSrc.indexOf('const handleDownloadControlMatrix'), modalSrc.indexOf('if (!isOpen) return null;'));
+  const s280Event = s280Handler.slice(s280Handler.indexOf('recordAuditEvent({'));
+  assert(
+    s280Handler.indexOf('downloadControlMatrixCsv(') > 0 && s280Handler.indexOf('downloadControlMatrixCsv(') < s280Handler.indexOf('recordAuditEvent({') &&
+      s280Event.includes("actionType: 'DOCUMENT_EXPORTED'") && s280Event.includes("targetEntity: 'CONTROL_MATRIX_CSV'") && s280Event.includes('metadata: { programId: activeProgram?.id ?? null }'),
+    'S280-4: the export is recorded in the audit ledger, with its program, after the download'
+  );
+  assert(s280Event.includes("newState: { format: 'csv', framework: activeFramework, controlCount: frameworkControls.length }") && !/formData|systemName|organizationName|implementationNotes|state\./.test(s280Event), 'S280-5: the event holds the format, framework and row count only');
+  const s280Compiler = s237Read('sprsCompiler.ts');
+  assert(s280Compiler.includes('_control_matrix_') && !s280Compiler.includes('_emass_matrix_'), 'S280-6: the file name says control matrix');
+  const s280Viewer = srcFiles.find((f) => f.rel === 'src/components/audit/AuditTrailViewer.tsx')!.text;
+  assert(s280Viewer.includes('value="DOCUMENT_EXPORTED"'), 'S280-7: the audit filter lists Document Exported');
+  await recordAuditEvent({ tenantId: 'tenant-s280', actorEmail: 'a@b.c', actionType: 'EMASS_EXPORTED' as any, targetEntity: 'x' });
+  await recordAuditEvent({ tenantId: 'tenant-s280', actorEmail: 'a@b.c', actionType: 'DOCUMENT_EXPORTED', targetEntity: 'CONTROL_MATRIX_CSV', newState: { format: 'csv', framework: 'CMMC_L2', controlCount: CMMC_LEVEL_2_CONTROLS.length } });
+  assert((await verifyAuditChain(getAuditLogs('tenant-s280'))).isValid, 'S280-8: a ledger holding the retired action type still validates');
 
   // ==========================================================================
   // SUMMARY

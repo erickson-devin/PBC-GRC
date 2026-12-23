@@ -147,10 +147,7 @@ export const AuditTrailViewer: React.FC = () => {
       case 'DOCUMENT_EXPORTED':
         return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
       case 'SPRS_CALCULATED':
-      case 'EMASS_EXPORTED':
         return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
-      case 'CRYPTOGRAPHIC_WIPE_PERFORMED':
-        return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
       default:
         return 'bg-slate-700/50 text-slate-300 border-slate-600/50';
     }
@@ -308,9 +305,9 @@ export const AuditTrailViewer: React.FC = () => {
               <option value="OBJECTIVE_RESPONSIBILITY_UPDATED">Objective Responsibility Updated</option>
               <option value="EVIDENCE_UPLOADED">Evidence Uploaded</option>
               <option value="DOCUMENT_GENERATED">Document Generated</option>
+              <option value="DOCUMENT_EXPORTED">Document Exported</option>
               <option value="SPRS_CALCULATED">SPRS Calculated</option>
               <option value="DATA_RETENTION_APPLIED">Data Retention Applied</option>
-              <option value="CRYPTOGRAPHIC_WIPE_PERFORMED">Cryptographic Wipe</option>
             </select>
           </div>
 

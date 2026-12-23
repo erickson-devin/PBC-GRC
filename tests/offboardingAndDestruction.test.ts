@@ -1,6 +1,6 @@
 /**
- * Enclave Offboarding, NIST SP 800-88 Cryptographic Destruction & Lifecycle Test Suite
- * Validates Super Admin offboarding export, 3-pass cryptographic wipe, and certificate generation.
+ * Enclave Offboarding, Browser Removal & Lifecycle Test Suite
+ * Validates Super Admin offboarding export, the removal of a browser-only enclave, and its removal record.
  */
 
 import { readFileSync, readdirSync } from 'fs';
@@ -9,13 +9,14 @@ import type { Tenant } from '../src/types/tenant';
 import {
   generateEnclaveHandoverPackage,
   executeCryptographicDestruction,
+  SERVER_BACKED_REMOVAL_MESSAGE,
 } from '../src/data/storage/offboardingEngine';
 import { buildProgramHandover } from '../src/data/storage/offboardingPrograms';
 import { programFrameworkControls, scopingToOverlays } from '../src/data/programScope';
 import { getFrameworkControls } from '../src/data/frameworks';
 import { readBrowserOverlayFilters } from '../src/data/browserOverlays';
 import type { Program } from '../src/types/program';
-import { computeSha256, canonicalJson } from '../src/data/audit/auditLogger';
+import { computeSha256, canonicalJson, recordAuditEvent, loadLedger, verifyAuditChain } from '../src/data/audit/auditLogger';
 import { boundaryNarrative, summarizeScope } from '../src/data/telemetry/assetScope';
 import { createInitialState } from '../src/services/storageService';
 import { NO_CSP_RECORDED } from '../src/data/reports/documentCompilers';
@@ -55,7 +56,7 @@ function assert(condition: boolean, testName: string, detail?: string) {
 
 async function runTests() {
   console.log('====================================================================');
-  console.log('🧪 EVENT HORIZON: ENCLAVE OFFBOARDING & NIST SP 800-88 TEST SUITE');
+  console.log('🧪 EVENT HORIZON: ENCLAVE OFFBOARDING TEST SUITE');
   console.log('====================================================================\n');
 
   const testTenant: Tenant = {
@@ -192,6 +193,12 @@ async function runTests() {
     const { integrityChecksum, ...hashRest } = hashPkg;
     assert((await computeSha256(canonicalJson(hashRest))) === integrityChecksum, 'OB-E5: the checksum covers the package as exported');
     assert(JSON.stringify(hashItems.map((e) => e.fileHash)) === JSON.stringify(hashes), 'OB-E6: the items passed in keep their hashes');
+    // #413: the checksum can be recomputed from the file, also when optional fields are undefined
+    const undefTenant: Tenant = { ...testTenant, id: 'tenant-undefined-fields-01', domain: undefined };
+    const undefPkg = await generateEnclaveHandoverPackage(undefTenant.id, undefTenant, undefined, undefined, [{ ...hashItems[3], description: undefined }], { download: false });
+    const { integrityChecksum: writtenSum, ...writtenRest } = JSON.parse(JSON.stringify(undefPkg, null, 2));
+    assert(writtenSum === (await computeSha256(canonicalJson(writtenRest))), 'OB-413a: the checksum recomputed from the written file matches when optional fields are undefined');
+    assert(!('domain' in undefPkg.tenant) && !('assetScope' in undefPkg.reports.systemSecurityPlan.metadata) && !('description' in undefPkg.evidenceIndex[0]), 'OB-413b: the returned package holds exactly the fields the file holds');
     const dashSrc = readFileSync(join(process.cwd(), 'src/components/admin/SuperAdminDashboard.tsx'), 'utf8').replace(/\r\n/g, '\n');
     assert(
       /ApiClient\.getEvidence\(\s*\w+,\s*\w+\)/.test(dashSrc) && /getControls\(\s*\w+,\s*undefined,\s*\w+\)/.test(dashSrc) && dashSrc.includes('generateEnclaveHandoverPackage(tenant.id, tenant, assets, undefined, undefined, { overlays: readBrowserOverlayFilters(tenant.id) })'),
@@ -240,10 +247,10 @@ async function runTests() {
     assert(plainItems.find((i: { label: string }) => i.label === 'Primary Assessor / Author')?.value === NO_ASSESSOR_RECORDED, 'S151-15: the handover SSP names no assessor the customer did not record');
     const plainJson = JSON.stringify(plain);
     assert(!plainJson.includes('Pitch Black Cyber GRC Engine') && !plainJson.includes('operations and compliance boundary'), 'S151-16: the handover package carries no invented assessor or boundary text');
-    const unknownCert = await executeCryptographicDestruction({ tenantId: 'tenant-unknown-151', actorName: 'A', actorEmail: 'a@b.c', clearEvidenceFiles: async () => {} });
-    assert(unknownCert.systemName === NOT_RECORDED && unknownCert.cageCode === NOT_RECORDED, 'S151-17: a certificate for an unrecorded system says not recorded');
-    const namedCert = await executeCryptographicDestruction({ tenantId: 'tenant-named-151', systemName: 'SYS-151', cageCode: '9Z9Z9', actorName: 'A', actorEmail: 'a@b.c', clearEvidenceFiles: async () => {} });
-    assert(namedCert.systemName === 'SYS-151' && namedCert.cageCode === '9Z9Z9', 'S151-18: a certificate carries the recorded system name and CAGE code');
+    const unknownCert = await executeCryptographicDestruction({ tenantId: 'tenant-unknown-151', serverBacked: false, actorName: 'A', actorEmail: 'a@b.c', clearEvidenceFiles: async () => {} });
+    assert(unknownCert.systemName === NOT_RECORDED && unknownCert.cageCode === NOT_RECORDED, 'S151-17: a removal record for an unrecorded system says not recorded');
+    const namedCert = await executeCryptographicDestruction({ tenantId: 'tenant-named-151', serverBacked: false, systemName: 'SYS-151', cageCode: '9Z9Z9', actorName: 'A', actorEmail: 'a@b.c', clearEvidenceFiles: async () => {} });
+    assert(namedCert.systemName === 'SYS-151' && namedCert.cageCode === '9Z9Z9', 'S151-18: a removal record carries the recorded system name and CAGE code');
 
     // #131: a browser-only tenant's handover uses the overlays its matrix uses
     const noOverlays = JSON.stringify({ nonNetworkedOnly: false });
@@ -461,6 +468,15 @@ async function runTests() {
       assert(false, 'OB-P9: the bundle checksum covers everything but itself');
     }
 
+    // #413: the same for the bundle file and each package in it
+    const undefAll = await buildProgramHandover({ ...progTenant, domain: undefined }, { kind: 'all' }, undefined, deps);
+    const { integrityChecksum: bundleSum, ...bundleRest } = JSON.parse(JSON.stringify(undefAll.bundle, null, 2));
+    let packagesMatch = bundleRest.packages.length === programs.length;
+    for (const { integrityChecksum: sum, ...rest } of bundleRest.packages) {
+      if (sum !== (await computeSha256(canonicalJson(rest)))) packagesMatch = false;
+    }
+    assert(bundleSum === (await computeSha256(canonicalJson(bundleRest))) && packagesMatch, 'OB-413c: the bundle checksum and every package checksum recomputed from the written file match');
+
     const dialogSrc = readFileSync(join(process.cwd(), 'src/components/admin/OffboardingProgramDialog.tsx'), 'utf8');
     const dashSrc2 = readFileSync(join(process.cwd(), 'src/components/admin/SuperAdminDashboard.tsx'), 'utf8');
     assert(dashSrc2.includes('OffboardingProgramDialog') && dashSrc2.includes('buildProgramHandover('), 'OB-U1: the dashboard opens the program chooser and builds the handover per program');
@@ -585,8 +601,8 @@ async function runTests() {
     );
   }
 
-  // Test Group 2: NIST SP 800-88 Cryptographic Sanitization & Destruction Protocol
-  console.log('\n🔥 Test Group 2: NIST SP 800-88 Cryptographic Destruction Protocol');
+  // Test Group 2: Browser removal of a browser-only enclave
+  console.log('\n🔥 Test Group 2: Browser Removal');
   {
     const mockTenantId = 'tenant-decom-alpha-09';
     const mockTenant = {
@@ -598,6 +614,7 @@ async function runTests() {
 
     const cert = await executeCryptographicDestruction({
       tenantId: mockTenant.id,
+      serverBacked: false,
       systemName: mockTenant.systemName,
       cageCode: mockTenant.cageCode,
       actorName: 'Devin Erickson',
@@ -605,47 +622,37 @@ async function runTests() {
     });
 
     assert(
-      Boolean(cert.certificateId && cert.certificateId.startsWith('CERT-DEST-')),
-      'Certificate of Destruction generated with canonical CERT-DEST prefix',
+      Boolean(cert.certificateId && cert.certificateId.startsWith('BROWSER-REMOVAL-')),
+      'Removal record generated with the BROWSER-REMOVAL prefix',
       `Got: ${cert.certificateId}`
     );
 
     assert(
       cert.tenantId === mockTenantId,
-      'Certificate scopes destroyed tenant enclave ID accurately'
+      'Removal record names the removed tenant enclave ID'
     );
 
     assert(
       cert.cageCode === '1A2B3',
-      'Certificate records accurate CAGE code for DoD compliance tracking'
-    );
-
-    assert(
-      cert.sanitizationMethod.includes('Cryptographic Erase'),
-      'Sanitization method complies with NIST SP 800-88 Cryptographic Erase standard'
-    );
-
-    assert(
-      cert.complianceStandard.includes('DFARS 252.204-7012'),
-      'Destruction certificate references DFARS 252.204-7012 compliance standard'
+      'Removal record carries the recorded CAGE code'
     );
 
     assert(
       cert.purgedObjectsCount > 0,
-      `Purged objects count reflects total sanitized records (count: ${cert.purgedObjectsCount})`
+      `Removed entries count reflects the records counted (count: ${cert.purgedObjectsCount})`
     );
 
     assert(
       Boolean(cert.certificateSha256 && cert.certificateSha256.length === 64),
-      'Certificate of Destruction contains valid 64-character SHA-256 tamper-evident digest',
+      'Removal record contains a 64-character SHA-256 checksum',
       `Got: ${cert.certificateSha256}`
     );
   }
 
-  // Test Group 2b: browser evidence files are cleared first, and destruction fails closed
+  // Test Group 2b: browser evidence files are cleared first, and removal fails closed
   console.log('\n🧹 Test Group 2b: Evidence File Clearing (fail closed)');
   {
-    const base = { actorName: 'Devin Erickson', actorEmail: 'devin@pitchblackcyber.com' };
+    const base = { actorName: 'Devin Erickson', actorEmail: 'devin@pitchblackcyber.com', serverBacked: false };
 
     const calls: string[] = [];
     let certReturned = false;
@@ -657,7 +664,7 @@ async function runTests() {
     certReturned = Boolean(okCert.certificateId);
     assert(
       calls.length === 1 && calls[0] === 'tenant-evidence-spy' && certReturned,
-      'OD1: evidence clearing is called once with the tenant id and the certificate is still issued',
+      'OD1: evidence clearing is called once with the tenant id and the removal record is still issued',
       `calls=${JSON.stringify(calls)}`
     );
 
@@ -673,8 +680,8 @@ async function runTests() {
       threw = err;
     }
     assert(
-      failCert === null && threw instanceof Error && /no Certificate of Destruction was issued/.test(threw.message),
-      'OD2: a failing evidence clear issues no certificate and surfaces an error',
+      failCert === null && threw instanceof Error && /no removal record was issued/.test(threw.message),
+      'OD2: a failing evidence clear issues no removal record and surfaces an error',
       String(threw)
     );
 
@@ -687,7 +694,7 @@ async function runTests() {
     }
     assert(
       typeof (globalThis as any).indexedDB === 'undefined' && noIdbErr === null && Boolean(noIdbCert?.certificateId),
-      'OD3: without indexedDB and without an injected function there is nothing to clear and the certificate is issued',
+      'OD3: without indexedDB and without an injected function there is nothing to clear and the removal record is issued',
       String(noIdbErr)
     );
 
@@ -709,12 +716,68 @@ async function runTests() {
     const strictBody = vaultSrc.slice(vaultSrc.indexOf('async clearTenantStrict('), vaultSrc.indexOf('async clearAll('));
     assert(
       engineSrc.includes('EvidenceVault.clearTenantStrict(') && strictBody.length > 0 && !/catch\s*[({]/.test(strictBody),
-      'OD6: destruction defaults to the strict clear, which has no catch (a failure rejects, so no certificate is issued)'
+      'OD6: removal defaults to the strict clear, which has no catch (a failure rejects, so no removal record is issued)'
     );
     assert(
       strictBody.includes('legacyEvidenceIds') && strictBody.includes('`${EVIDENCE_STORE_PREFIX}${id}`'),
       'OD7: the strict clear also removes the legacy unpartitioned keys of the tenant evidence ids'
     );
+  }
+
+  // Test Group 2c: the removal says only what it does, and never covers an enclave kept on the server
+  console.log('\n🧾 Test Group 2c: Browser Removal Record');
+  {
+    const who = { actorName: 'A', actorEmail: 'a@b.c' };
+    const ls = (globalThis as any).window.localStorage;
+    const attempt = async (p: any) => { try { return { cert: await executeCryptographicDestruction(p), err: null as any }; } catch (err) { return { cert: null, err: err as any }; } };
+
+    let cleared = 0;
+    const clearEvidenceFiles = async () => { cleared++; };
+    ls.setItem('pbc_assessment_dc-srv', 'keep');
+    const r1 = await attempt({ ...who, tenantId: 'dc-srv', serverBacked: true, clearEvidenceFiles });
+    assert(r1.cert === null && r1.err?.message === SERVER_BACKED_REMOVAL_MESSAGE && cleared === 0 && ls.getItem('pbc_assessment_dc-srv') === 'keep', 'DC-1: a server-backed enclave gets no record and nothing is cleared');
+
+    const registryBefore = ls.getItem('pbc_live_tenants_v4');
+    ls.setItem('pbc_live_tenants_v4', JSON.stringify([{ ...testTenant, id: 'dc-reg', serverBacked: true }]));
+    const r2 = await attempt({ ...who, tenantId: 'dc-reg', serverBacked: false, clearEvidenceFiles });
+    if (registryBefore === null) ls.removeItem('pbc_live_tenants_v4'); else ls.setItem('pbc_live_tenants_v4', registryBefore);
+    assert(r2.cert === null && r2.err?.message === SERVER_BACKED_REMOVAL_MESSAGE && cleared === 0, 'DC-2: the browser registry overrules a caller that says the enclave is browser-only');
+
+    const keys = ['pbc_cmmc_assessment_v3_', 'pbc_assessment_', 'pbc_audit_ledger_', 'pbc_enclave_fleet_v1_', 'pbc_enclave_assets_v1_'].map((p) => `${p}dc-local`);
+    keys.slice(1).forEach((k) => ls.setItem(k, '[]'));
+    const r3 = await attempt({ ...who, tenantId: 'dc-local', serverBacked: false, clearEvidenceFiles });
+    assert(r3.cert !== null && keys.every((k) => ls.getItem(k) === null), 'DC-3: every listed key is gone, the asset inventory and the ledger included', String(r3.err));
+    const json = JSON.stringify(r3.cert);
+    assert(!/NIST|DoD|DFARS|signed|revocation|cryptographic|noise/i.test(json) && !('complianceStandard' in r3.cert!) && !('auditTrailReference' in r3.cert!), 'DC-4: the record names no standard, signature, key revocation or cryptographic erase', json);
+    assert(r3.cert!.clearedStores.includes('Asset inventory') && r3.cert!.limits.includes('not media sanitization'), 'DC-5: the record lists the cleared stores and states its limits');
+    const { certificateSha256, ...rest } = r3.cert!;
+    assert(certificateSha256 === await computeSha256(canonicalJson(rest)), 'DC-6: the checksum can be recomputed from the record itself');
+
+    const realRemove = ls.removeItem;
+    ls.setItem('pbc_assessment_dc-stuck', 'x');
+    ls.removeItem = () => {};
+    const r7 = await attempt({ ...who, tenantId: 'dc-stuck', serverBacked: false, clearEvidenceFiles });
+    ls.removeItem = realRemove;
+    assert(r7.cert === null && /no removal record was issued/.test(r7.err?.message ?? ''), 'DC-7: storage that keeps an entry means no record');
+
+    const cryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+    const r8 = await attempt({ ...who, tenantId: 'dc-http', serverBacked: false, clearEvidenceFiles });
+    Object.defineProperty(globalThis, 'crypto', cryptoDesc);
+    assert(r8.cert !== null && (r8.cert.certificateSha256 === null || /^[0-9a-f]{64}$/.test(r8.cert.certificateSha256)), 'DC-8: without Web Crypto the checksum is null or a real SHA-256, never a placeholder');
+
+    const src = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf8').replace(/\r\n/g, '\n');
+    const dash = src('src/components/admin/SuperAdminDashboard.tsx');
+    assert(/floatingMenu\.tenant\.serverBacked \? \(\s*<p [^>]*>\{SERVER_BACKED_REMOVAL_MESSAGE\}<\/p>/.test(dash) && dash.includes('if (tenant.serverBacked) return;') && dash.includes('serverBacked: latest.serverBacked === true,'), 'DC-9: the console shows the server note instead of the action and guards the handlers');
+    assert(dash.includes('onClick={() => handleExportOffboarding(floatingMenu.tenant)}') && dash.includes('It is not digitally signed;') && dash.includes('this is not media sanitization'), 'DC-10: the export stays available and the dialog states the limits');
+
+    const banned = ['800-88', '5220', 'Key Revocation', 'Certificate of Destruction', 'Issued & Signed', 'digitally signed Certificate', 'cryptographically destroyed', 'cryptographically overwrite', 'cryptographic noise', '3-Pass', 'Cryptographic Wipe', 'Cryptographic Sanitize', 'Revoking certificates', 'immutable audit ledger'];
+    const flow = ['src/components/admin/SuperAdminDashboard.tsx', 'src/data/storage/offboardingEngine.ts', 'src/data/storage/retentionPolicy.ts', 'src/types/audit.ts', 'src/components/audit/AuditTrailViewer.tsx'];
+    const found = flow.flatMap((f) => banned.filter((b) => src(f).includes(b)).map((b) => `${f}: ${b}`));
+    assert(found.length === 0, 'DC-11: no file of the flow carries a claim the code does not back', found.join(', '));
+
+    const builders = (readdirSync(join(process.cwd(), 'src'), { recursive: true }) as string[]).map((p) => 'src/' + String(p).replace(/\\/g, '/')).filter((p) => /\.tsx?$/.test(p) && src(p).includes('buildBrowserRemovalRecord(')).sort();
+    assert(JSON.stringify(builders) === JSON.stringify(['src/data/storage/offboardingEngine.ts', 'src/data/storage/retentionPolicy.ts']), 'DC-12: only the guarded engine builds a removal record', builders.join(', '));
   }
 
   // Test Group 3: Cryptographic Integrity Verification Check
@@ -733,6 +796,13 @@ async function runTests() {
       digest1.length === 64,
       'SHA-256 produces exact 256-bit hexadecimal digest (64 chars)'
     );
+
+    // #413: canonicalJson is unchanged, so ledgers stored by earlier versions still validate (also an entry stored without an actor email)
+    const ledgerTenant = 'tenant-ledger-413';
+    await recordAuditEvent({ tenantId: ledgerTenant, actorEmail: 'a@b.c', actionType: 'CONTROL_STATUS_UPDATED', targetEntity: 'AC.L1-3.1.1', newState: 'MET' });
+    await recordAuditEvent({ tenantId: ledgerTenant, actorEmail: undefined as unknown as string, actionType: 'EVIDENCE_DELETED', targetEntity: 'ev-1' });
+    const storedLedger = loadLedger(ledgerTenant);
+    assert(storedLedger.length === 2 && !('actorEmail' in storedLedger[1]) && (await verifyAuditChain(storedLedger)).isValid, 'OB-413d: a ledger read back from storage still validates, also with a missing top-level field');
   }
 
   console.log('\n====================================================================');
