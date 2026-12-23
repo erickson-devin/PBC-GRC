@@ -114,10 +114,8 @@ export async function describeAddressForLedger(value: string): Promise<string> {
   return !value || !value.trim() ? '' : `(${value.length} chars)`;
 }
 
-/**
- * Appends a SHA-256 chained entry to the tenant's audit ledger.
- */
-export async function recordAuditEvent(params: {
+/** Reads the ledger, hashes the new entry and saves. Only through recordAuditEvent: two of these overlapping would each save over the other. */
+async function appendAuditEvent(params: {
   tenantId: string;
   actorId?: string;
   actorEmail: string;
@@ -169,6 +167,22 @@ export async function recordAuditEvent(params: {
   saveLedger(params.tenantId, entries);
 
   return newEntry;
+}
+
+/** #425: the last write of each tenant's ledger in this page, so the next one starts only after it has finished. */
+const ledgerQueues = new Map<string, Promise<void>>();
+
+/**
+ * Appends a SHA-256 chained entry to the tenant's audit ledger.
+ * Writes to one tenant's ledger run one after another, in the order they were asked for; a write that fails does not stop the next.
+ * Another browser tab has its own queue.
+ */
+export function recordAuditEvent(params: Parameters<typeof appendAuditEvent>[0]): Promise<AuditLogEntry> {
+  const run = (ledgerQueues.get(params.tenantId) ?? Promise.resolve()).then(() => appendAuditEvent(params));
+  const settled = run.then(() => undefined, () => undefined);
+  ledgerQueues.set(params.tenantId, settled);
+  void settled.then(() => { if (ledgerQueues.get(params.tenantId) === settled) ledgerQueues.delete(params.tenantId); });
+  return run;
 }
 
 export const LEDGER_REDACTION_MARKER = '[redacted 2026-10-19]';

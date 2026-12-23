@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { recordDocumentExport } from '../src/data/audit/documentExport';
 import { auditTrailIntro } from '../src/data/audit/auditTrailCopy';
-import { loadLedger, saveLedger, verifyAuditChain } from '../src/data/audit/auditLogger';
+import { loadLedger, recordAuditEvent, saveLedger, verifyAuditChain } from '../src/data/audit/auditLogger';
 import { DOCUMENT_EXPORT_FORMATS, DOCUMENT_EXPORT_KINDS } from '../src/types/documentExport';
 
 /** Document exports in the audit ledger (#419): the one recorder, every download site that must call it and the wording. No server. */
@@ -65,6 +65,26 @@ async function behaviour() {
   for (const kind of DOCUMENT_EXPORT_KINDS) await recordDocumentExport({ tenantId: 't-ex', programId: 'p1', user }, kind, 'json');
   const all = loadLedger('t-ex');
   assert(all.length === DOCUMENT_EXPORT_KINDS.length && (await verifyAuditChain(all)).isValid === true, 'EX4 every kind is recorded and the chain verifies', all.length);
+
+  // LQ (#425): writes to one ledger run one after another
+  saveLedger('t-lq', []);
+  saveLedger('t-lq2', []);
+  const burst = Array.from({ length: 12 }, (_, i) => recordAuditEvent({ tenantId: i % 4 === 3 ? 't-lq2' : 't-lq', actorEmail: 'a@b.test', actionType: 'DOCUMENT_EXPORTED', targetEntity: `K${i}` }));
+  await Promise.all(burst);
+  const lq = loadLedger('t-lq');
+  const lq2 = loadLedger('t-lq2');
+  assert(lq.length === 9 && lq2.length === 3 && lq.every((e, i) => e.sequenceNumber === i + 1) && (await verifyAuditChain(lq)).isValid && (await verifyAuditChain(lq2)).isValid, 'LQ1 twelve writes started together are all kept, in sequence, per tenant', [lq.length, lq2.length]);
+  assert(lq.map((e) => e.targetEntity).join() === 'K0,K1,K2,K4,K5,K6,K8,K9,K10', 'LQ2 the entries are in the order they were asked for', lq.map((e) => e.targetEntity).join());
+  const realSet = fakeStorage.setItem;
+  let failNext = true;
+  fakeStorage.setItem = (k: string, v: string) => { if (failNext && k.includes('t-lq')) { failNext = false; throw new Error('full'); } realSet(k, v); };
+  const [bad, good] = await Promise.allSettled([
+    recordAuditEvent({ tenantId: 't-lq', actorEmail: 'a@b.test', actionType: 'DOCUMENT_EXPORTED', targetEntity: 'LOST' }),
+    recordAuditEvent({ tenantId: 't-lq', actorEmail: 'a@b.test', actionType: 'DOCUMENT_EXPORTED', targetEntity: 'KEPT' }),
+  ]);
+  fakeStorage.setItem = realSet;
+  const afterFail = loadLedger('t-lq');
+  assert(good.status === 'fulfilled' && afterFail.length === 10 && afterFail[9].targetEntity === 'KEPT' && (await verifyAuditChain(afterFail)).isValid, 'LQ3 a write that fails does not stop the next one', [bad.status, good.status, afterFail.length]);
 
   // EX5
   saveLedger('t-ex', []);
