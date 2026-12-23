@@ -161,6 +161,11 @@ Replace `grc.example.mil` with the host name on the certificate.
 
 ## 9. Upgrades
 
+- [ ] Read [RELEASE_NOTES.md](RELEASE_NOTES.md) for the release you are moving to: what behaves differently and what
+      you or your users have to do afterwards.
+- [ ] Before restoring or replacing the database, have every user upload the evidence files their browser marks "Only in
+      this browser". A browser removes what it kept for an organization once the server no longer lists that person as a
+      member, and those files have no other copy.
 - [ ] Backup (section 7), then change only `IMAGE_TAG` in `.env` to the new release, `docker compose pull && docker compose up -d`.
 - [ ] Health shows the new `version`, `buildCommit` and `connected`; sign in; read the log for `[PostgreSQL]` notes (first
       start after some releases builds indexes or backfills, which can take a moment).
