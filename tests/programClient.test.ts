@@ -30,6 +30,7 @@ import type { OverlayLock, OverlayLockContext } from '../src/data/overlayScoping
 import { getFrameworkControls } from '../src/data/frameworks/frameworkRegistry';
 import { sspReportPreset } from '../src/data/reports/sspReportOptions';
 import { StorageService } from '../src/services/storageService';
+import { removeOrganizationCache } from '../src/services/organizationCache';
 import { ASSESSMENT_KEY_PREFIX } from '../src/services/browserStorageScrub';
 import type { AssessmentState } from '../src/types/cmmc';
 import type { Tenant } from '../src/types/tenant';
@@ -279,10 +280,8 @@ assert(cacheStore.getItem('pbc_cmmc_assessment_v3_t1') !== null, 'K10 a save wit
 cacheStore.setItem('pbc_active_program_t1', 'pA');
 cacheStore.setItem('pbc_cmmc_assessment_v3_t10::pA', '{}');
 cacheStore.setItem('pbc_cmmc_assessment_v3_t2', '{}');
-const listed = StorageService.listProgramKeys('t1').sort();
-assert(JSON.stringify(listed) === JSON.stringify(['pbc_active_program_t1', 'pbc_cmmc_assessment_v3_t1::pA', 'pbc_cmmc_assessment_v3_t1::pB', 'pbc_cmmc_assessment_v3_t1::pNew']), 'K11 listProgramKeys finds the tenant\'s program caches and its active-program key, not another tenant\'s', listed);
-StorageService.clearTenant('t1');
-assert(JSON.stringify(cacheStore.keys()) === JSON.stringify(['pbc_cmmc_assessment_v3_t10::pA', 'pbc_cmmc_assessment_v3_t2']), 'K12 clearTenant removes the legacy cache, every program cache and the active-program key, nothing of another tenant', cacheStore.keys());
+assert(removeOrganizationCache(cacheStore, 't1'), 'K11 removeOrganizationCache reports that nothing of the tenant stayed');
+assert(JSON.stringify(cacheStore.keys()) === JSON.stringify(['pbc_cmmc_assessment_v3_t10::pA', 'pbc_cmmc_assessment_v3_t2']), 'K12 removeOrganizationCache removes the legacy cache, every program cache and the active-program key, nothing of another tenant', cacheStore.keys());
 
 console.log('\n--- apiClient headers, against a stubbed fetch ---');
 type Call = { url: string; init: RequestInit };
@@ -1222,12 +1221,13 @@ async function main() {
   assert(!/localStorage/.test(serverPart) && !/setActiveOverlayFilters/.test(tenantCtx), 'P5c nothing is written to browser storage for a server-backed tenant, and setActiveOverlayFilters is gone');
   // The key and the reader live in src/data/browserOverlays.ts since #131 (the handover engine reads them too); the context imports them
   const browserOverlaysSrc = read('src/data/browserOverlays.ts');
-  assert(/export const overlayFiltersStorageKey = \(tenantId: string\) => `pbc_overlay_filters_\$\{tenantId\}`/.test(browserOverlaysSrc) && /import \{ overlayFiltersStorageKey, readBrowserOverlayFilters \} from '\.\.\/data\/browserOverlays'/.test(tenantCtx) && /removeItem\(overlayFiltersStorageKey\(tenantId\)\)/.test(tenantCtx), 'P5d a browser-only tenant keeps its overlays under pbc_overlay_filters_<tenantId>, removed by deleteTenant');
+  assert(/export const overlayFiltersStorageKey = \(tenantId: string\) => `pbc_overlay_filters_\$\{tenantId\}`/.test(browserOverlaysSrc) && /import \{ overlayFiltersStorageKey, readBrowserOverlayFilters \} from '\.\.\/data\/browserOverlays'/.test(tenantCtx) && /removeOrganizationCache\(window\.localStorage, tenantId\)/.test(tenantCtx) && /overlayFiltersStorageKey\(id\)/.test(read('src/services/organizationCache.ts')), 'P5d a browser-only tenant keeps its overlays under pbc_overlay_filters_<tenantId>, removed by deleteTenant');
   assert(/toggleOverlayFilter: \(key: keyof OverlayFilters, seen\?: OverlayFilters\) => Promise<void>/.test(tenantCtx) && /toggleNonNetworkedOverlay: \(seen\?: OverlayFilters\) => Promise<void>/.test(tenantCtx), 'P5e the toggles return Promises');
   assert(/body\.scoping = updates\.scoping/.test(api), 'P5f updateProgram sends scoping');
   assert(/programsStatus: ProgramsStatus = !currentTenant\.serverBacked \? 'unsupported'/.test(tenantCtx), 'T6m a browser-only tenant has programs status unsupported');
   assert(/ciaTriad = useMemo<CiaTriadSelection>\(\(\) => programBaselineToCia\(activeProgram\?\.baseline\)/.test(tenantCtx) && /activeProgram\?\.framework \?\? currentTenant\.primaryFramework/.test(tenantCtx), 'T6n the framework and CIA triad are derived from the active program');
-  assert(/StorageService\.listProgramKeys\(tenantId\)/.test(tenantCtx) && /listProgramKeys\(params\.tenantId\)/.test(read('src/data/storage/offboardingEngine.ts')), 'T6o deleteTenant and the offboarding purge remove the program caches');
+  const orgCacheSrc = read('src/services/organizationCache.ts');
+  assert(/removeOrganizationCache\(window\.localStorage, tenantId\)/.test(tenantCtx) && /removeOrganizationCache\(window\.localStorage, params\.tenantId\)/.test(read('src/data/storage/offboardingEngine.ts')) && orgCacheSrc.includes('`${assessment}::`') && orgCacheSrc.includes('activeProgramStorageKey(id)'), 'T6o deleteTenant and the offboarding purge remove the program caches');
   const stackBody = tenantCtx.slice(tenantCtx.indexOf('const updateStackProfile = useCallback'), tenantCtx.indexOf('const suspendTenant = useCallback'));
   assert(!/localStorage|saveAssessment/.test(stackBody) && /scopeNow\(currentTenant\.id\)/.test(stackBody) && /getFrameworkControls\(activeFramework/.test(stackBody), 'T6p updateStackProfile writes no browser storage and cascades only to the active program\'s framework controls');
 

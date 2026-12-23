@@ -98,6 +98,23 @@ export function parseExpiredTenants(raw: unknown): ExpiredMembership[] {
   return out;
 }
 
+/** A complete GET /tenants answer: whose it is and every id in it. Null when anything is missing or inconsistent. */
+export interface VerifiedTenantListing { userId: string; listedIds: string[]; memberIds: string[] }
+
+/** Strict, unlike parseServerTenants: browser caches are removed on the strength of this answer (#430). */
+export function parseVerifiedListing(raw: unknown): VerifiedTenantListing | null {
+  const b = raw as { userId?: unknown; totalCount?: unknown; tenants?: unknown } | null;
+  if (!b || typeof b.userId !== 'string' || !b.userId || !Array.isArray(b.tenants) || b.totalCount !== b.tenants.length) return null;
+  const listedIds: string[] = [];
+  const memberIds: string[] = [];
+  for (const t of b.tenants as Array<{ id?: unknown; source?: unknown } | null>) {
+    if (!t || typeof t.id !== 'string' || !t.id) return null;
+    listedIds.push(t.id);
+    if (t.source === 'membership') memberIds.push(t.id);
+  }
+  return { userId: b.userId, listedIds, memberIds };
+}
+
 export interface TenantSyncResult {
   /** The new live tenant list. */
   tenants: Tenant[];

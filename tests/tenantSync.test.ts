@@ -10,6 +10,7 @@ import {
   isValidCageCode,
   mergeServerTenants,
   parseServerTenants,
+  parseVerifiedListing,
   planStackProfileUpload,
   isPasswordChangeRequired,
   isTenantSuspended,
@@ -223,6 +224,21 @@ function pureTests() {
   assert(pickActiveTenantId('placeholder', list, ['a', 'b'], ['placeholder']) === 'a', 'leaves the empty placeholder for the first server tenant');
   assert(pickActiveTenantId('gone', list, ['b'], ['placeholder']) === 'b', 'falls back to a server tenant when the active one was removed');
   assert(pickActiveTenantId('gone', list, [], []) === 'placeholder', 'with no server tenants, falls back to the first remaining tenant');
+  assert(pickActiveTenantId('gone', [local({ id: 'a' }), local({ id: 'b' })], ['b'], ['placeholder']) === 'b', 'VL6 after the active organization is removed, a remaining listed one is picked');
+
+  console.log('\n--- parseVerifiedListing (#430) ---');
+  const listing = parseVerifiedListing({ userId: 'u', totalCount: 2, tenants: [{ id: 'a', source: 'membership' }, { id: 'c', source: 'claim' }] });
+  assert(listing?.userId === 'u' && listing.listedIds.join() === 'a,c' && listing.memberIds.join() === 'a', 'VL1 every listed id is kept, memberships apart from claims', listing);
+  const incomplete = [
+    null, {}, [],
+    { totalCount: 0, tenants: [] },
+    { userId: 'u', totalCount: 2, tenants: [{ id: 'a' }] },
+    { userId: 'u', totalCount: 1, tenants: [{ source: 'membership' }] },
+  ];
+  assert(incomplete.every((raw) => parseVerifiedListing(raw) === null), 'VL2 a missing or inconsistent answer is no listing');
+  assert(parseVerifiedListing({ userId: 'u', totalCount: 1, tenants: [{ id: 'a', source: 'membership', role: 'NEW_ROLE' }] })?.listedIds.join() === 'a', 'VL3 a row with an unknown role still counts as listed');
+  const none = parseVerifiedListing({ userId: 'u', totalCount: 0, tenants: [] });
+  assert(!!none && none.listedIds.length === 0 && none.memberIds.length === 0, 'VL4 an empty complete answer is a listing', none);
 }
 
 // ------------------------------------------------------------------------------------------------ contract
@@ -255,6 +271,8 @@ async function contractTests() {
 
   const o = await fetchMerged(owner);
   assert(o.result.tenants.length === 2 && o.result.tenants.every((t) => t.serverBacked), 'the owner\'s response yields two server-backed tenants');
+  const verified = parseVerifiedListing((await call('GET', '/tenants', owner)).json);
+  assert(verified?.userId === 'u_sync_owner' && [...verified.memberIds].sort().join() === [t1, t2].sort().join(), 'VL5 the real response is a complete listing of the owner\'s organizations', verified);
   assert(o.result.tenants.find((t) => t.id === t2)?.primaryFramework === 'CMMC_L2', 'tenant settings survive the round trip');
   assert(o.result.tenants.find((t) => t.id === t1)?.name === 'Sync Org One', 'tenant name survives the round trip');
 
