@@ -522,7 +522,7 @@ export const ArtifactExportModal: React.FC<ArtifactExportModalProps> = ({ isOpen
 
   // #280: the export is recorded in the audit ledger by framework and row count only (no system name, file name or narrative)
   const handleDownloadControlMatrix = () => {
-    downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives);
+    downloadControlMatrixCsv(frameworkControls, state.controls, formData, state.objectives, { evidence: state.evidenceIndex, controlPoam: controlPoamRecorded });
     recordAuditEvent({
       tenantId: currentTenant.id,
       metadata: { programId: activeProgram?.id ?? null },
