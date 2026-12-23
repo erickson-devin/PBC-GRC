@@ -6,7 +6,7 @@
  * Map-backed fake satisfies it in tests). Every function is defensive and never throws.
  */
 
-import type { ScrubStorage } from './browserStorageScrub';
+import { ENCLAVE_ASSETS_KEY_PREFIX, type ScrubStorage } from './browserStorageScrub';
 
 export const FAILED_MOVES_KEY = 'pbc_failed_moves_v1';
 
@@ -229,5 +229,24 @@ export function pruneOrphanControlNotes(storage: ScrubStorage): void {
     for (const k of orphans) storage.removeItem(k);
   } catch {
     // never throws
+  }
+}
+
+/**
+ * Removes what failed moves left for one new tenant id: the asset lists, the answers, then the records (#432). Old ids in
+ * `keepFromIds` stay. False when anything stayed.
+ */
+export function removeFailedMovesTo(storage: ScrubStorage, toTenantId: string, keepFromIds: ReadonlySet<string>): boolean {
+  try {
+    const ours = (r: { fromTenantId: string; toTenantId: string }) => r.toTenantId === toTenantId && !keepFromIds.has(r.fromTenantId);
+    const assets = readFailedMoves(storage).filter(ours);
+    const controls = readFailedControlMoves(storage).filter(ours);
+    for (const r of assets) storage.removeItem(ENCLAVE_ASSETS_KEY_PREFIX + r.fromTenantId);
+    for (const r of controls) storage.removeItem(FAILED_MOVE_NOTES_KEY_PREFIX + r.fromTenantId);
+    if (assets.length > 0) write(storage, readFailedMoves(storage).filter(r => !ours(r)));
+    if (controls.length > 0) writeControlRecords(storage, readFailedControlMoves(storage).filter(r => !ours(r)));
+    return !readFailedMoves(storage).some(ours) && !readFailedControlMoves(storage).some(ours);
+  } catch {
+    return false;
   }
 }

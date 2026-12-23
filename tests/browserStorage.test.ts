@@ -24,7 +24,7 @@ import {
   runBrowserStorageScrub,
 } from '../src/services/browserStorageScrub';
 import { StorageService } from '../src/services/storageService';
-import { reconcileOrganizationCaches, removeOrganizationCache } from '../src/services/organizationCache';
+import { reconcileOrganizationCaches, removeDroppedOrganizations, removeOrganizationCache } from '../src/services/organizationCache';
 import { redactLedgerNotesExcerpts, recordAuditEvent, verifyAuditChain, loadLedger, describeNotesForLedger, describeAddressForLedger } from '../src/data/audit/auditLogger';
 import { ingestAccretionDiscoveryPayload } from '../src/data/telemetry/assetRegistry';
 import type { AssessmentState } from '../src/types/cmmc';
@@ -821,14 +821,14 @@ async function main() {
 
   const oc1 = seeded(['a', 'b'], { u1: ['a', 'b'] });
   const n1 = reconcileOrganizationCaches(oc1, listing(['a']), []);
-  assert(n1 === 1 && gone(oc1, 'b') && kept(oc1, 'a') && recordIs(oc1, { u1: ['a'] }), 'OC1 after sign-out, a recorded organization that is no longer listed loses every key, ledger included', n1);
+  assert(JSON.stringify(n1) === JSON.stringify(['b']) && gone(oc1, 'b') && kept(oc1, 'a') && recordIs(oc1, { u1: ['a', 'b'] }), 'OC1 after sign-out, a recorded organization that is no longer listed loses every key, ledger included', n1);
   const oc11 = seeded(['a'], { u1: ['a'] });
-  assert(reconcileOrganizationCaches(oc11, listing(['a']), [{ id: 'a', serverBacked: true }]) === 0 && kept(oc11, 'a'), 'OC11 an organization still listed keeps its keys');
+  assert(reconcileOrganizationCaches(oc11, listing(['a']), [{ id: 'a', serverBacked: true }]).length === 0 && kept(oc11, 'a'), 'OC11 an organization still listed keeps its keys');
   const oc2 = seeded(['b']);
   reconcileOrganizationCaches(oc2, listing(['a']), [{ id: 'b', serverBacked: true }]);
   assert(gone(oc2, 'b'), 'OC2 a cached server-backed organization that is no longer listed loses its keys with no record yet');
   const oc3 = seeded(['c'], { u1: ['c'] });
-  assert(reconcileOrganizationCaches(oc3, listing([]), [{ id: 'c' }]) === 0 && kept(oc3, 'c'), 'OC3 a browser-only organization is never touched');
+  assert(reconcileOrganizationCaches(oc3, listing([]), [{ id: 'c' }]).length === 0 && kept(oc3, 'c'), 'OC3 a browser-only organization is never touched');
   const oc4 = seeded(['x']);
   reconcileOrganizationCaches(oc4, listing([]), []);
   assert(kept(oc4, 'x'), 'OC4 an id in neither the record nor the cached list is never examined');
@@ -836,26 +836,108 @@ async function main() {
   reconcileOrganizationCaches(oc5, listing([]), []);
   assert(kept(oc5, 'b') && recordIs(oc5, { u2: ['b'] }), 'OC5a another account\'s record keeps the cache', oc5.getItem(KNOWN));
   reconcileOrganizationCaches(oc5, listing([], 'u2'), []);
-  assert(gone(oc5, 'b') && oc5.getItem(KNOWN) === null, 'OC5b it goes once that account no longer lists it either, and the empty record is removed');
+  assert(gone(oc5, 'b') && recordIs(oc5, { u2: ['b'] }), 'OC5b its keys go once that account no longer lists it either, and it stays recorded until its evidence is gone');
   const oc6 = seeded(['b'], 'garbage');
-  assert(reconcileOrganizationCaches(oc6, listing(['a']), [{ id: 'b', serverBacked: true }]) === 0 && kept(oc6, 'b') && recordIs(oc6, { u1: ['a'] }), 'OC6 an unreadable record deletes nothing and is written afresh');
+  assert(reconcileOrganizationCaches(oc6, listing(['a']), [{ id: 'b', serverBacked: true }]).length === 0 && kept(oc6, 'b') && recordIs(oc6, { u1: ['a'] }), 'OC6 an unreadable record deletes nothing and is written afresh');
   class BlockedRemoval extends MemoryStorage {
     removeItem(_k: string): void { throw new Error('blocked'); }
   }
   const oc7 = seeded(['b'], { u1: ['b'] }, new BlockedRemoval());
-  let n7: number | null = null;
+  let n7: string[] | null = null;
   try { n7 = reconcileOrganizationCaches(oc7, listing([]), []); } catch {}
-  assert(n7 === 0 && recordIs(oc7, { u1: ['b'] }), 'OC7 a removal that fails does not throw, and stays recorded for the next sync', n7);
+  assert((n7 as string[] | null)?.length === 0 && recordIs(oc7, { u1: ['b'] }), 'OC7 a removal that fails does not throw, and stays recorded for the next sync', n7);
   const oc8 = seeded(['t1', 't10']);
   assert(removeOrganizationCache(oc8, 't1') && gone(oc8, 't1') && kept(oc8, 't10'), 'OC8 removing t1 leaves every key of t10');
   assert(!readSrcN('src/services/organizationCache.ts').includes('console.'), 'OC9 the cache removal logs nothing');
   const syncStart = tenantCtxSrc.indexOf('const syncTenantsFromServer = useCallback');
   const syncBody = tenantCtxSrc.slice(syncStart, tenantCtxSrc.indexOf('catch (err', syncStart));
-  const reconcileLine = syncBody.split('\n').find((l) => l.includes('reconcileOrganizationCaches(')) ?? '';
+  const removeLine = syncBody.split('\n').find((l) => l.includes('removeDroppedOrganizations(')) ?? '';
+  const currentLine = syncBody.split('\n').find((l) => l.includes('const isCurrent')) ?? '';
   assert(
-    tenantCtxSrc.split('reconcileOrganizationCaches(').length === 2 && syncBody.indexOf("outcome: 'verified'") > 0 && syncBody.indexOf('reconcileOrganizationCaches(') > syncBody.indexOf("outcome: 'verified'") &&
-      reconcileLine.includes('listed.listing') && reconcileLine.includes('isCurrentResponse(') && reconcileLine.includes('tabOwnsStoredSession()'),
-    'OC10 the sync removes caches only after a verified, complete answer for this tab\'s own session', reconcileLine,
+    tenantCtxSrc.split('removeDroppedOrganizations(').length === 2 && syncBody.indexOf("outcome: 'verified'") > 0 && syncBody.indexOf('removeDroppedOrganizations(') > syncBody.indexOf("outcome: 'verified'") &&
+      removeLine.includes('listed.listing && isCurrent()') && removeLine.includes('void ') &&
+      currentLine.includes('teamEpoch.current') && currentLine.includes('syncSeq.current') && currentLine.includes('tabOwnsStoredSession()'),
+    'OC10 the sync removes caches only after a verified, complete answer for this tab\'s own session', removeLine,
+  );
+
+  console.log('\n--- Evidence and failed moves of a dropped organization (#432) ---');
+  const evidenceKeys = (id: string): string[] => [`pbc_evidence_${id}_e1`, `pbc_evidence_${id}_e2`];
+  const vault = (ids: string[]) => {
+    const keys = new Set(ids.flatMap(evidenceKeys));
+    const calls: string[] = [];
+    const clear = async (id: string): Promise<void> => {
+      calls.push(id);
+      for (const k of [...keys]) if (k.startsWith(`pbc_evidence_${id}_`)) keys.delete(k);
+    };
+    const has = (id: string) => evidenceKeys(id).every((k) => keys.has(k));
+    const lacks = (id: string) => evidenceKeys(id).every((k) => !keys.has(k));
+    return { calls, clear, has, lacks };
+  };
+  const always = () => true;
+  const called = (v: { calls: string[] }, ids: string[]) => JSON.stringify(v.calls) === JSON.stringify(ids);
+
+  const oe1 = seeded(['a', 'b'], { u1: ['a', 'b'] });
+  const v1 = vault(['a', 'b']);
+  await removeDroppedOrganizations(oe1, listing(['a']), [], v1.clear, always);
+  assert(called(v1, ['b']) && v1.lacks('b') && v1.has('a') && recordIs(oe1, { u1: ['a'] }), 'OE1 a dropped organization loses its evidence and then leaves the record', v1.calls);
+
+  const oe2 = seeded(['a', 'c'], { u1: ['a', 'c'] });
+  const v2 = vault(['a', 'c']);
+  await removeDroppedOrganizations(oe2, listing(['a']), [{ id: 'c' }], v2.clear, always);
+  assert(called(v2, []) && v2.has('a') && v2.has('c'), 'OE2 a browser-only organization keeps its evidence', v2.calls);
+
+  const oe3 = seeded(['a', 'b'], { u1: ['a', 'b'] });
+  const v3 = vault(['a', 'b']);
+  let oe3Threw = false;
+  await removeDroppedOrganizations(oe3, listing(['a']), [], async () => { throw new Error('idb'); }, always).catch(() => { oe3Threw = true; });
+  const stillRecorded = recordIs(oe3, { u1: ['a', 'b'] });
+  await removeDroppedOrganizations(oe3, listing(['a']), [], v3.clear, always);
+  assert(!oe3Threw && stillRecorded && called(v3, ['b']) && recordIs(oe3, { u1: ['a'] }), 'OE3 a failed evidence removal does not throw, stays recorded and is retried by the next sync', v3.calls);
+
+  const oe4 = seeded(['a', 'b'], { u1: ['a', 'b'] });
+  let current4 = true;
+  let writes4 = -1;
+  await removeDroppedOrganizations(oe4, listing(['a']), [], async () => { writes4 = oe4.setCalls.length; current4 = false; }, () => current4);
+  assert(writes4 >= 0 && !oe4.setCalls.slice(writes4).includes(KNOWN) && recordIs(oe4, { u1: ['a', 'b'] }), 'OE4 a sync that is no longer current forgets nothing', oe4.getItem(KNOWN));
+
+  const oe5 = seeded(['a', 'b', 'c'], { u1: ['a', 'b', 'c'] });
+  const v5 = vault(['a', 'b', 'c']);
+  let current5 = true;
+  await removeDroppedOrganizations(oe5, listing(['a']), [], async (id) => { await v5.clear(id); current5 = false; }, () => current5);
+  assert(called(v5, ['b']) && v5.has('c') && recordIs(oe5, { u1: ['a', 'b', 'c'] }), 'OE5 once the sync is stale no further evidence is removed', v5.calls);
+
+  const oe6 = seeded(['b'], { u1: ['b'], u2: ['b'] });
+  const v6 = vault(['b']);
+  await removeDroppedOrganizations(oe6, listing([]), [], v6.clear, always);
+  assert(called(v6, []) && v6.has('b') && kept(oe6, 'b') && recordIs(oe6, { u2: ['b'] }), 'OE6 another account\'s record keeps the evidence', v6.calls);
+
+  const oe7 = seeded(['b'], 'garbage');
+  const v7 = vault(['b']);
+  await removeDroppedOrganizations(oe7, listing([]), [{ id: 'b', serverBacked: true }], v7.clear, always);
+  assert(called(v7, []) && v7.has('b'), 'OE7 an unreadable record removes no evidence', v7.calls);
+
+  const NOTES = 'pbc_failed_move_notes_v1_old1';
+  const CONTROL_MOVES = 'pbc_failed_control_moves_v1';
+  const movedTo = (): MemoryStorage => {
+    const store = seeded(['a', 'b'], { u1: ['a', 'b'] });
+    store.setItem(CONTROL_MOVES, JSON.stringify([{ fromTenantId: 'old1', toTenantId: 'b', at: 'x', controlIds: ['c1'] }]));
+    store.setItem(NOTES, JSON.stringify({ c1: { status: 'IMPLEMENTED', implementationNotes: 'n', responsibleRole: 'r' } }));
+    return store;
+  };
+  const oe8 = movedTo();
+  await removeDroppedOrganizations(oe8, listing(['a']), [], vault(['a', 'b']).clear, always);
+  const oe8b = movedTo();
+  await removeDroppedOrganizations(oe8b, listing(['a']), [{ id: 'old1' }], vault(['a', 'b']).clear, always);
+  assert(
+    oe8.getItem(NOTES) === null && oe8.getItem(CONTROL_MOVES) === null && oe8b.getItem(NOTES) !== null && oe8b.getItem(CONTROL_MOVES) !== null,
+    'OE8 the failed-move notes and record of a dropped organization go, unless the old id is still a browser-only organization',
+  );
+
+  const helperStart = tenantCtxSrc.indexOf('const clearOrganizationEvidence');
+  const helper = helperStart < 0 ? '' : tenantCtxSrc.slice(helperStart, tenantCtxSrc.indexOf('\n};', helperStart));
+  assert(
+    helper.includes('EvidenceVault.clearTenantStrict(') && helper.includes('listLocalEvidenceCopies(') && !helper.includes('console.') && !helper.includes('catch'),
+    'OE9 the evidence removal uses the strict clear, finds legacy copies, swallows and logs nothing', helper,
   );
 
   console.log('\n================================================================');

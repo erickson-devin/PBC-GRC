@@ -7,8 +7,8 @@
  * organizations and ids found neither in that record nor in the cached list are never touched, and an organization
  * recorded for another account keeps its cache.
  *
- * Deliberately not removed here: IndexedDB evidence (`pbc_evidence_<id>_*`) and the failed-move notes. They may be the
- * only copy of unsent work (follow-up).
+ * The organization's IndexedDB evidence copies and what failed moves left for it go too (#432), even where they are the
+ * only copy of unsent work. An id stays recorded until its evidence is confirmed gone.
  *
  * Nothing here is logged.
  */
@@ -26,6 +26,7 @@ import {
   LEGACY_ASSESSMENT_KEY_PREFIX,
   type ScrubStorage,
 } from './browserStorageScrub';
+import { removeFailedMovesTo } from './failedMoves';
 
 const KNOWN_KEY = 'pbc_server_organizations_v1'; // { [userId]: organization ids }: ids only, kept across sign-out
 
@@ -65,37 +66,71 @@ function readKnown(storage: ScrubStorage): Record<string, string[]> | null {
   }
 }
 
-/** After a verified sync. Returns how many organizations were cleared. Never throws, never logs. */
+function writeKnown(storage: ScrubStorage, known: Record<string, string[]>, userId: string, ids: string[]): void {
+  if (ids.length > 0) known[userId] = ids;
+  else delete known[userId];
+  if (Object.keys(known).length > 0) storage.setItem(KNOWN_KEY, JSON.stringify(known));
+  else storage.removeItem(KNOWN_KEY);
+}
+
+/**
+ * After a verified sync. Returns the organizations whose browser-storage keys were removed. They stay recorded until
+ * removeDroppedOrganizations confirms their evidence is gone. Never throws, never logs.
+ */
 export function reconcileOrganizationCaches(
   storage: ScrubStorage,
   listing: VerifiedTenantListing,
   cached: ReadonlyArray<Pick<Tenant, 'id' | 'serverBacked'>>
-): number {
+): string[] {
+  const cleared: string[] = [];
   try {
     const { userId, listedIds, memberIds } = listing;
     const read = readKnown(storage);
     const known = read ?? {};
     const failed: string[] = [];
-    let cleared = 0;
     // An unreadable record deletes nothing: it is only written afresh
     if (read) {
-      const listed = new Set(listedIds);
-      const browserOnly = new Set(cached.filter((t) => t.serverBacked !== true).map((t) => t.id));
-      const othersIds = new Set(Object.entries(known).filter(([user]) => user !== userId).flatMap(([, ids]) => ids));
+      // Listed, browser-only, or recorded for another account
+      const keep = new Set([
+        ...listedIds,
+        ...cached.filter((t) => t.serverBacked !== true).map((t) => t.id),
+        ...Object.entries(known).filter(([user]) => user !== userId).flatMap(([, ids]) => ids),
+      ]);
       const candidates = new Set([...(known[userId] ?? []), ...cached.filter((t) => t.serverBacked === true).map((t) => t.id)]);
       for (const id of candidates) {
-        if (listed.has(id) || browserOnly.has(id) || othersIds.has(id)) continue;
-        if (removeOrganizationCache(storage, id)) cleared++;
-        else failed.push(id); // stays recorded, so the next sync retries
+        if (keep.has(id)) continue;
+        const cacheGone = removeOrganizationCache(storage, id);
+        const movesGone = removeFailedMovesTo(storage, id, keep);
+        (cacheGone && movesGone ? cleared : failed).push(id);
       }
     }
-    const mine = [...new Set([...memberIds, ...failed])];
-    if (mine.length > 0) known[userId] = mine;
-    else delete known[userId];
-    if (Object.keys(known).length > 0) storage.setItem(KNOWN_KEY, JSON.stringify(known));
-    else storage.removeItem(KNOWN_KEY);
-    return cleared;
+    writeKnown(storage, known, userId, [...new Set([...memberIds, ...cleared, ...failed])]);
   } catch {
-    return 0;
+    // What was cleared is still reported, so its evidence goes too
+  }
+  return cleared;
+}
+
+/**
+ * The whole removal: browser storage at once, then each organization's evidence. `clearEvidence` rejects on failure. An id
+ * leaves the record only when its evidence is gone and the sync is still current; otherwise the next sync retries.
+ */
+export async function removeDroppedOrganizations(
+  storage: ScrubStorage,
+  listing: VerifiedTenantListing,
+  cached: ReadonlyArray<Pick<Tenant, 'id' | 'serverBacked'>>,
+  clearEvidence: (id: string) => Promise<void>,
+  isCurrent: () => boolean
+): Promise<void> {
+  for (const id of reconcileOrganizationCaches(storage, listing, cached)) {
+    try {
+      if (!isCurrent()) return;
+      await clearEvidence(id);
+      if (!isCurrent()) return;
+      const known = readKnown(storage);
+      if (known) writeKnown(storage, known, listing.userId, (known[listing.userId] ?? []).filter((k) => k !== id));
+    } catch {
+      // Still recorded: the next sync retries
+    }
   }
 }
