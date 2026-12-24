@@ -5,6 +5,7 @@ import {
   MemberProfile,
   MemberProfilePatch,
   MembershipUnavailableError,
+  type MemberCaller,
   PrimaryContactConflictError,
   TenantExistsError,
   createTenantWithOwner,
@@ -19,6 +20,7 @@ import {
   updateTenantSettings,
   TenantSettingsPatch,
 } from '../db';
+import { NOT_A_MEMBER } from '../middleware/authMiddleware';
 import { requireWriteRole } from '../middleware/roleGuard';
 import { isPlatformAdminUser } from '../auth/platformAdmin';
 import { recordAccountEventBestEffort } from '../auth/accountEvents';
@@ -336,6 +338,9 @@ function membershipUnavailable(res: Response, err: unknown): boolean {
   return true;
 }
 
+/** The caller as a member change re-checks them under the member lock. */
+const callerOf = (req: Request): MemberCaller => ({ userId: req.user!.uid, role: req.tenantRole!, fromMembership: req.tenantRoleFromMembership === true });
+
 /**
  * POST /api/v1/tenants/:tenantId/members
  * Adds a user to the tenant, or changes the role of an existing member (upsert on user + tenant).
@@ -344,7 +349,7 @@ function membershipUnavailable(res: Response, err: unknown): boolean {
  *   - the caller may only set a role it can grant and only change a member whose current role it can manage
  *     (canChangeMemberRole): an Admin manages Assessors and Viewers, an Owner everything but MSP_ADMIN, an MSP_ADMIN all;
  *   - nobody may change their own role;
- *   - the last TENANT_OWNER cannot be demoted.
+ *   - the last TENANT_OWNER who can sign in cannot be demoted.
  */
 router.post('/:tenantId/members', async (req: Request, res: Response): Promise<void> => {
   if (!ensureActiveTenant(req, res)) return;
@@ -375,15 +380,16 @@ router.post('/:tenantId/members', async (req: Request, res: Response): Promise<v
   }
 
   try {
-    // The caller's role is req.tenantRole, never the body: the new role and the member's current role must both be ones it may manage.
+    // The caller's role is read again under the member lock, never from the body: the new role and the member's current role must both be ones it may manage.
     const saved = await saveTenantMember(
       tenantId,
       { userId, email: email.trim().toLowerCase(), name: (typeof name === 'string' && name.trim()) || email.split('@')[0], role },
-      (current) => canChangeMemberRole(req.tenantRole, current, role)
+      (current, callerRole) => canChangeMemberRole(callerRole, current, role),
+      callerOf(req)
     );
     if (!saved.ok) {
-      const current = saved.currentRole;
-      if (saved.reason === 'forbidden') res.status(403).json(roleNotGrantableBody(req.tenantRole, current && !canManageRole(req.tenantRole, current) ? current : role));
+      if (saved.reason === 'caller_not_member') res.status(403).json(NOT_A_MEMBER);
+      else if (saved.reason === 'forbidden') res.status(403).json(roleNotGrantableBody(saved.callerRole, saved.currentRole && !canManageRole(saved.callerRole, saved.currentRole) ? saved.currentRole : role));
       else res.status(409).json({ error: 'The last Tenant Owner cannot be demoted. Promote another member first.', code: 'last_owner' });
       return;
     }
@@ -425,7 +431,7 @@ router.post('/:tenantId/members', async (req: Request, res: Response): Promise<v
  * DELETE /api/v1/tenants/:tenantId/members/:userId
  * Removes a member. Write roles only. You cannot remove yourself, you can only remove a member whose role you can manage
  * (canRemoveMember: an Admin cannot remove an Owner or another Admin, only an MSP admin removes an MSP admin),
- * and the last TENANT_OWNER cannot be removed (the tenant would be left with nobody able to manage it).
+ * and the last TENANT_OWNER who can sign in cannot be removed (the tenant would be left with nobody able to manage it).
  */
 router.delete('/:tenantId/members/:userId', async (req: Request, res: Response): Promise<void> => {
   if (!ensureActiveTenant(req, res)) return;
@@ -442,10 +448,11 @@ router.delete('/:tenantId/members/:userId', async (req: Request, res: Response):
   }
 
   try {
-    const removed = await removeTenantMember(tenantId, userId, (current) => canRemoveMember(req.tenantRole, current));
+    const removed = await removeTenantMember(tenantId, userId, (current, callerRole) => canRemoveMember(callerRole, current), callerOf(req));
     if (!removed.ok) {
-      if (removed.reason === 'not_found') res.status(404).json({ error: 'Member not found' });
-      else if (removed.reason === 'forbidden') res.status(403).json(roleNotGrantableBody(req.tenantRole, removed.currentRole));
+      if (removed.reason === 'caller_not_member') res.status(403).json(NOT_A_MEMBER);
+      else if (removed.reason === 'not_found') res.status(404).json({ error: 'Member not found' });
+      else if (removed.reason === 'forbidden') res.status(403).json(roleNotGrantableBody(removed.callerRole, removed.currentRole));
       else res.status(409).json({ error: 'The last Tenant Owner cannot be removed. Promote another member first.', code: 'last_owner' });
       return;
     }
@@ -560,15 +567,29 @@ router.patch('/:tenantId/members/:userId', async (req: Request, res: Response): 
       res.status(403).json({ error: 'Forbidden: you cannot change your own access expiry or US person status', code: 'self' });
       return;
     }
-    if (('usPerson' in patch || 'primaryContact' in patch) && !ensureOwnerRole(req, res)) return;
+    const ownerOnly = 'usPerson' in patch || 'primaryContact' in patch;
+    if (ownerOnly && !ensureOwnerRole(req, res)) return;
     if (typeof patch.accessExpiresOn === 'string' && isOwnerLevel(targetRole)) {
       res.status(409).json({ error: 'An owner-level member cannot have an access expiry date', code: 'owner_cannot_expire' });
       return;
     }
 
-    const result = await updateTenantMemberProfile(tenantId, userId, patch, req.user!.uid);
+    // The same two role checks again, on the caller's role at the moment of the write.
+    const result = await updateTenantMemberProfile(tenantId, userId, patch, req.user!.uid, {
+      caller: callerOf(req),
+      allowed: (target, callerRole) => canManageRole(callerRole, target) && (!ownerOnly || isOwnerLevel(callerRole)),
+    });
     if (!result) {
       res.status(404).json({ error: 'Member not found', code: 'member_not_found' });
+      return;
+    }
+    if ('refused' in result) {
+      if (!result.callerRole) res.status(403).json(NOT_A_MEMBER);
+      else if (!canManageRole(result.callerRole, result.role)) res.status(403).json(roleNotGrantableBody(result.callerRole, result.role));
+      else {
+        req.tenantRole = result.callerRole;
+        ensureOwnerRole(req, res);
+      }
       return;
     }
     const { before, after } = result;
@@ -643,6 +664,20 @@ router.post('/:tenantId/members/:userId/restore', async (req: Request, res: Resp
       return;
     }
     if (!(await requireAdminStepUp(req, res, 'restore'))) return;
+    // The step-up takes a while: a caller whose role comes from their membership is judged again on the role they hold now.
+    if (req.tenantRoleFromMembership) {
+      const callerRole = await getTenantRole(req.user!.uid, tenantId);
+      if (!callerRole) {
+        res.status(403).json(NOT_A_MEMBER);
+        return;
+      }
+      req.tenantRole = callerRole;
+      if (!ensureOwnerRole(req, res)) return;
+      if (!canManageRole(callerRole, targetRole)) {
+        res.status(403).json(roleNotGrantableBody(callerRole, targetRole));
+        return;
+      }
+    }
     await setLocalUserDisabled(userId, false, {
       actorKind: 'user',
       actorUserId: req.user!.uid,

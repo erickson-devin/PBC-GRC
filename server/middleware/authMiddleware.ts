@@ -28,6 +28,8 @@ declare global {
       claimedTenantIds?: string[];
       /** The authenticated user's role in `tenantId`; drives the write guard. */
       tenantRole?: TenantRole;
+      /** True when tenantRole was read from the caller's tenant_users row (not a token claim or the dev default). */
+      tenantRoleFromMembership?: boolean;
       /** The program (authorization boundary) the request runs in; set by the program-context middleware, not by authentication. */
       programId?: string;
       program?: Program;
@@ -46,6 +48,9 @@ const TENANT_SUSPENDED = {
 } as const;
 /** 503 body when the membership lookup failed: the request is refused rather than run with a guessed role. */
 const MEMBERSHIP_UNAVAILABLE = { error: 'Organization access could not be checked. Try again.', code: 'membership_unavailable' } as const;
+
+/** 403 body for a caller with no membership in the requested tenant. */
+export const NOT_A_MEMBER = { error: 'Forbidden: authenticated user does not belong to the requested tenant' } as const;
 
 /**
  * Mock-token support exists only for local development and automated tests: it needs ALLOW_DEV_MOCK_TOKENS=true
@@ -154,7 +159,7 @@ async function resolveTenantId(
     }
     if (!membership) {
       console.warn(`[AuthMiddleware] Denied: user ${user.uid} is not a member of tenant ${requestedTenantId}`);
-      res.status(403).json({ error: 'Forbidden: authenticated user does not belong to the requested tenant' });
+      res.status(403).json(NOT_A_MEMBER);
       return null;
     }
     return { tenantId: requestedTenantId, memberRole: membership.role };
@@ -178,15 +183,15 @@ async function resolveTenantId(
  * Fails closed to read-only VIEWER (a lookup that fails throws instead: the caller answers 503). The one exception is dev/test mock tokens (never in production),
  * which carry no role claim and default to TENANT_OWNER so local development keeps working.
  */
-async function resolveTenantRole(identity: TokenIdentity, tenantId: string, devMockToken: boolean, memberRole: TenantRole | null): Promise<TenantRole> {
+async function resolveTenantRole(identity: TokenIdentity, tenantId: string, devMockToken: boolean, memberRole: TenantRole | null): Promise<{ role: TenantRole; fromMembership: boolean }> {
   const claimed = identity.user.roles?.[tenantId];
-  if (isTenantRole(claimed)) return claimed;
+  if (isTenantRole(claimed)) return { role: claimed, fromMembership: false };
 
   // memberRole is the role of the active membership already read by resolveTenantId; a claim-admitted tenant has none and is looked up.
   const stored = memberRole ?? (await getTenantRole(identity.user.uid, tenantId));
-  if (stored) return stored;
+  if (stored) return { role: stored, fromMembership: true };
 
-  return devMockToken && isMockAuthAllowed() ? 'TENANT_OWNER' : 'VIEWER';
+  return { role: devMockToken && isMockAuthAllowed() ? 'TENANT_OWNER' : 'VIEWER', fromMembership: false };
 }
 
 /** 401 body for an account that vanished, was disabled or had its sessions revoked after the token passed verification. */
@@ -401,7 +406,9 @@ async function handle(req: Request, res: Response, next: NextFunction, requireTe
     }
 
     req.tenantId = resolved.tenantId;
-    req.tenantRole = await resolveTenantRole(identity, resolved.tenantId, devMock, resolved.memberRole);
+    const resolvedRole = await resolveTenantRole(identity, resolved.tenantId, devMock, resolved.memberRole);
+    req.tenantRole = resolvedRole.role;
+    req.tenantRoleFromMembership = resolvedRole.fromMembership;
     next();
   } catch (err: unknown) {
     console.error('[AuthMiddleware] Tenant resolution failed:', errorMessage(err));

@@ -1,5 +1,5 @@
 import { pool, getDbMode } from '../db';
-import { hashPassword, validateNewPassword, verifyPassword, getPasswordHistoryDepth } from './localAuth';
+import { hashPassword, validateNewPassword, verifyPassword, getPasswordHistoryDepth, getAccountDormantDays } from './localAuth';
 import { recordAccountEvent, type AccountEventInput } from './accountEvents';
 import { dropMemorySessionsForUser } from './sessionStore';
 
@@ -474,8 +474,17 @@ export async function setLocalUserDisabled(userId: string, disabled: boolean, ev
 
 // ----------------------------------------------------------------------------- dormant accounts (IA.L2-3.5.6)
 
-const latestActivity = (u: Pick<LocalUser, 'lastLoginAt' | 'createdAt' | 'dormancyResetAt'>): number =>
-  Math.max(u.lastLoginAt?.getTime() ?? 0, u.createdAt.getTime(), u.dormancyResetAt.getTime());
+export const DAY_MS = 24 * 3_600_000;
+
+type ActivityTimes = Pick<LocalUser, 'lastLoginAt' | 'createdAt' | 'dormancyResetAt'>;
+
+const latestActivity = (u: ActivityTimes): number => Math.max(u.lastLoginAt?.getTime() ?? 0, u.createdAt.getTime(), u.dormancyResetAt.getTime());
+
+/** True when the latest of the sign-in, creation and restore times is older than `days` before `now`. Never with days <= 0. */
+export function isDormant(u: ActivityTimes, now: Date, days: number): boolean {
+  if (!(days > 0)) return false;
+  return latestActivity(u) < now.getTime() - days * DAY_MS;
+}
 
 /** Enabled accounts whose latest sign-in, creation or restore is older than `cutoff`, by id. */
 export async function listDormantCandidates(cutoff: Date, limit = 1000): Promise<LocalUser[]> {
@@ -525,15 +534,26 @@ export interface LocalUserAccountSummary {
   disabledAt: Date | null;
 }
 
+type QueryRun = (text: string, params: string[][]) => Promise<{ rows: Record<string, unknown>[] }>;
+
+async function findLocalUsersByIds(ids: readonly string[], run: QueryRun = (text, params) => pool.query(text, params)): Promise<LocalUser[]> {
+  if (getDbMode() === 'memory') return [...memoryUsers.values()].filter((u) => ids.includes(u.id));
+  return (await run('SELECT * FROM local_users WHERE id = ANY($1::text[])', [[...ids]])).rows.map(mapRow);
+}
+
 export async function getLocalUserAccountSummaries(ids: readonly string[]): Promise<Map<string, LocalUserAccountSummary>> {
   const out = new Map<string, LocalUserAccountSummary>();
   if (ids.length === 0) return out;
-  const users: LocalUser[] =
-    getDbMode() === 'memory'
-      ? [...memoryUsers.values()].filter((u) => ids.includes(u.id))
-      : (await pool.query('SELECT * FROM local_users WHERE id = ANY($1::text[])', [[...ids]])).rows.map(mapRow);
-  for (const u of users) out.set(u.id, { lastLoginAt: u.lastLoginAt, disabled: u.disabled, disabledReason: u.disabledReason, disabledAt: u.disabledAt });
+  for (const u of await findLocalUsersByIds(ids)) out.set(u.id, { lastLoginAt: u.lastLoginAt, disabled: u.disabled, disabledReason: u.disabledReason, disabledAt: u.disabledAt });
   return out;
+}
+
+/** Of `ids`, the accounts only an administrator can bring back: disabled, or dormant and not yet reached by the sweep. An id with no local account is not listed. `run` reads inside the caller's transaction. */
+export async function listBlockedAccountIds(ids: readonly string[], run?: QueryRun): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const days = getAccountDormantDays();
+  const now = new Date();
+  return new Set((await findLocalUsersByIds(ids, run)).filter((u) => u.disabled || isDormant(u, now, days)).map((u) => u.id));
 }
 
 /** Removes the factor and recovery codes and bumps the token version. Returns false for an unknown id. */

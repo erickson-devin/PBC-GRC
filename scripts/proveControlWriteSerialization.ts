@@ -14,7 +14,9 @@
  * commits B sees A's notes. Phase 2: the same race with an expectedUpdatedAt (issue #70): B must be refused as a stale write.
  * Phases 3 and 4 (issue #438): a Met write and an objective write, in both orders, serialize on the program's advisory lock. Phase 5
  * (issue #439): a second member change waits on the tenant's advisory lock and cannot remove the last Tenant Owner.
- * Uses one scratch tenant ("serial_proof_...") and removes it afterwards. Prints only ids, counts, milliseconds and SQLSTATE
+ * Phases 6 and 7 (issue #445): a member change and a profile change read the caller's role again after that wait. Phase 8 (issue #444):
+ * an owner account disabled during the wait no longer counts.
+ * Uses one scratch tenant ("serial_proof_...", plus local_users rows with that prefix) and removes it afterwards. Prints only ids, counts, milliseconds and SQLSTATE
  * codes, never notes text. Exit code 0 = all checks passed.
  */
 // Type-only (erased at run time): the Express Request augmentation (req.tenantId) lives here, and modules imported below need it
@@ -26,7 +28,8 @@ export {};
 process.env.NODE_ENV = 'production'; // never fall back to the in-memory store: this script must hit the real DB
 
 const { randomBytes } = await import('crypto');
-const { pool, initDb, queryWithTenant, queryWithProgram, checkDatabaseConnection, listTenantMembers, lockTenantMembers, removeTenantMember, saveTenantMember, upsertTenantMember } = await import('../server/db');
+const { pool, initDb, queryWithTenant, queryWithProgram, checkDatabaseConnection, listTenantMembers, lockTenantMembers, removeTenantMember, saveTenantMember, updateTenantMemberProfile, upsertTenantMember } = await import('../server/db');
+const { canChangeMemberRole, canManageRole } = await import('../src/utils/roles');
 const { lockProgramAnswers, ObjectivesNotMetError, writeMetControl, writeObjective, writeObjectivesBulk } = await import('../server/controlObjectives');
 const { cmmcNumberOf, guideObjectives } = await import('../src/data/cmmcGuide/guide');
 const { writeControlAssessment, readControlAssessments, listControlAssessmentEvents, checkExpectedUpdatedAt, notesDigest } = await import('../server/controlAssessments');
@@ -265,8 +268,81 @@ try {
     check((await listTenantMembers(TENANT)).filter((m) => m.role === 'TENANT_OWNER').length === 1, `one Tenant Owner is left (${change})`);
   }
 
+  // ---- Phases 6 and 7: the caller's role is read again under the member lock (#445) ----
+  const seatOwners = async (...userIds: string[]) => {
+    await queryWithTenant(TENANT, 'DELETE FROM tenant_users WHERE tenant_id = $1', [TENANT]);
+    for (const userId of userIds) await upsertTenantMember(TENANT, owner(userId));
+  };
+  const holdMemberLock = async (c: PoolClient) => {
+    await c.query('BEGIN');
+    await c.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', TENANT]);
+    await lockTenantMembers(c, TENANT);
+  };
+  const demoteA = (c: PoolClient) => c.query("UPDATE tenant_users SET role = 'VIEWER' WHERE tenant_id = $1 AND user_id = $2", [TENANT, 'owner_a']);
+  const memberC = async () => (await listTenantMembers(TENANT)).find((m) => m.userId === 'owner_c');
+  const callerA = { userId: 'owner_a', role: 'TENANT_OWNER' as const, fromMembership: true };
+
+  console.log('\nPhase 6: a member change waits and then judges the caller on their committed role');
+  for (const change of ['demote', 'remove'] as const) {
+    await seatOwners('owner_a', 'owner_b', 'owner_c');
+    await holdMemberLock(cA);
+    if (change === 'demote') await demoteA(cA);
+    else await cA.query('DELETE FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [TENANT, 'owner_a']);
+    let done = false;
+    const bSave = saveTenantMember(TENANT, { ...owner('owner_c'), role: 'VIEWER' }, (current, callerRole) => canChangeMemberRole(callerRole, current, 'VIEWER'), callerA).finally(() => {
+      done = true;
+    });
+    bSave.catch(() => undefined);
+    check(await waitsOnAdvisoryLock(), `B (caller ${change}d) waits for the member lock`);
+    check(!done, `B (caller ${change}d) has not decided yet`);
+    await cA.query('COMMIT');
+    const saved = await bSave;
+    if (change === 'demote') check(!saved.ok && saved.reason === 'forbidden' && saved.callerRole === 'VIEWER', 'B is forbidden as the Viewer the caller now is');
+    else check(!saved.ok && saved.reason === 'caller_not_member', 'B is refused: the caller is no longer a member');
+    check((await memberC())?.role === 'TENANT_OWNER', `the target is still a Tenant Owner (caller ${change}d)`);
+  }
+
+  console.log('\nPhase 7: a profile change waits and then judges the caller on their committed role');
+  await seatOwners('owner_a', 'owner_b', 'owner_c');
+  await holdMemberLock(cA);
+  await demoteA(cA);
+  let profileDone = false;
+  const bProfile = updateTenantMemberProfile(TENANT, 'owner_c', { affiliation: 'ESP' }, 'owner_a', {
+    caller: callerA,
+    allowed: (target, callerRole) => canManageRole(callerRole, target),
+  }).finally(() => {
+    profileDone = true;
+  });
+  bProfile.catch(() => undefined);
+  check(await waitsOnAdvisoryLock(), 'B waits for the member lock');
+  check(!profileDone, 'B has not decided yet');
+  await cA.query('COMMIT');
+  const profile = await bProfile;
+  check(!!profile && 'refused' in profile && profile.callerRole === 'VIEWER', 'B is refused on the role the caller now holds');
+  check((await memberC())?.profile.affiliation === null, 'the affiliation is unchanged');
+
+  // ---- Phase 8: an owner account disabled while a change waits does not count (#444) ----
+  console.log('\nPhase 8: the account state is read after the member lock');
+  const [accountA, accountB] = [`${TENANT}_a`, `${TENANT}_b`];
+  for (const id of [accountA, accountB]) {
+    await pool.query("INSERT INTO local_users (id, email, name, password_hash) VALUES ($1, $2, 'serial_proof', 'x')", [id, `${id}@example.invalid`]);
+  }
+  await seatOwners(accountA, accountB);
+  await holdMemberLock(cA);
+  let lastDone = false;
+  const bLast = saveTenantMember(TENANT, { ...owner(accountA), role: 'VIEWER' }, () => true).finally(() => {
+    lastDone = true;
+  });
+  bLast.catch(() => undefined);
+  check(await waitsOnAdvisoryLock(), 'B waits for the member lock');
+  check(!lastDone, 'B has not decided yet');
+  await pool.query("UPDATE local_users SET disabled = TRUE, disabled_reason = 'admin' WHERE id = $1", [accountB]);
+  await cA.query('COMMIT');
+  const lastResult = await bLast;
+  check(!lastResult.ok && lastResult.reason === 'last_owner', 'B is refused with last_owner: the other Owner was disabled during the wait');
+
   if (failures === 0) {
-    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks.`);
+    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks, and a member change reads the caller's role and the owner accounts after that wait.`);
   }
 } catch (err) {
   const e = err as { name?: string; code?: string };
@@ -288,6 +364,7 @@ try {
     await queryWithTenant(TENANT, 'DELETE FROM programs WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM tenants WHERE id = $1', [TENANT]).catch(() => undefined);
   }
+  await pool.query('DELETE FROM local_users WHERE id = ANY($1::text[])', [[`${TENANT}_a`, `${TENANT}_b`]]).catch(() => undefined);
   await pool.end().catch(() => undefined);
 }
 

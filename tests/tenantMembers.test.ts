@@ -1,8 +1,12 @@
 import './testEnv';
 import { readFileSync } from 'node:fs';
 import { server } from '../server/index';
-import { __failMembershipReadsForTests, listTenantMembers, removeTenantMember, saveTenantMember } from '../server/db';
+import { __failMembershipReadsForTests, __setMembershipClockForTests, listTenantMembers, queryWithTenant, removeTenantMember, saveTenantMember, upsertTenantMember } from '../server/db';
+import { __setLocalUserTimesForTests, createLocalUser, setLocalUserDisabled } from '../server/auth/localUsers';
+import { NOT_A_MEMBER } from '../server/middleware/authMiddleware';
+import { addPlatformAdmin } from '../server/platformSetup';
 import type { TenantRole } from '../src/types/tenant';
+import { canChangeMemberRole } from '../src/utils/roles';
 import { firstProgram } from './programFixture';
 
 /**
@@ -14,6 +18,7 @@ const BASE = 'http://127.0.0.1:8080/api/v1';
 const T_A = 'tenant_members_a';
 const T_B = 'tenant_members_b';
 const T_C = 'tenant_members_c';
+const T_D = 'tenant_members_d';
 
 let passed = 0;
 let total = 0;
@@ -192,6 +197,125 @@ async function run() {
   await twoOwners();
   const o3 = await Promise.all([demote('u_o1'), remove('u_o2')]);
   assert(oneRefused(o3) && (await ownersLeft()) === 1, 'O3 a demote and a remove at once: one is done, the other is last_owner, and one Owner is left', o3);
+
+  console.log('\n--- Only an Owner who can sign in counts (#444) ---');
+  const account = async (name: string) => (await createLocalUser({ email: `${name}@example.mil`, name, password: 'correct horse battery staple' })).id;
+  /** Leaves exactly these members in tenant D. */
+  const seat = async (...members: [string, TenantRole][]) => {
+    for (const m of await listTenantMembers(T_D)) await queryWithTenant(T_D, 'DELETE FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [T_D, m.userId]);
+    for (const [id, role] of members) await upsertTenantMember(T_D, person(id, role));
+  };
+  const roleIn = async (id: string) => (await listTenantMembers(T_D)).find((m) => m.userId === id)?.role;
+  const demoteD = (id: string) => saveTenantMember(T_D, person(id, 'VIEWER'), () => true);
+  const removeD = (id: string) => removeTenantMember(T_D, id, () => true);
+  const lastOwner = (r: { ok: boolean; reason?: string }) => !r.ok && r.reason === 'last_owner';
+
+  const a = await account('working444');
+  const b = await account('disabled444');
+  await setLocalUserDisabled(b, true);
+  await seat([a, 'TENANT_OWNER'], [b, 'TENANT_OWNER']);
+  const o8 = [await demoteD(a), await removeD(a)];
+  assert(o8.every(lastOwner) && (await roleIn(a)) === 'TENANT_OWNER', 'O8 with the other Owner disabled, the working one is neither demoted nor removed (last_owner)', o8);
+  const o9 = await removeD(b);
+  assert(o9.ok && (await roleIn(a)) === 'TENANT_OWNER', 'O9 the disabled Owner can be removed while a working Owner stays', o9);
+
+  const stale = await account('dormant444');
+  const longAgo = new Date(Date.now() - 100 * 86_400_000);
+  __setLocalUserTimesForTests(stale, { lastLoginAt: longAgo, createdAt: longAgo, dormancyResetAt: longAgo });
+  await seat([a, 'TENANT_OWNER'], [stale, 'TENANT_OWNER']);
+  const o10 = await demoteD(a);
+  assert(lastOwner(o10), 'O10 an Owner past the dormancy period, not yet disabled by the sweep, does not count', o10);
+  const savedDays = process.env.ACCOUNT_DORMANT_DAYS;
+  process.env.ACCOUNT_DORMANT_DAYS = '0';
+  try {
+    const o11 = await demoteD(a);
+    assert(o11.ok, 'O11 with ACCOUNT_DORMANT_DAYS=0 the same idle Owner counts', o11);
+  } finally {
+    if (savedDays === undefined) delete process.env.ACCOUNT_DORMANT_DAYS;
+    else process.env.ACCOUNT_DORMANT_DAYS = savedDays;
+  }
+
+  await seat([a, 'TENANT_OWNER'], [await account('newowner444'), 'TENANT_OWNER']);
+  const o12 = await demoteD(a);
+  assert(o12.ok, 'O12 a new account that never signed in counts', o12);
+  await seat([a, 'TENANT_OWNER'], ['u_no_account', 'TENANT_OWNER']);
+  const o13 = await demoteD(a);
+  assert(o13.ok, 'O13 an Owner with no local account counts', o13);
+
+  const mspD = caller('u_msp_d', 'MSP_ADMIN', T_D);
+  await seat([a, 'TENANT_OWNER'], [b, 'TENANT_OWNER']);
+  const o14 = [await call('POST', `/tenants/${T_D}/members`, mspD, T_D, person(a, 'VIEWER')), await call('DELETE', `/tenants/${T_D}/members/${a}`, mspD, T_D)];
+  assert(
+    o14.every((r) => r.status === 409) &&
+      JSON.stringify(o14[0].body) === JSON.stringify({ error: 'The last Tenant Owner cannot be demoted. Promote another member first.', code: 'last_owner' }) &&
+      JSON.stringify(o14[1].body) === JSON.stringify({ error: 'The last Tenant Owner cannot be removed. Promote another member first.', code: 'last_owner' }),
+    'O14 the same over HTTP: 409 last_owner for the demote and the remove',
+    o14
+  );
+
+  console.log('\n--- The caller is judged on the role they hold at the write (#445) ---');
+  const threeOwners: [string, TenantRole][] = [['u_d1', 'TENANT_OWNER'], ['u_d2', 'TENANT_OWNER'], ['u_d3', 'TENANT_OWNER']];
+  const byFirst = () =>
+    saveTenantMember(T_D, person('u_d3', 'VIEWER'), (current, role) => canChangeMemberRole(role, current, 'VIEWER'), { userId: 'u_d1', role: 'TENANT_OWNER', fromMembership: true });
+  await seat(...threeOwners);
+  const o15 = await Promise.all([demoteD('u_d1'), byFirst()]);
+  assert(o15[0].ok && !o15[1].ok && o15[1].reason === 'forbidden' && o15[1].callerRole === 'VIEWER' && (await roleIn('u_d3')) === 'TENANT_OWNER', 'O15 a caller demoted by the change ahead of theirs is refused on their new role', o15);
+  await seat(...threeOwners);
+  const o16 = await Promise.all([removeD('u_d1'), byFirst()]);
+  assert(o16[0].ok && !o16[1].ok && o16[1].reason === 'caller_not_member' && (await roleIn('u_d3')) === 'TENANT_OWNER', 'O16 a caller removed by the change ahead of theirs is refused (caller_not_member)', o16);
+
+  // A token with no claim for tenant D: the caller's role there comes from their row.
+  const first = jwt({ sub: 'u_d1', roles: { tenant_elsewhere: 'VIEWER' } });
+  /** Runs `change` after the request has read the caller's membership and before it writes: the clock is read just before that row is. */
+  async function midFlight<R>(change: () => Promise<unknown>, request: () => Promise<R>): Promise<R> {
+    let armed = true;
+    __setMembershipClockForTests(() => {
+      if (armed) {
+        armed = false;
+        queueMicrotask(() => void change());
+      }
+      return Date.now();
+    });
+    try {
+      return await request();
+    } finally {
+      __setMembershipClockForTests(null);
+    }
+  }
+  const makeFirst = (role: TenantRole) => () => upsertTenantMember(T_D, person('u_d1', role));
+  const post = () => call('POST', `/tenants/${T_D}/members`, first, T_D, person('u_d3', 'VIEWER'));
+  const del = () => call('DELETE', `/tenants/${T_D}/members/u_d3`, first, T_D);
+  const patch = (id: string, body: Record<string, unknown>) => () => call('PATCH', `/tenants/${T_D}/members/${id}`, first, T_D, body);
+
+  for (const [name, request] of [['POST', post], ['DELETE', del]] as const) {
+    await seat(...threeOwners);
+    const r = await midFlight(makeFirst('VIEWER'), request);
+    assert(r.status === 403 && r.body?.code === 'role_not_grantable' && r.body?.role === 'VIEWER' && (await roleIn('u_d3')) === 'TENANT_OWNER', `O17 ${name} by an Owner demoted to Viewer mid-request -> 403 role_not_grantable`, r);
+  }
+  for (const [name, request] of [['POST', post], ['DELETE', del], ['PATCH', patch('u_d3', { affiliation: 'ESP' })]] as const) {
+    await seat(...threeOwners);
+    const before = JSON.stringify((await listTenantMembers(T_D)).find((m) => m.userId === 'u_d3'));
+    const r = await midFlight(() => removeD('u_d1'), request);
+    const after = JSON.stringify((await listTenantMembers(T_D)).find((m) => m.userId === 'u_d3'));
+    assert(r.status === 403 && JSON.stringify(r.body) === JSON.stringify(NOT_A_MEMBER) && after === before && (await roleIn('u_d1')) === undefined, `O18 ${name} by an Owner removed mid-request -> 403, nothing changed`, r);
+  }
+
+  const profileOf = async (id: string) => (await listTenantMembers(T_D)).find((m) => m.userId === id)?.profile;
+  await seat(...threeOwners, ['u_d4', 'ASSESSOR']);
+  const o19 = await midFlight(makeFirst('TENANT_ADMIN'), patch('u_d4', { usPerson: 'OTHER' }));
+  assert(o19.status === 403 && o19.body?.code === 'owner_required' && (await profileOf('u_d4'))?.usPerson === null, 'O19 an Owner lowered to Admin mid-request cannot set the US person flag (403 owner_required)', o19);
+  await seat(...threeOwners, ['u_d4', 'ASSESSOR']);
+  const o20 = await midFlight(makeFirst('VIEWER'), patch('u_d4', { affiliation: 'ESP' }));
+  assert(o20.status === 403 && o20.body?.code === 'role_not_grantable' && (await profileOf('u_d4'))?.affiliation === null, 'O20 an Owner lowered to Viewer mid-request cannot change a profile (403 role_not_grantable)', o20);
+
+  await seat(['u_d1', 'TENANT_OWNER'], ['u_d2', 'TENANT_OWNER']);
+  const o21 = await call('POST', `/tenants/${T_D}/members`, mspD, T_D, person('u_d2', 'VIEWER'));
+  assert(o21.status === 200, 'O21 an MSP Admin by token claim, with no row, demotes one of two Owners', o21);
+
+  await addPlatformAdmin({ userId: 'u_platform', email: 'platform@example.mil' });
+  await seat(...threeOwners);
+  const o22 = await call('DELETE', `/tenants/${T_D}/members/u_d3`, jwt({ sub: 'u_platform', email: 'platform@example.mil', roles: { tenant_elsewhere: 'VIEWER' } }), T_D);
+  assert(o22.status === 403 && JSON.stringify(o22.body) === JSON.stringify(NOT_A_MEMBER) && (await roleIn('u_d3')) === 'TENANT_OWNER','O22 a platform administrator with no claim and no row cannot remove a member (403)', o22);
 
   console.log('\n--- A membership that cannot be read is never "not a member" (#439) ---');
   const membersOfA = async () => JSON.stringify(await listTenantMembers(T_A));
