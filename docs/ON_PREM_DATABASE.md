@@ -744,11 +744,21 @@ What makes an upgrade safe is the release routine around it:
 
    ```bash
    docker stop singularity-app
-   docker exec -i singularity-db pg_restore -U postgres -d cmmc_compliance_db --clean --if-exists < /backups/db-<date>.dump
+   docker exec singularity-db dropdb -U postgres --force cmmc_compliance_db
+   docker exec singularity-db createdb -U postgres cmmc_compliance_db
+   docker exec singularity-db psql -U postgres -d cmmc_compliance_db -c 'REVOKE ALL ON DATABASE cmmc_compliance_db FROM PUBLIC' -c 'GRANT CONNECT ON DATABASE cmmc_compliance_db TO grc_app'
+   docker exec -i singularity-db pg_restore -U postgres -d cmmc_compliance_db --exit-on-error < /backups/db-<date>.dump; echo "exit=$?"
    tar -C "$EVIDENCE_DIR" -xzf /backups/evidence-<date>.tar.gz
    sudo chown -R 1000:1000 "$EVIDENCE_DIR"
    docker start singularity-app
    ```
+
+   The restore goes into an **empty** database, and it must print `exit=0` and no error. Do not restore over the upgraded
+   database with `--clean`: the tables a newer release added point at older ones, so those cannot be dropped, `pg_restore`
+   carries on past the errors, and the result mixes rows and tables of both releases (issue #447). `dropdb` deletes
+   everything recorded since the dump, which is what a rollback means, so check first that the dump file is the one you
+   want and is not empty. The dump does not carry the two database-level permissions, which is why they are repeated
+   here; use your own names if `POSTGRES_DB` or the application role differ from the defaults.
 
    **A rollback is this restore plus the previous `IMAGE_TAG`**, not the previous release alone: an older release
    re-creates narrower check constraints at startup, and rows written by the newer release can make that fail, so the old
@@ -787,9 +797,30 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 REVOKE ALL ON DATABASE cmmc_compliance_db FROM PUBLIC;
 GRANT CONNECT ON DATABASE cmmc_compliance_db TO grc_app;
 GRANT USAGE, CREATE ON SCHEMA public TO grc_app;
--- tables created earlier by the admin user must be owned by (or granted to) the app role:
-REASSIGN OWNED BY postgres TO grc_app;   -- run while connected to the application database
+-- tables, sequences and functions created earlier by the admin user must be owned by the app role. PostgreSQL refuses
+-- REASSIGN OWNED for the built-in postgres role, so change them one by one (functions of the extensions stay as they are):
+DO $$
+DECLARE q text;
+BEGIN
+  FOR q IN
+    SELECT format('ALTER TABLE public.%I OWNER TO grc_app', c.relname)
+      FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND pg_get_userbyid(c.relowner) = 'postgres'
+    UNION ALL
+    SELECT format('ALTER SEQUENCE public.%I OWNER TO grc_app', c.relname)
+      FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S' AND pg_get_userbyid(c.relowner) = 'postgres'
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i'))
+    UNION ALL
+    SELECT format('ALTER FUNCTION %s OWNER TO grc_app', p.oid::regprocedure)
+      FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND pg_get_userbyid(p.proowner) = 'postgres'
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+  LOOP
+    EXECUTE q;
+  END LOOP;
+END $$;
 ```
+
+Replace `postgres` in the three conditions if your admin user has another name, and run it while connected to the
+application database.
 
 Then point `DB_USER` / `DB_PASS` at the new role and verify:
 
