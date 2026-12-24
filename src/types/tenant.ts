@@ -38,6 +38,8 @@ export interface Tenant {
   serverBacked?: boolean;
   /** ISO time the client set once this tenant's browser-held boundary text and stack profile are on the server; the registry cache then drops them (#84). */
   browserFieldsMigratedAt?: string;
+  /** Browser-only organizations in the stored registry only: the account that signed out, and its role. Hidden until that account signs in again (#435). */
+  parkedFor?: { userId: string; role?: TenantRole };
 }
 
 export interface User {

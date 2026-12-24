@@ -58,7 +58,7 @@ import {
 } from '../data/teamSync';
 import { findControlDefinition, getFrameworkControls } from '../data/frameworks';
 import { migrateCachedObjectives } from '../data/cmmcGuide/migration';
-import { removeDroppedOrganizations, removeOrganizationCache } from '../services/organizationCache';
+import { parkBrowserOnlyOrganizations, parkedOrganizationsOf, removeDroppedOrganizations, removeOrganizationCache, withParkedOrganizations } from '../services/organizationCache';
 import { tabOwnsStoredSession } from '../services/tabSession';
 import { isTabLocked, waitForUnlock } from '../services/idleLock';
 import { MAX_OBJECTIVE_BULK, MAX_OBJECTIVE_IMPORT, type LoweredControl, type ObjectiveImportResult, type ObjectiveInput, type ObjectiveRecord } from '../types/controlObjectives';
@@ -480,6 +480,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const parsed = JSON.parse(savedLive) as Tenant[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           const clean = parsed
+            .filter(t => !t?.parkedFor) // parked at a sign-out: hidden until that account signs in again (#435)
             .map(t => ({
               ...t,
               primaryFramework: t.primaryFramework || 'CMMC_L1',
@@ -569,7 +570,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Sync storage
   useEffect(() => {
     if (!tabOwnsStoredSession()) return; // another tab owns the browser's session now (#32)
-    localStorage.setItem(LIVE_TENANTS_STORAGE_KEY, JSON.stringify(stripTenantRegistryForCache(deduplicateTenants(liveTenants))));
+    localStorage.setItem(LIVE_TENANTS_STORAGE_KEY, JSON.stringify(withParkedOrganizations(localStorage, stripTenantRegistryForCache(deduplicateTenants(liveTenants)))));
   }, [liveTenants]);
 
   useEffect(() => {
@@ -694,7 +695,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         // #430: only a complete answer, for a session that is still this tab's, may remove another copy. The evidence removal
         // is not awaited, so a slow IndexedDB cannot hold up the sync
         const isCurrent = () => isCurrentResponse(epoch, teamEpoch.current) && isCurrentResponse(seq, syncSeq.current) && tabOwnsStoredSession();
-        if (listed.listing && isCurrent()) void removeDroppedOrganizations(localStorage, listed.listing, cachedTenants, clearOrganizationEvidence, isCurrent);
+        if (listed.listing && isCurrent()) void removeDroppedOrganizations(localStorage, listed.listing, withParkedOrganizations(localStorage, cachedTenants), clearOrganizationEvidence, isCurrent);
         // #84: a stack profile only this browser holds is sent to the server once (write roles: Tenant Owner, Admin and MSP Admin; the server keeps the first one
         // until somebody edits it). Nothing is awaited: the sync result does not depend on it, and a failure retries on the next load.
         for (const s of server) {
@@ -1953,6 +1954,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
    * Sign-out: the tenant list, roles, team and programs in this browser belong to the person who just left. Per-tenant
    * assessment caches and the audit ledger stay (offline caches, keyed by tenant and program), and so does the ids-only
    * record of server organizations (#430), which a later sync uses to remove what the server no longer lists.
+   * Browser-only organizations have no other copy: they stay in the registry, parked for this account and its role (#435).
    */
   const resetForSignOut = useCallback(() => {
     syncInFlight.current = null;
@@ -1976,7 +1978,9 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // The shared browser cache belongs to whoever owns the stored session: a tab that lost it clears only its own memory (#32)
     if (tabOwnsStoredSession()) {
       try {
-        [LIVE_TENANTS_STORAGE_KEY, LIVE_ACTIVE_TENANT_ID_KEY, CURRENT_USER_KEY, TEAM_MEMBERS_STORAGE_KEY].forEach(k => localStorage.removeItem(k));
+        // The refs still hold the person who is leaving: no render has run since the resets above
+        parkBrowserOnlyOrganizations(localStorage, liveTenantsRef.current, currentUserRef.current);
+        [LIVE_ACTIVE_TENANT_ID_KEY, CURRENT_USER_KEY, TEAM_MEMBERS_STORAGE_KEY].forEach(k => localStorage.removeItem(k));
         const programPrefix = activeProgramStorageKey('');
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const k = localStorage.key(i);
@@ -2019,19 +2023,27 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
    * Synchronize authenticated user with Tenant state
    */
   const syncAuthUser = useCallback((user: User, preferredTenantId?: string, options: { skipServerSync?: boolean } = {}) => {
-    setCurrentUser(user);
+    const restored = parkedOrganizationsOf(localStorage, user.id);
+    setCurrentUser(restored.tenants.length > 0 ? { ...user, roles: { ...user.roles, ...restored.roles } } : user);
     if (preferredTenantId && liveTenants.some(t => t.id === preferredTenantId)) {
       setLiveActiveTenantId(preferredTenantId);
     } else {
       const matched = Object.keys(user.roles || {}).find(id => liveTenants.some(t => t.id === id));
       if (matched) setLiveActiveTenantId(matched);
     }
+    // What this account's sign-out parked comes back in place of the first-run draft (#435)
+    if (restored.tenants.length > 0) {
+      setLiveTenants(prev => [...restored.tenants, ...prev.filter(t => t.id !== DEFAULT_BLANK_TENANT.id && !restored.tenants.some(r => r.id === t.id))]);
+      setIsOnboardingModalOpen(false);
+    }
+    // The draft is gone then, so nothing may be asked of the server for its id
+    const target = preferredTenantId === DEFAULT_BLANK_TENANT.id ? restored.tenants[0]?.id ?? preferredTenantId : preferredTenantId;
 
     // Reconcile tenants and roles with the server, then load live data for the active tenant
     if (!options.skipServerSync && (user.idToken || ApiClient.getSessionRef())) {
       void syncTenantsFromServer(user.idToken || undefined)
-        .then(() => refreshPrograms(preferredTenantId))
-        .then(() => refreshLiveData(preferredTenantId));
+        .then(() => refreshPrograms(target))
+        .then(() => refreshLiveData(target));
     }
   }, [liveTenants, refreshLiveData, refreshPrograms, syncTenantsFromServer]);
 
