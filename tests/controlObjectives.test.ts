@@ -1,7 +1,9 @@
 import './testEnv';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { server } from '../server/index';
-import { __objectiveCatalogRevForTests, __seedLegacyObjectivesForTests, latestHumanEventAt, listCatalogUpdateObjectiveEvents, readObjectives, type CatalogUpdateObjectiveEvent } from '../server/controlObjectives';
+import type { ProgramScope } from '../server/db';
+import { __objectiveCatalogRevForTests, __seedLegacyObjectivesForTests, latestHumanEventAt, listCatalogUpdateObjectiveEvents, ObjectivesNotMetError, readObjectives, writeMetControl, writeObjective, type CatalogUpdateObjectiveEvent } from '../server/controlObjectives';
 import { listCatalogUpdateControlEvents, writeControlAssessment } from '../server/controlAssessments';
 import { cmmcNumberOf, guideObjectives } from '../src/data/cmmcGuide/guide';
 import { buildCatalogUpdateChanges, CATALOG_UPDATE_ACTOR } from '../server/objectiveCatalogMigration';
@@ -504,6 +506,45 @@ async function run() {
 
   const nistPutNotMet = await put(NIST, 'AC-2[a01]', { controlId: 'AC-2', status: 'NOT_MET' });
   assert(nistPutNotMet.status === 200 && (nistPutNotMet.body?.controls ?? []).length === 0 && (await controlOf(NIST, 'AC-2'))?.status === 'MET', 'R12 a NIST SP 800-53 control stays Met when its objective is lowered', nistPutNotMet.body);
+
+  console.log('\n--- 20: a Met decision and an objective write never overlap (#438) ---');
+  const person438 = { source: 'human' as const, actor: 'u_ob_admin', userId: 'u_ob_admin' };
+  const lowerFirst = (scope: ProgramScope) => writeObjective(scope, { objectiveId: rIds[0], controlId: R_CTRL, status: 'NOT_MET' }, person438, { framework: 'CMMC_L2' });
+  const asMet = () => ({ status: 'MET', notes: null, role: null, updatedBy: 'u_ob_admin' });
+  // every objective Met and no control row yet: there is nothing a row lock could hold
+  const ready = async (name: string) => {
+    const scope: ProgramScope = { tenantId: T, programId: (await newProgram(T, name)).id };
+    await setAll(scope.programId, 'MET');
+    return scope;
+  };
+
+  const L1 = await ready('Obj Lock 1');
+  const l1Lower = lowerFirst(L1);
+  const l1Met = await writeMetControl(L1, R_CTRL, 'CMMC_L2', asMet, person438).then(() => null, (err: unknown) => err);
+  await l1Lower;
+  assert(l1Met instanceof ObjectivesNotMetError && (await controlOf(L1.programId, R_CTRL))?.status !== 'MET', 'L1 a Met write that starts after an objective write sees it: refused, and the control is not Met');
+
+  const L2 = await ready('Obj Lock 2');
+  const l2Met = writeMetControl(L2, R_CTRL, 'CMMC_L2', asMet, person438);
+  const l2Lower = lowerFirst(L2);
+  const [l2Row, l2Written] = await Promise.all([l2Met, l2Lower]);
+  assert(
+    l2Row?.status === 'MET' && l2Written.controls.length === 1 && (await controlOf(L2.programId, R_CTRL))?.status === wantLowered && (await rollupEvents(L2.programId)).length === 1,
+    'L2 an objective write that starts after a Met write lowers the control it wrote: one rollup event',
+    [l2Row?.status, l2Written.controls]
+  );
+
+  const L3 = await ready('Obj Lock 3');
+  let l3Lower: ReturnType<typeof lowerFirst> | undefined;
+  await writeMetControl(L3, R_CTRL, 'CMMC_L2', () => {
+    l3Lower = lowerFirst(L3);
+    return asMet();
+  }, person438);
+  const l3Written = await l3Lower;
+  assert(l3Written?.controls.length === 1 && (await controlOf(L3.programId, R_CTRL))?.status === wantLowered, 'L3 an objective write made between the Met check and the control write waits, then lowers the control', l3Written?.controls);
+
+  const controlsRoute = readFileSync(new URL('../server/routes/controls.ts', import.meta.url), 'utf8');
+  assert(controlsRoute.includes('writeMetControl(') && !controlsRoute.includes('readObjectives('), 'L4 the control PUT decides a Met through writeMetControl, never from a separate read of the objectives');
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);

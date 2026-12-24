@@ -8,8 +8,11 @@ import {
   parseExpectedUpdatedAt,
   StaleWriteError,
   writeControlAssessment,
+  type ControlAssessment,
+  type ControlAssessmentPatch,
+  type ControlChangeActor,
 } from '../controlAssessments';
-import { readObjectives } from '../controlObjectives';
+import { ObjectivesNotMetError, writeMetControl } from '../controlObjectives';
 import { ensureObjectiveCatalogCurrent } from '../objectiveCatalogMigration';
 import { ensureControlInFrameworkPolicy, ensureFrameworkEnabled } from '../middleware/frameworkGuard';
 import { requireWriteRole } from '../middleware/roleGuard';
@@ -28,7 +31,7 @@ import {
 } from '../../src/data/frameworks';
 import { programFrameworkControls, scopingToOverlays } from '../../src/data/programScope';
 import { errorMessage } from '../../src/utils/errors';
-import { checkControlStatusWrite, metRefusalMessage } from '../../src/data/cmmcGuide/controlStatusGuard';
+import { metRefusalMessage } from '../../src/data/cmmcGuide/controlStatusGuard';
 
 const router = Router();
 
@@ -366,33 +369,27 @@ router.put('/:controlId', async (req: Request, res: Response): Promise<void> => 
   if (!(await ensureControlInFrameworkPolicy(req, res, String(controlId)))) return;
 
   try {
+    const compose = (current: ControlAssessment | null): ControlAssessmentPatch => {
+      // checked on the row read FOR UPDATE, so no other write can land between the check and the upsert
+      if (exp.value !== undefined) checkExpectedUpdatedAt(current, exp.value);
+      return {
+        status: status || null,
+        notes: implementationNotes ?? null,
+        role: responsibleRole || null,
+        updatedBy: effectiveUser,
+      };
+    };
+    const actor: ControlChangeActor = { source: 'human', actor: req.user?.name || req.user?.email || 'Compliance Assessor', userId: req.user?.uid ?? null };
+
     // #292: a CMMC control is Met only when its stored objectives roll up to Met. The 409 carries counts and a status, never text.
     const frameworkId = req.program?.frameworkId;
+    let written: pg.QueryResultRow | null;
     if (status === 'MET' && (frameworkId === 'CMMC_L1' || frameworkId === 'CMMC_L2')) {
       await ensureObjectiveCatalogCurrent(scopeOf(req), frameworkId, req.program);
-      const stored = await readObjectives(scopeOf(req), String(controlId));
-      const decision = checkControlStatusWrite(String(controlId), 'MET', Object.fromEntries(stored.map((o) => [o.objectiveId, o.status])), frameworkId);
-      if (!decision.allowed) {
-        res.status(409).json({ error: metRefusalMessage(decision), code: 'objectives_not_met', total: decision.total, open: decision.open, rolledUp: decision.rolledUp });
-        return;
-      }
+      written = await writeMetControl(scopeOf(req), String(controlId), frameworkId, compose, actor);
+    } else {
+      written = await writeControlAssessment(scopeOf(req), String(controlId), compose, actor);
     }
-
-    const written = await writeControlAssessment(
-      scopeOf(req),
-      String(controlId),
-      (current) => {
-        // checked on the row read FOR UPDATE, so no other write can land between the check and the upsert
-        if (exp.value !== undefined) checkExpectedUpdatedAt(current, exp.value);
-        return {
-          status: status || null,
-          notes: implementationNotes ?? null,
-          role: responsibleRole || null,
-          updatedBy: effectiveUser,
-        };
-      },
-      { source: 'human', actor: req.user?.name || req.user?.email || 'Compliance Assessor', userId: req.user?.uid ?? null }
-    );
 
     if (!written) {
       res.status(404).json({ error: `Control ${controlId} not found or RLS restricted` });
@@ -405,6 +402,11 @@ router.put('/:controlId', async (req: Request, res: Response): Promise<void> => 
       control: updated,
     });
   } catch (err: unknown) {
+    if (err instanceof ObjectivesNotMetError) {
+      const d = err.decision;
+      res.status(409).json({ error: metRefusalMessage(d), code: 'objectives_not_met', total: d.total, open: d.open, rolledUp: d.rolledUp });
+      return;
+    }
     if (err instanceof StaleWriteError) {
       res.status(409).json({ error: 'This control was saved by someone else after you loaded it.', code: 'stale_write', current: err.current });
       return;
