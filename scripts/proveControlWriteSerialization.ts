@@ -12,6 +12,8 @@
  *
  * Phase 1: writer A holds the row lock inside its transaction, writer B starts and must block before reading the row; after A
  * commits B sees A's notes. Phase 2: the same race with an expectedUpdatedAt (issue #70): B must be refused as a stale write.
+ * Phases 3 and 4 (issue #438): a Met write and an objective write, in both orders, serialize on the program's advisory lock. Phase 5
+ * (issue #439): a second member change waits on the tenant's advisory lock and cannot remove the last Tenant Owner.
  * Uses one scratch tenant ("serial_proof_...") and removes it afterwards. Prints only ids, counts, milliseconds and SQLSTATE
  * codes, never notes text. Exit code 0 = all checks passed.
  */
@@ -24,7 +26,9 @@ export {};
 process.env.NODE_ENV = 'production'; // never fall back to the in-memory store: this script must hit the real DB
 
 const { randomBytes } = await import('crypto');
-const { pool, initDb, queryWithTenant, queryWithProgram, checkDatabaseConnection } = await import('../server/db');
+const { pool, initDb, queryWithTenant, queryWithProgram, checkDatabaseConnection, listTenantMembers, lockTenantMembers, removeTenantMember, saveTenantMember, upsertTenantMember } = await import('../server/db');
+const { lockProgramAnswers, ObjectivesNotMetError, writeMetControl, writeObjective, writeObjectivesBulk } = await import('../server/controlObjectives');
+const { cmmcNumberOf, guideObjectives } = await import('../src/data/cmmcGuide/guide');
 const { writeControlAssessment, readControlAssessments, listControlAssessmentEvents, checkExpectedUpdatedAt, notesDigest } = await import('../server/controlAssessments');
 const { createProgram, listPrograms } = await import('../server/programs');
 type ControlAssessment = import('../server/controlAssessments').ControlAssessment;
@@ -38,6 +42,9 @@ function check(ok: boolean, message: string, detail?: string) {
 
 const TENANT = 'serial_proof_' + randomBytes(3).toString('hex');
 const CONTROL = 'AC.L1-3.1.1';
+// never written before their phase, so there is no control row a row lock could hold
+const CONTROL_MET_SECOND = 'AC.L1-3.1.2';
+const CONTROL_MET_FIRST = 'AC.L1-3.1.20';
 const who = (name: string) => ({ source: 'human' as const, actor: `serial-proof-${name}`, userId: null });
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const digest = (s: string) => notesDigest(s).sha256;
@@ -54,6 +61,18 @@ async function waitsOnLock(pid: number): Promise<boolean | null> {
     await sleep(50);
   }
   return sawRow ? false : null;
+}
+
+/** Polls pg_locks (from another connection) until a session of this database waits for an advisory lock: true, or false after 5 s. */
+async function waitsOnAdvisoryLock(): Promise<boolean> {
+  for (let waited = 0; waited <= 5000; waited += 50) {
+    const res = await pool.query(
+      "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    );
+    if (res.rows[0].n > 0) return true;
+    await sleep(50);
+  }
+  return false;
 }
 
 /** Reports the pg_stat_activity result of a blocked writer. */
@@ -175,8 +194,79 @@ try {
   const eventsAfter = (await listControlAssessmentEvents(s, CONTROL, 100)).length;
   check(eventsAfter === eventsBefore + 1, 'exactly one new event (A\'s)', `${eventsAfter - eventsBefore} new`);
 
+  // ---- Phase 3: a Met write waits for an objective write, with no control row to lock (#438) ----
+  console.log('\nPhase 3: a Met write waits for an uncommitted objective write and is then refused');
+  const person = { source: 'human' as const, actor: 'serial-proof', userId: null };
+  const asMet = () => ({ status: 'MET', notes: null, role: null, updatedBy: 'serial-proof' });
+  const objectiveIds = (controlId: string) => guideObjectives(cmmcNumberOf(controlId)!, 'CMMC_L1').map((o) => `${controlId}[${o.letter}]`);
+  const allObjectivesMet = (controlId: string) => writeObjectivesBulk(s, objectiveIds(controlId).map((objectiveId) => ({ objectiveId, controlId, status: 'MET' as const })), person);
+  const beginLocked = async (c: PoolClient) => {
+    await c.query('BEGIN');
+    await c.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', s.tenantId]);
+    await c.query('SELECT set_config($1, $2, true)', ['app.current_program_id', s.programId]);
+    await lockProgramAnswers(c, s);
+  };
+  await allObjectivesMet(CONTROL_MET_SECOND);
+  await beginLocked(cA);
+  const lowered = await cA.query('UPDATE control_objectives SET status = $4 WHERE tenant_id = $1 AND program_id = $2 AND objective_id = $3', [s.tenantId, s.programId, objectiveIds(CONTROL_MET_SECOND)[0], 'NOT_MET']);
+  check(lowered.rowCount === 1, 'A has lowered one objective and not committed');
+  let metDone = false;
+  const bMet = writeMetControl(s, CONTROL_MET_SECOND, 'CMMC_L1', asMet, person).then(
+    () => null,
+    (err: unknown) => err
+  ).finally(() => {
+    metDone = true;
+  });
+  check(await waitsOnAdvisoryLock(), 'B waits for the program lock');
+  check(!metDone, 'B has not decided yet');
+  await cA.query('COMMIT');
+  check((await bMet) instanceof ObjectivesNotMetError, 'B is refused: the objectives no longer roll up to Met');
+  check((await readControlAssessments(s)).get(CONTROL_MET_SECOND) === undefined, 'no control row was written');
+
+  // ---- Phase 4: the reverse order: an objective write waits for a Met write and lowers it ----
+  console.log('\nPhase 4: an objective write waits for an uncommitted Met write and then lowers the control');
+  await allObjectivesMet(CONTROL_MET_FIRST);
+  await beginLocked(cA);
+  await writeControlAssessment(s, CONTROL_MET_FIRST, asMet, person, cA);
+  let lowerDone = false;
+  const bLower = writeObjective(s, { objectiveId: objectiveIds(CONTROL_MET_FIRST)[0], controlId: CONTROL_MET_FIRST, status: 'NOT_MET' }, person, { framework: 'CMMC_L1' }).finally(() => {
+    lowerDone = true;
+  });
+  bLower.catch(() => undefined);
+  check(await waitsOnAdvisoryLock(), 'B waits for the program lock');
+  check(!lowerDone, 'B has not written yet');
+  await cA.query('COMMIT');
+  const after = await bLower;
+  const finalControl = (await readControlAssessments(s)).get(CONTROL_MET_FIRST);
+  check(after.controls.length === 1 && after.controls[0].controlId === CONTROL_MET_FIRST && finalControl !== undefined && finalControl.status !== 'MET', 'B lowered the control A wrote as Met');
+
+  // ---- Phase 5: two member changes never remove the last Tenant Owner (#439) ----
+  console.log('\nPhase 5: a second member change waits for the first one and sees its result');
+  const owner = (userId: string) => ({ userId, email: `${userId}@example.invalid`, name: userId, role: 'TENANT_OWNER' as const });
+  for (const change of ['demote', 'remove'] as const) {
+    await upsertTenantMember(TENANT, owner('owner_a'));
+    await upsertTenantMember(TENANT, owner('owner_b'));
+    await cA.query('BEGIN');
+    await cA.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', TENANT]);
+    await lockTenantMembers(cA, TENANT);
+    await cA.query("UPDATE tenant_users SET role = 'VIEWER' WHERE tenant_id = $1 AND user_id = $2", [TENANT, 'owner_a']);
+    let memberDone = false;
+    const bMember: Promise<{ ok: boolean; reason?: string }> = (
+      change === 'demote' ? saveTenantMember(TENANT, { ...owner('owner_b'), role: 'VIEWER' }, () => true) : removeTenantMember(TENANT, 'owner_b', () => true)
+    ).finally(() => {
+      memberDone = true;
+    });
+    bMember.catch(() => undefined);
+    check(await waitsOnAdvisoryLock(), `B (${change}) waits for the member lock`);
+    check(!memberDone, `B (${change}) has not decided yet`);
+    await cA.query('COMMIT');
+    const refused = await bMember;
+    check(!refused.ok && refused.reason === 'last_owner', `B (${change}) is refused with last_owner`);
+    check((await listTenantMembers(TENANT)).filter((m) => m.role === 'TENANT_OWNER').length === 1, `one Tenant Owner is left (${change})`);
+  }
+
   if (failures === 0) {
-    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency.`);
+    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks.`);
   }
 } catch (err) {
   const e = err as { name?: string; code?: string };
@@ -192,6 +282,9 @@ try {
     const s = scope;
     await queryWithProgram(s, 'DELETE FROM control_assessment_events WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithProgram(s, 'DELETE FROM control_assessments WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
+    await queryWithProgram(s, 'DELETE FROM control_objective_events WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
+    await queryWithProgram(s, 'DELETE FROM control_objectives WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
+    await queryWithTenant(TENANT, 'DELETE FROM tenant_users WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM programs WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM tenants WHERE id = $1', [TENANT]).catch(() => undefined);
   }

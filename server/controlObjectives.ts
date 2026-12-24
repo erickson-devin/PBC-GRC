@@ -15,9 +15,17 @@ import {
 } from '../src/types/controlObjectives';
 import { getDbMode, nextStamp, pool, queryWithProgram, type ProgramScope } from './db';
 import { memoryVendorIds } from './inventory/registerStore';
-import { matchesExpected, notesDigest, StaleWriteError, writeControlAssessment, type ControlChangeActor } from './controlAssessments';
+import {
+  matchesExpected,
+  notesDigest,
+  StaleWriteError,
+  writeControlAssessment,
+  type ControlAssessment,
+  type ControlAssessmentPatch,
+  type ControlChangeActor,
+} from './controlAssessments';
 import { CMMC_OBJECTIVE_CATALOG_REV, cmmcNumberOf } from '../src/data/cmmcGuide/guide';
-import { controlStatusAfterObjectiveWrite, GUARDED_FRAMEWORKS } from '../src/data/cmmcGuide/controlStatusGuard';
+import { checkControlStatusWrite, controlStatusAfterObjectiveWrite, GUARDED_FRAMEWORKS, type ControlStatusRefusal } from '../src/data/cmmcGuide/controlStatusGuard';
 
 /**
  * Read and write access to a program's control_objectives rows (800-171A / 800-53A objectives: status, narrative, evidence links), and
@@ -187,7 +195,7 @@ async function lowerMetControls(
   who: ObjectiveActor
 ): Promise<LoweredControl[]> {
   if (!framework || !GUARDED_FRAMEWORKS.includes(framework) || !controlIds.length) return [];
-  const ids = dedupe(controlIds);
+  const ids = dedupe(controlIds).sort(); // control rows are locked in the same order as the VM snapshot locks them
   const statuses = await tx.statusesOf(ids);
   const by: ControlChangeActor = { source: 'objective-rollup', actor: who.actor, userId: who.userId };
   const lowered: LoweredControl[] = [];
@@ -354,6 +362,10 @@ function memoryTransaction<T>(scope: ProgramScope, fn: (tx: Tx) => Promise<T>): 
 
 // ---- PostgreSQL ----
 
+/** Serializes a program's objective writes and Met decisions until the transaction ends. Always taken first. */
+export const lockProgramAnswers = (c: pg.PoolClient, scope: ProgramScope): Promise<pg.QueryResult> =>
+  c.query('SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))', [`control_answers:${scope.tenantId}`, scope.programId]);
+
 const SELECT_ONE = 'SELECT * FROM control_objectives WHERE tenant_id = $1 AND program_id = $2 AND objective_id = $3 FOR UPDATE';
 
 const UPSERT = `
@@ -453,6 +465,7 @@ async function pgTransaction<T>(scope: ProgramScope, fn: (tx: Tx, client: pg.Poo
     await c.query('BEGIN');
     await c.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', scope.tenantId]);
     await c.query('SELECT set_config($1, $2, true)', ['app.current_program_id', scope.programId]);
+    await lockProgramAnswers(c, scope);
     const result = await fn(tx, c);
     await c.query('COMMIT');
     return result;
@@ -543,6 +556,32 @@ export async function writeObjective(
     const { record, changed, statusChanged } = await applyWrite(tx, scope, item, who, opts.expectedUpdatedAt);
     const controls = await lowerMetControls(tx, client, scope, opts.framework, statusChanged ? [item.controlId] : [], who);
     return { record, changed, controls };
+  });
+}
+
+/** A control was to be written as Met while its stored objectives do not roll up to Met. Carries counts and a status only. */
+export class ObjectivesNotMetError extends Error {
+  constructor(readonly decision: ControlStatusRefusal) {
+    super('objectives not met');
+    this.name = 'ObjectivesNotMetError';
+  }
+}
+
+/**
+ * Writes a CMMC control as Met (`compose` as in writeControlAssessment), checking its objectives and writing the control in one transaction, so
+ * no objective write can land between the two. Throws ObjectivesNotMetError, and writes nothing, when they do not roll up to Met.
+ */
+export function writeMetControl(
+  scope: ProgramScope,
+  controlId: string,
+  framework: string,
+  compose: (current: ControlAssessment | null) => ControlAssessmentPatch | null,
+  who: ControlChangeActor
+): Promise<pg.QueryResultRow | null> {
+  return transaction(scope, async (tx, client) => {
+    const decision = checkControlStatusWrite(controlId, 'MET', await tx.statusesOf([controlId]), framework);
+    if (!decision.allowed) throw new ObjectivesNotMetError(decision);
+    return writeControlAssessment(scope, controlId, compose, who, client);
   });
 }
 

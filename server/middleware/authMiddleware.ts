@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { getActiveTenantMembership, getTenantRole, getTenantSuspendedAt } from '../db';
+import { getActiveTenantMembership, getTenantRole, getTenantSuspendedAt, MembershipUnavailableError } from '../db';
 import { isPlatformAdminUser } from '../auth/platformAdmin';
 import { isTenantRole } from '../../src/utils/roles';
 import { errorMessage } from '../../src/utils/errors';
@@ -44,6 +44,8 @@ const TENANT_SUSPENDED = {
   error: 'This organization is suspended. Its data cannot be opened or changed until a platform administrator reactivates it.',
   reason: 'tenant_suspended',
 } as const;
+/** 503 body when the membership lookup failed: the request is refused rather than run with a guessed role. */
+const MEMBERSHIP_UNAVAILABLE = { error: 'Organization access could not be checked. Try again.', code: 'membership_unavailable' } as const;
 
 /**
  * Mock-token support exists only for local development and automated tests: it needs ALLOW_DEV_MOCK_TOKENS=true
@@ -173,7 +175,7 @@ async function resolveTenantId(
 
 /**
  * Resolves the user's role in the active tenant. Order: token `roles` claim, then tenant_users row.
- * Fails closed to read-only VIEWER. The one exception is dev/test mock tokens (never in production),
+ * Fails closed to read-only VIEWER (a lookup that fails throws instead: the caller answers 503). The one exception is dev/test mock tokens (never in production),
  * which carry no role claim and default to TENANT_OWNER so local development keeps working.
  */
 async function resolveTenantRole(identity: TokenIdentity, tenantId: string, devMockToken: boolean, memberRole: TenantRole | null): Promise<TenantRole> {
@@ -403,6 +405,10 @@ async function handle(req: Request, res: Response, next: NextFunction, requireTe
     next();
   } catch (err: unknown) {
     console.error('[AuthMiddleware] Tenant resolution failed:', errorMessage(err));
+    if (err instanceof MembershipUnavailableError) {
+      res.status(503).json(MEMBERSHIP_UNAVAILABLE);
+      return;
+    }
     res.status(500).json({ error: 'Failed to resolve tenant context' });
   }
 }

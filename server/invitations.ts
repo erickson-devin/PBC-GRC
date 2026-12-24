@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type pg from 'pg';
-import { getDbMode, getMemoryTenantName, getMemoryTenantFrameworkPolicy, getTenantRole, pool, upsertTenantMember } from './db';
+import { getDbMode, getMemoryTenantName, getMemoryTenantFrameworkPolicy, getTenantRole, lockTenantMembers, pool, upsertTenantMember } from './db';
 import { isTenantRole, maxRole } from '../src/utils/roles';
 import type { TenantRole } from '../src/types/tenant';
 
@@ -387,6 +387,7 @@ export async function redeemInvitation(token: string, user: { uid: string; email
     const blocked = checkRedeemable(withStatus(m), user.email);
     if (blocked) return blocked;
 
+    // Memory mode takes no member lock (PostgreSQL does, below): the development store is not serialized against member management.
     const previousRole = await getTenantRole(user.uid, m.tenantId);
     const role = maxRole(previousRole, m.role);
     m.acceptedAt = new Date().toISOString(); // consumed first: nothing below can run twice
@@ -423,6 +424,8 @@ export async function redeemInvitation(token: string, user: { uid: string; email
       return { ok: false, reason: 'used' };
     }
 
+    // member changes are held off until this commits, so a promotion made meanwhile is never overwritten by the role read here
+    await lockTenantMembers(client, rec.tenantId);
     const existing = await client.query('SELECT role FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [rec.tenantId, user.uid]);
     const previousRole = existing.rows[0] && isTenantRole(existing.rows[0].role) ? (existing.rows[0].role as TenantRole) : null;
     const role = maxRole(previousRole, rec.role);

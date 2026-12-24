@@ -1,5 +1,8 @@
 import './testEnv';
+import { readFileSync } from 'node:fs';
 import { server } from '../server/index';
+import { __failMembershipReadsForTests, listTenantMembers, removeTenantMember, saveTenantMember } from '../server/db';
+import type { TenantRole } from '../src/types/tenant';
 import { firstProgram } from './programFixture';
 
 /**
@@ -10,6 +13,7 @@ import { firstProgram } from './programFixture';
 const BASE = 'http://127.0.0.1:8080/api/v1';
 const T_A = 'tenant_members_a';
 const T_B = 'tenant_members_b';
+const T_C = 'tenant_members_c';
 
 let passed = 0;
 let total = 0;
@@ -150,6 +154,70 @@ async function run() {
   assert((await call('POST', `/tenants/${T_B}/members`, mspB, T_B, newMember({ userId: 'u_solo', email: 'solo@example.mil', role: 'TENANT_OWNER' }))).status === 201, 'MSP_ADMIN adds the only Owner of tenant B -> 201');
   const soloDemote = await call('POST', `/tenants/${T_B}/members`, mspB, T_B, newMember({ userId: 'u_solo', email: 'solo@example.mil', role: 'VIEWER' }));
   assert(soloDemote.status === 409 && soloDemote.body?.code === 'last_owner', 'MSP_ADMIN demoting the only Owner -> 409 last_owner', soloDemote);
+
+  console.log('\n--- Two member changes at once never remove the last Owner (#439) ---');
+  const mspC = caller('u_msp_c', 'MSP_ADMIN', T_C);
+  const owner1 = caller('u_o1', 'TENANT_OWNER', T_C);
+  const owner2 = caller('u_o2', 'TENANT_OWNER', T_C);
+  const person = (id: string, role: TenantRole) => ({ userId: id, email: `${id}@example.mil`, name: id, role });
+  const twoOwners = async () => {
+    for (const id of ['u_o1', 'u_o2']) await call('POST', `/tenants/${T_C}/members`, mspC, T_C, person(id, 'TENANT_OWNER'));
+  };
+  const ownersLeft = async () => (await listTenantMembers(T_C)).filter((m) => m.role === 'TENANT_OWNER').length;
+  const demote = (id: string) => saveTenantMember(T_C, person(id, 'VIEWER'), () => true);
+  const remove = (id: string) => removeTenantMember(T_C, id, () => true);
+  const oneRefused = (results: { ok: boolean; reason?: string }[]) => results.filter((r) => r.ok).length === 1 && results.find((r) => !r.ok)?.reason === 'last_owner';
+  const httpRefused = (results: { status: number; body: Record<string, any> | null }[], error: string) => {
+    const refused = results.filter((r) => r.status !== 200);
+    return refused.length === 1 && refused[0].status === 409 && JSON.stringify(refused[0].body) === JSON.stringify({ error, code: 'last_owner' });
+  };
+
+  await twoOwners();
+  const o1 = await Promise.all([demote('u_o1'), demote('u_o2')]);
+  assert(oneRefused(o1) && (await ownersLeft()) === 1, 'O1 two demotes at once: one is done, the other is last_owner, and one Owner is left', o1);
+  await twoOwners();
+  const o1Http = await Promise.all([
+    call('POST', `/tenants/${T_C}/members`, owner1, T_C, person('u_o2', 'VIEWER')),
+    call('POST', `/tenants/${T_C}/members`, owner2, T_C, person('u_o1', 'VIEWER')),
+  ]);
+  assert(httpRefused(o1Http, 'The last Tenant Owner cannot be demoted. Promote another member first.') && (await ownersLeft()) === 1, 'O1 the same over HTTP: 200 and 409 last_owner', o1Http);
+
+  await twoOwners();
+  const o2 = await Promise.all([remove('u_o1'), remove('u_o2')]);
+  assert(oneRefused(o2) && (await ownersLeft()) === 1, 'O2 two removes at once: one is done, the other is last_owner, and one Owner is left', o2);
+  await twoOwners();
+  const o2Http = await Promise.all([call('DELETE', `/tenants/${T_C}/members/u_o2`, owner1, T_C), call('DELETE', `/tenants/${T_C}/members/u_o1`, owner2, T_C)]);
+  assert(httpRefused(o2Http, 'The last Tenant Owner cannot be removed. Promote another member first.') && (await ownersLeft()) === 1, 'O2 the same over HTTP: 200 and 409 last_owner', o2Http);
+
+  await twoOwners();
+  const o3 = await Promise.all([demote('u_o1'), remove('u_o2')]);
+  assert(oneRefused(o3) && (await ownersLeft()) === 1, 'O3 a demote and a remove at once: one is done, the other is last_owner, and one Owner is left', o3);
+
+  console.log('\n--- A membership that cannot be read is never "not a member" (#439) ---');
+  const membersOfA = async () => JSON.stringify(await listTenantMembers(T_A));
+  const beforeOutage = await membersOfA();
+  try {
+    __failMembershipReadsForTests(true);
+    const o4 = await call('POST', `/tenants/${T_A}/members`, owner, T_A, newMember({ role: 'VIEWER' }));
+    assert(o4.status === 503 && o4.body?.code === 'membership_unavailable', 'O4 a POST over an existing Owner while memberships cannot be read -> 503 membership_unavailable', o4);
+    __failMembershipReadsForTests(false);
+    assert((await membersOfA()) === beforeOutage, 'O4 and the role is unchanged');
+    __failMembershipReadsForTests(true);
+    const o5 = [
+      await call('DELETE', `/tenants/${T_A}/members/u_alice`, owner, T_A),
+      await call('PATCH', `/tenants/${T_A}/members/u_alice`, owner, T_A, { affiliation: 'EMPLOYEE' }),
+      await call('POST', `/tenants/${T_A}/members/u_alice/restore`, owner, T_A, { code: '000000' }),
+    ];
+    assert(o5.every((r) => r.status === 503 && r.body?.code === 'membership_unavailable') && (await membersOfA()) === beforeOutage, 'O5 DELETE, PATCH and restore -> 503, and the members are unchanged', o5);
+    const o6 = await call('GET', '/controls', alice(), T_A);
+    assert(o6.status === 503 && o6.body?.code === 'membership_unavailable', 'O6 a request admitted by membership alone -> 503, not 403 and not 200', o6);
+  } finally {
+    __failMembershipReadsForTests(false);
+  }
+
+  const accept = readFileSync(new URL('../server/invitations.ts', import.meta.url), 'utf8');
+  const iLock = accept.indexOf('lockTenantMembers(client');
+  assert(iLock > 0 && iLock < accept.indexOf('SELECT role FROM tenant_users'), 'O7 accepting an invitation takes the member lock before it reads the role');
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);
