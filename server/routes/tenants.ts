@@ -4,6 +4,7 @@ import {
   MyTenant,
   MemberProfile,
   MemberProfilePatch,
+  MembershipUnavailableError,
   PrimaryContactConflictError,
   TenantExistsError,
   createTenantWithOwner,
@@ -13,9 +14,9 @@ import {
   listUserTenants,
   membershipNowMs,
   removeTenantMember,
+  saveTenantMember,
   updateTenantMemberProfile,
   updateTenantSettings,
-  upsertTenantMember,
   TenantSettingsPatch,
 } from '../db';
 import { requireWriteRole } from '../middleware/roleGuard';
@@ -327,6 +328,14 @@ router.get('/:tenantId/members', async (req: Request, res: Response): Promise<vo
   }
 });
 
+/** Answers a failed membership lookup or write with 503 (nothing was written); false for any other error. */
+function membershipUnavailable(res: Response, err: unknown): boolean {
+  if (!(err instanceof MembershipUnavailableError)) return false;
+  console.error('[Tenants API] Membership could not be checked or saved:', err.message);
+  res.status(503).json({ error: 'Membership could not be checked or saved. Reload and try again.', code: 'membership_unavailable' });
+  return true;
+}
+
 /**
  * POST /api/v1/tenants/:tenantId/members
  * Adds a user to the tenant, or changes the role of an existing member (upsert on user + tenant).
@@ -365,32 +374,22 @@ router.post('/:tenantId/members', async (req: Request, res: Response): Promise<v
     return;
   }
 
-  const existingRole = await getTenantRole(userId, tenantId);
-  // The caller's role is req.tenantRole, never the body: the new role and the member's current role must both be ones it may manage.
-  if (!canChangeMemberRole(req.tenantRole, existingRole, role)) {
-    res.status(403).json(roleNotGrantableBody(req.tenantRole, existingRole && !canManageRole(req.tenantRole, existingRole) ? existingRole : role));
-    return;
-  }
-  if (existingRole === 'TENANT_OWNER' && role !== 'TENANT_OWNER') {
-    const owners = (await listTenantMembers(tenantId)).filter((m) => m.role === 'TENANT_OWNER');
-    if (owners.length <= 1) {
-      res.status(409).json({ error: 'The last Tenant Owner cannot be demoted. Promote another member first.', code: 'last_owner' });
+  try {
+    // The caller's role is req.tenantRole, never the body: the new role and the member's current role must both be ones it may manage.
+    const saved = await saveTenantMember(
+      tenantId,
+      { userId, email: email.trim().toLowerCase(), name: (typeof name === 'string' && name.trim()) || email.split('@')[0], role },
+      (current) => canChangeMemberRole(req.tenantRole, current, role)
+    );
+    if (!saved.ok) {
+      const current = saved.currentRole;
+      if (saved.reason === 'forbidden') res.status(403).json(roleNotGrantableBody(req.tenantRole, current && !canManageRole(req.tenantRole, current) ? current : role));
+      else res.status(409).json({ error: 'The last Tenant Owner cannot be demoted. Promote another member first.', code: 'last_owner' });
       return;
     }
-  }
-
-  try {
-    // An owner-level role never carries an expiry: a promotion clears it (the upsert does that), and the change is recorded below.
-    const clearedExpiry = isOwnerLevel(role) && existingRole && !isOwnerLevel(existingRole)
-      ? (await listTenantMembers(tenantId)).find((m) => m.userId === userId)?.profile.accessExpiresOn ?? null
-      : null;
-    const upserted = await upsertTenantMember(tenantId, {
-      userId,
-      email: email.trim().toLowerCase(),
-      name: (typeof name === 'string' && name.trim()) || email.split('@')[0],
-      role,
-    });
-    const { profile: _profile, ...member } = upserted;
+    // `clearedExpiry` is set when a promotion to an owner-level role removed an access expiry date: recorded below.
+    const { previousRole: existingRole, clearedExpiry } = saved;
+    const { profile: _profile, ...member } = saved.member;
     // A raised role may make the person subject to the second-factor requirement mid-session: look it up afresh on their next request.
     invalidateMfaRequirement(userId);
     await recordAccountEventBestEffort({
@@ -416,6 +415,7 @@ router.post('/:tenantId/members', async (req: Request, res: Response): Promise<v
     );
     res.status(existingRole ? 200 : 201).json({ tenantId, created: !existingRole, previousRole: existingRole, member, ...(clearedExpiry !== null ? { accessExpiryCleared: true } : {}) });
   } catch (err: unknown) {
+    if (membershipUnavailable(res, err)) return;
     console.error(`[Tenants API] Failed to save member for ${tenantId}:`, errorMessage(err));
     res.status(500).json({ error: 'Failed to save tenant member' });
   }
@@ -442,28 +442,20 @@ router.delete('/:tenantId/members/:userId', async (req: Request, res: Response):
   }
 
   try {
-    const targetRole = await getTenantRole(userId, tenantId);
-    if (!targetRole) {
-      res.status(404).json({ error: 'Member not found' });
+    const removed = await removeTenantMember(tenantId, userId, (current) => canRemoveMember(req.tenantRole, current));
+    if (!removed.ok) {
+      if (removed.reason === 'not_found') res.status(404).json({ error: 'Member not found' });
+      else if (removed.reason === 'forbidden') res.status(403).json(roleNotGrantableBody(req.tenantRole, removed.currentRole));
+      else res.status(409).json({ error: 'The last Tenant Owner cannot be removed. Promote another member first.', code: 'last_owner' });
       return;
     }
-    if (!canRemoveMember(req.tenantRole, targetRole)) {
-      res.status(403).json(roleNotGrantableBody(req.tenantRole, targetRole));
-      return;
-    }
-    if (targetRole === 'TENANT_OWNER') {
-      const owners = (await listTenantMembers(tenantId)).filter((m) => m.role === 'TENANT_OWNER');
-      if (owners.length <= 1) {
-        res.status(409).json({ error: 'The last Tenant Owner cannot be removed. Promote another member first.', code: 'last_owner' });
-        return;
-      }
-    }
-    await removeTenantMember(tenantId, userId);
+    const targetRole = removed.previousRole;
     await clearUserProgramDefault(tenantId, userId).catch((err: unknown) => console.warn('[Tenants API] Could not clear the default program of a removed member:', errorMessage(err)));
     await recordAccountEventBestEffort({ actorKind: 'user', actorUserId: req.user?.uid ?? null, targetUserId: userId, action: 'member_removed', scopeTenantId: tenantId, details: { previousRole: targetRole } });
     console.log('[Tenants API] ' + req.user?.uid + ' removed ' + userId + ' (' + targetRole + ') from ' + tenantId);
     res.json({ removed: true, userId, previousRole: targetRole });
   } catch (err: unknown) {
+    if (membershipUnavailable(res, err)) return;
     console.error('[Tenants API] Failed to remove member:', errorMessage(err));
     res.status(500).json({ error: 'Failed to remove member' });
   }
@@ -603,6 +595,7 @@ router.patch('/:tenantId/members/:userId', async (req: Request, res: Response): 
       res.status(409).json({ error: 'Another member was just named the primary contact. Reload and try again.', code: 'primary_contact_conflict' });
       return;
     }
+    if (membershipUnavailable(res, err)) return;
     console.error(`[Tenants API] Failed to update the membership of ${userId} in ${tenantId}:`, errorMessage(err));
     res.status(500).json({ error: 'Failed to update the member' });
   }
@@ -662,6 +655,7 @@ router.post('/:tenantId/members/:userId/restore', async (req: Request, res: Resp
     const summary = (await getLocalUserAccountSummaries([userId])).get(userId);
     res.json({ restored: true, userId, account: summary ? accountView(summary) : null });
   } catch (err: unknown) {
+    if (membershipUnavailable(res, err)) return;
     console.error('[Tenants API] Failed to restore member:', errorMessage(err));
     res.status(500).json({ error: 'Failed to restore member' });
   }

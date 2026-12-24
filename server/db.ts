@@ -617,6 +617,12 @@ function executeInMemoryWithTenant(tenantId: string, text: string, params: any[]
     return { rows: [record], command: 'INSERT', rowCount: 1, oid: 0, fields: [] };
   }
 
+  // 6b. tenant_users: DELETE (RLS: only the active tenant's row); params: [tenant_id, user_id]
+  if (/DELETE\s+FROM\s+tenant_users/i.test(normalized)) {
+    const removed = params[0] === tenantId && memoryTenantUsers.delete(`${tenantId}__${params[1]}`);
+    return { rows: [], command: 'DELETE', rowCount: removed ? 1 : 0, oid: 0, fields: [] };
+  }
+
   // 7. tenant_users: SELECT (RLS: only the active tenant's rows; optional user_id filter in params[0])
   if (/FROM\s+tenant_users/i.test(normalized)) {
     const filterUser = /user_id\s*=\s*\$1/i.test(normalized) ? params[0] : undefined;
@@ -739,13 +745,29 @@ export async function initDb(): Promise<void> {
 }
 
 
+/** A membership could not be read or written. The message is the SQL state code only: it never carries ids or data. */
+export class MembershipUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    const code = (cause as { code?: unknown } | undefined)?.code;
+    super(typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : 'no SQL state');
+    this.name = 'MembershipUnavailableError';
+  }
+}
+
+let membershipReadsFail = false;
+/** Test hook (memory mode only): while on, membership lookups and member changes fail as they would with the database down. */
+export function __failMembershipReadsForTests(on: boolean): void {
+  membershipReadsFail = on;
+}
+
 /**
- * The user's membership row in the tenant, or null. Works against PostgreSQL and the in-memory fallback.
- * Fails closed (null) if the table is unavailable.
+ * The user's membership row in the tenant, or null when there is none. Works against PostgreSQL and the in-memory fallback.
+ * Throws MembershipUnavailableError when the table cannot be read: "could not look" is never answered as "not a member".
  */
 async function findTenantMember(userId: string, tenantId: string): Promise<{ role: unknown; access_expires_on?: unknown } | null> {
   if (!userId || !tenantId) return null;
   if (isMemoryMode()) {
+    if (membershipReadsFail) throw new MembershipUnavailableError();
     return memoryTenantUsers.get(`${tenantId}__${userId}`) ?? null;
   }
   try {
@@ -755,14 +777,9 @@ async function findTenantMember(userId: string, tenantId: string): Promise<{ rol
       [userId, tenantId]
     );
     return result.rows[0] ?? null;
-  } catch {
-    return null;
+  } catch (err: unknown) {
+    throw new MembershipUnavailableError(err);
   }
-}
-
-/** True when `userId` has a tenant_users membership row for `tenantId`. */
-export async function isTenantMember(userId: string, tenantId: string): Promise<boolean> {
-  return (await findTenantMember(userId, tenantId)) !== null;
 }
 
 /** The user's role in the tenant from tenant_users, or null if there is no (valid) membership row. */
@@ -798,8 +815,8 @@ export type ActiveMembership = { status: 'active'; role: TenantRole } | { status
 
 /**
  * The membership as the per-request check sees it: active with the role, expired (the access expiry date has passed), or null when there is
- * no row, the role is not valid or the table cannot be read (fails closed). One query. isTenantMember and getTenantRole stay raw: member
- * management must still see an expired row.
+ * no row or the role is not valid. Throws MembershipUnavailableError when the table cannot be read (fails closed). One query. getTenantRole
+ * stays raw: member management must still see an expired row.
  */
 export async function getActiveTenantMembership(userId: string, tenantId: string, nowMs: number = membershipNowMs()): Promise<ActiveMembership | null> {
   const member = await findTenantMember(userId, tenantId);
@@ -863,20 +880,107 @@ export async function upsertTenantMember(
   tenantId: string,
   member: { userId: string; email: string; name: string; role: TenantRole }
 ): Promise<TenantMember> {
-  const result = await queryWithTenant(
-    tenantId,
-    `INSERT INTO tenant_users (user_id, user_email, user_name, tenant_id, role)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (user_id, tenant_id) DO UPDATE
-       SET user_email = EXCLUDED.user_email, user_name = EXCLUDED.user_name, role = EXCLUDED.role, updated_at = NOW(),
-           access_expires_on = CASE WHEN EXCLUDED.role IN (${OWNER_LEVEL_SQL}) THEN NULL ELSE tenant_users.access_expires_on END
-     RETURNING *`,
-    [member.userId, member.email, member.name, tenantId, member.role]
-  );
+  const result = await queryWithTenant(tenantId, UPSERT_MEMBER, [member.userId, member.email, member.name, tenantId, member.role]);
   return mapMemberRow(result.rows[0]);
 }
 
 const OWNER_LEVEL_SQL = OWNER_LEVEL_ROLES.map((r) => `'${r}'`).join(', ');
+
+const UPSERT_MEMBER = `INSERT INTO tenant_users (user_id, user_email, user_name, tenant_id, role)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (user_id, tenant_id) DO UPDATE
+       SET user_email = EXCLUDED.user_email, user_name = EXCLUDED.user_name, role = EXCLUDED.role, updated_at = NOW(),
+           access_expires_on = CASE WHEN EXCLUDED.role IN (${OWNER_LEVEL_SQL}) THEN NULL ELSE tenant_users.access_expires_on END
+     RETURNING *`;
+
+/** Serializes a tenant's member changes until the transaction ends (tenant_users has no tenants row to lock through a foreign key). */
+export const lockTenantMembers = (c: pg.PoolClient, tenantId: string): Promise<pg.QueryResult> =>
+  c.query('SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))', ['tenant_members', tenantId]);
+
+type MembersRun = (text: string, params: SqlParam[]) => Promise<pg.QueryResult>;
+const memoryMemberQueues = new Map<string, Promise<unknown>>(); // by tenant id
+
+/**
+ * Runs `fn` as the only member change of the tenant, so what it reads still holds when it writes: one PostgreSQL transaction under the
+ * tenant's advisory lock, or a per-tenant queue in memory mode. Any failure is a MembershipUnavailableError, and nothing is committed.
+ */
+async function membersTransaction<T>(tenantId: string, fn: (run: MembersRun) => Promise<T>): Promise<T> {
+  if (isMemoryMode()) {
+    const step = async (): Promise<T> => {
+      if (membershipReadsFail) throw new MembershipUnavailableError();
+      return fn((text, params) => queryWithTenant(tenantId, text, params));
+    };
+    const next = (memoryMemberQueues.get(tenantId) ?? Promise.resolve()).then(step, step);
+    memoryMemberQueues.set(tenantId, next.catch(() => undefined));
+    return next.catch((err: unknown) => {
+      throw err instanceof MembershipUnavailableError ? err : new MembershipUnavailableError(err);
+    });
+  }
+  let client: pg.PoolClient | null = null;
+  try {
+    const c = await pool.connect();
+    client = c;
+    await c.query('BEGIN');
+    await c.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', tenantId]);
+    await lockTenantMembers(c, tenantId);
+    const result = await fn((text, params) => c.query(text, params));
+    await c.query('COMMIT');
+    return result;
+  } catch (err: unknown) {
+    await client?.query('ROLLBACK').catch(() => undefined);
+    throw new MembershipUnavailableError(err);
+  } finally {
+    client?.release();
+  }
+}
+
+/** The tenant's member rows as a member change sees them: the named one, its (valid) role, and how many Tenant Owners there are. */
+async function readMembersForChange(run: MembersRun, tenantId: string, userId: string): Promise<{ row: pg.QueryResultRow | undefined; role: TenantRole | null; owners: number }> {
+  const { rows } = await run('SELECT * FROM tenant_users WHERE tenant_id = $1', [tenantId]);
+  const row = rows.find((r) => r.user_id === userId);
+  return { row, role: row && isTenantRole(row.role) ? row.role : null, owners: rows.filter((r) => r.role === 'TENANT_OWNER').length };
+}
+
+/**
+ * Adds a member or changes their role, deciding and writing in one step. `allowed` judges the member's current role (null: not a member);
+ * the last Tenant Owner cannot be demoted. `clearedExpiry` is the access expiry date a promotion to an owner-level role removed.
+ */
+export function saveTenantMember(
+  tenantId: string,
+  member: { userId: string; email: string; name: string; role: TenantRole },
+  allowed: (current: TenantRole | null) => boolean
+): Promise<
+  | { ok: true; member: TenantMember; previousRole: TenantRole | null; clearedExpiry: string | null }
+  | { ok: false; reason: 'forbidden' | 'last_owner'; currentRole: TenantRole | null }
+> {
+  return membersTransaction(tenantId, async (run) => {
+    const { row, role: previousRole, owners } = await readMembersForChange(run, tenantId, member.userId);
+    if (!allowed(previousRole)) return { ok: false, reason: 'forbidden', currentRole: previousRole } as const;
+    if (previousRole === 'TENANT_OWNER' && member.role !== 'TENANT_OWNER' && owners <= 1) return { ok: false, reason: 'last_owner', currentRole: previousRole } as const;
+    // An owner-level role never carries an expiry: a promotion clears it (the upsert does that).
+    const clearedExpiry = isOwnerLevel(member.role) && previousRole && !isOwnerLevel(previousRole) ? dateOnly(row?.access_expires_on) : null;
+    const written = await run(UPSERT_MEMBER, [member.userId, member.email, member.name, tenantId, member.role]);
+    return { ok: true, member: mapMemberRow(written.rows[0]), previousRole, clearedExpiry } as const;
+  });
+}
+
+/**
+ * Removes a member, deciding and deleting in one step. `allowed` judges the member's current role; the last Tenant Owner cannot be removed.
+ */
+export function removeTenantMember(
+  tenantId: string,
+  userId: string,
+  allowed: (current: TenantRole) => boolean
+): Promise<{ ok: true; previousRole: TenantRole } | { ok: false; reason: 'not_found' } | { ok: false; reason: 'forbidden' | 'last_owner'; currentRole: TenantRole }> {
+  return membersTransaction(tenantId, async (run) => {
+    const { role, owners } = await readMembersForChange(run, tenantId, userId);
+    if (!role) return { ok: false, reason: 'not_found' } as const;
+    if (!allowed(role)) return { ok: false, reason: 'forbidden', currentRole: role } as const;
+    if (role === 'TENANT_OWNER' && owners <= 1) return { ok: false, reason: 'last_owner', currentRole: role } as const;
+    await run('DELETE FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId]);
+    return { ok: true, previousRole: role } as const;
+  });
+}
 
 export class PrimaryContactConflictError extends Error {
   constructor() {
@@ -1447,13 +1551,6 @@ export async function listPlatformTenants(callerUserId: string): Promise<{ tenan
   } finally {
     client.release();
   }
-}
-
-/** Removes a member from a tenant. Returns false if they were not a member. Tenant-scoped (RLS). */
-export async function removeTenantMember(tenantId: string, userId: string): Promise<boolean> {
-  if (isMemoryMode()) return memoryTenantUsers.delete(tenantId + "__" + userId);
-  const res = await queryWithTenant(tenantId, "DELETE FROM tenant_users WHERE tenant_id = $1 AND user_id = $2", [tenantId, userId]);
-  return (res.rowCount ?? 0) > 0;
 }
 
 /** True when the in-memory store holds at least one tenant (memory mode only; PostgreSQL `tenants` is under FORCE RLS). */

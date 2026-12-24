@@ -67,8 +67,11 @@ async function run() {
   assert((await rejects(db.upsertTenantMember('tenant_x', { userId: 'u', email: 'u@x.mil', name: 'u', role: 'VIEWER' }))) !== null, 'writes fail instead of being accepted into memory');
   assert((await rejects(db.initDb())) !== null, 'initDb rejects');
   assert((await db.getDatabaseStatus()) === 'unavailable', 'health status is "unavailable", not "healthy"');
-  assert((await db.isTenantMember('u', 'tenant_x')) === false, 'membership checks fail closed (false)');
-  assert((await db.getTenantRole('u', 'tenant_x')) === null, 'role lookups fail closed (null)');
+  const unavailable = (p: Promise<unknown>) => p.then(() => false, (err: unknown) => err instanceof db.MembershipUnavailableError);
+  assert(await unavailable(db.getTenantRole('u', 'tenant_x')), 'role lookups reject with MembershipUnavailableError, not "no role"');
+  assert(await unavailable(db.getActiveTenantMembership('u', 'tenant_x')), 'the per-request membership check rejects with MembershipUnavailableError, not "not a member"');
+  assert(await unavailable(db.saveTenantMember('tenant_x', { userId: 'u', email: 'u@x.mil', name: 'u', role: 'VIEWER' }, () => true)), 'saving a member rejects with MembershipUnavailableError');
+  assert(await unavailable(db.removeTenantMember('tenant_x', 'u', () => true)), 'removing a member rejects with MembershipUnavailableError');
 
   console.log('\n--- Explicit memory mode ---');
   process.env.DB_MODE = 'memory';
