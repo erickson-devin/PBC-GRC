@@ -12,6 +12,7 @@ import {
   findLocalUserById,
   isDormant,
   setLocalUserDisabled,
+  wentDormantAt,
 } from '../server/auth/localUsers';
 import { __resetMemoryTenantsForTests, __setMembershipClockForTests, createTenantWithOwner, upsertTenantMember } from '../server/db';
 import { __resetMemoryInvitationsForTests } from '../server/invitations';
@@ -320,8 +321,9 @@ async function run() {
       await upsertTenantMember(TENANT, { userId: a.id, email: a.email, name: a.name, role });
     }
     await setLocalUserDisabled(m2.id, true);
-    for (const a of [m1, m3, msp, outsider]) age(a, 100);
-    const r10 = await disableDormantAccounts({ days: 90 });
+    // Aged less than 90 days and swept at 40: the accounts go dormant after they joined, so their members can be restored (#440).
+    for (const a of [m1, m3, msp, outsider]) age(a, 50);
+    const r10 = await disableDormantAccounts({ days: 40 });
     assert(r10.disabled === 4, 'D10 setup: four accounts are dormant-disabled (two assessors, an MSP Admin and a non-member)', r10);
     age(m2, 100);
     const taTok = await signIn(ta);
@@ -423,6 +425,36 @@ async function run() {
   const m3U = await findLocalUserById(m3.id);
   assert(late.status === 403 && late.body?.code === 'owner_required' && m3U?.disabled === true && m3U.disabledReason === 'dormant', 'D16: an Owner demoted while the restore runs is refused (403 owner_required) and the account stays disabled', [late.status, late.body, m3U?.disabledReason]);
   await upsertTenantMember(TENANT, { ...ownerRow, role: 'TENANT_OWNER' });
+
+  // ------------------------------------------------------------------------------------------------ D17
+  console.log('\n--- D17: restore only for members from before the account went dormant (#440) ---');
+  const restoreBy = (a: Acct, body: { code: string }) => call('POST', `/tenants/${TENANT}/members/${a.id}/restore`, { token: ownerTok, tenant: TENANT, body });
+  const join = (a: Acct, role: 'ASSESSOR' | 'VIEWER') => upsertTenantMember(TENANT, { userId: a.id, email: a.email, name: a.name, role });
+  const isDisabled = async (a: Acct) => (await findLocalUserById(a.id))?.disabled;
+  const code17 = fresh(owner); // a refusal does not spend it: the same code restores a prior member below
+  const late17 = await mk('joinedlate57');
+  accounts.push(late17);
+  age(late17, 100);
+  await disableDormantAccounts({ days: 90 });
+  await join(late17, 'ASSESSOR');
+  const r17a = await restoreBy(late17, { code: code17 });
+  assert(r17a.status === 409 && r17a.body?.reason === 'joined_after_dormancy' && (await isDisabled(late17)) === true, 'D17a: joined after the sweep disabled the account -> 409 joined_after_dormancy, still disabled', [r17a.status, r17a.body]);
+  const unswept = await mk('unswept57');
+  accounts.push(unswept);
+  age(unswept, 100);
+  await join(unswept, 'ASSESSOR');
+  await disableDormantAccounts({ days: 90 });
+  const r17b = await restoreBy(unswept, { code: code17 });
+  assert(r17b.status === 409 && r17b.body?.reason === 'joined_after_dormancy' && (await isDisabled(unswept)) === true, 'D17b: joined after the period ran out but before the sweep -> the same refusal', [r17b.status, r17b.body]);
+  await join(m3, 'VIEWER');
+  const r17c = await restoreBy(m3, { code: code17 });
+  assert(r17c.status === 200 && (await isDisabled(m3)) === false, 'D17c: a prior member is restored after a role change, with the code the refusals did not spend', [r17c.status, r17c.body]);
+  const day = (n: number) => new Date(n * DAY);
+  const wentAt = (disabledAt: Date | null, days: number) => wentDormantAt({ lastLoginAt: day(0), createdAt: day(0), dormancyResetAt: day(0), disabledAt }, days)?.getTime() ?? null;
+  assert(wentAt(day(95), 90) === 90 * DAY, 'D17d: disabled after the period ran out -> when it ran out', wentAt(day(95), 90));
+  assert(wentAt(day(40), 90) === 40 * DAY, 'D17e: disabled before the period ran out -> when it was disabled', wentAt(day(40), 90));
+  assert(wentAt(day(95), 0) === 95 * DAY, 'D17f: days 0 -> when it was disabled', wentAt(day(95), 0));
+  assert(wentAt(null, 0) === null, 'D17g: never disabled and days 0 -> null');
 
   // ------------------------------------------------------------------------------------------------ D14, D15
   console.log('\n--- D14: the log ---');

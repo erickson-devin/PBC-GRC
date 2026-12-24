@@ -85,13 +85,13 @@ function main() {
   assert(restoreSuccessText('a@b') === 'a@b can sign in again.', 'D10 the success text');
 
   console.log('\n--- D11 restore errors ---');
-  const reasons = ['code_required', 'invalid_request', 'invalid_code', 'owner_required', 'role_not_grantable', 'not_dormant', 'mfa_not_enrolled'] as const;
+  const reasons = ['code_required', 'invalid_request', 'invalid_code', 'owner_required', 'role_not_grantable', 'not_dormant', 'joined_after_dormancy', 'mfa_not_enrolled'] as const;
   assert(reasons.every((r) => restoreErrorMessage({ reason: r, status: 400, message: 'SERVER TEXT' }) === RESTORE_ERROR_TEXT[r]), 'D11 each server reason maps to its own text, never the server message');
   assert(restoreErrorMessage({ status: 404 }) === RESTORE_ERROR_TEXT.not_found && restoreErrorMessage({ status: 429 }) === RESTORE_ERROR_TEXT.locked && restoreErrorMessage({ status: 0 }) === RESTORE_ERROR_TEXT.unreachable && restoreErrorMessage({ status: 401 }) === RESTORE_ERROR_TEXT.session && restoreErrorMessage({ status: 403 }) === RESTORE_ERROR_TEXT.owner_required, 'D11 a status without a reason maps to its text');
   assert(restoreErrorMessage({ status: 500 }) === RESTORE_ERROR_TEXT.failed && restoreErrorMessage(null) === RESTORE_ERROR_TEXT.failed && restoreErrorMessage({ reason: 'unreachable', status: 500 }) === RESTORE_ERROR_TEXT.failed, 'D11 anything else is the generic text');
   assert(Object.values(RESTORE_ERROR_TEXT).every((t) => !t.includes('_')), 'D11 no text shows a code');
   assert(RESTORE_ERROR_TEXT.mfa_not_enrolled.includes('two-step verification') && RESTORE_ERROR_TEXT.mfa_not_enrolled.includes('platform administrator'), 'D11 a missing two-step setup names the way out');
-  assert(restoreRefreshesTeam({ reason: 'not_dormant' }) && restoreRefreshesTeam({ status: 404 }) && !restoreRefreshesTeam({ reason: 'invalid_code' }) && !restoreRefreshesTeam(null), 'D11 the team reloads when the member is gone or already restored');
+  assert(restoreRefreshesTeam({ reason: 'not_dormant' }) && restoreRefreshesTeam({ status: 404 }) && !restoreRefreshesTeam({ reason: 'invalid_code' }) && !restoreRefreshesTeam({ reason: 'joined_after_dormancy', status: 409 }) &&!restoreRefreshesTeam(null), 'D11 the team reloads when the member is gone or already restored');
 
   console.log('\n--- D12 team screen source ---');
   const modal = read('src/components/settings/TeamSettingsModal.tsx');
