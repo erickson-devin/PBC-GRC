@@ -5,7 +5,7 @@ it covers what behaves differently after an upgrade and what a person has to do 
 themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for database changes
 [ON_PREM_DATABASE.md](ON_PREM_DATABASE.md).
 
-## 0.6.2 (not yet released)
+## 0.7.0
 
 ### Do this after upgrading
 
@@ -19,6 +19,8 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 - **Check which organizations you meant to have suspended.** Before this release "Suspend Enclave" only set a mark in
   the administrator's own browser and stopped nobody. Those marks are not carried over: after the upgrade every
   organization is active until a platform administrator suspends it again.
+- **Reload browser tabs that were open during the upgrade.** A tab left open can say that a page could not be loaded.
+- **Check scripts that upload evidence or read API errors.** See "Evidence files" and "Errors and member changes".
 
 ### Organization suspension
 
@@ -33,8 +35,53 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   For those it shows the name, the number of active memberships and the status, and offers only Suspend or Reactivate.
   It lists at most 500 organizations and says so when there are more.
 - Each change is written to the account events as "Organization suspended" or "Organization reactivated".
-- **Rolling back to an older image stops enforcing a suspension**, because the older image ignores the new column. The
-  upgrade adds one column and one read-only database policy and changes no existing rows.
+- **Rolling back to an older image stops enforcing a suspension**, because the older image ignores the new column. See
+  "Upgrading from 0.6.1 to 0.7.0" in [ON_PREM_DATABASE.md](ON_PREM_DATABASE.md).
+
+### Database changes
+
+- The upgrade adds five tables, a few columns and one read-only policy.
+- **It also updates existing rows once.** Copies of an evidence record on equivalent controls of other frameworks could show
+  "Not recorded" in place of a SHA-256. At the first start each such copy takes the SHA-256 and size of its original. The
+  originals and the files are not changed.
+
+### SSP versions, SPRS submissions and report options
+
+- An Owner, Admin or MSP Admin can save the SSP as a numbered version and approve it. A version keeps the SHA-256 of the
+  document and the facts it was made from, such as the score and the section sign-offs. **It does not keep the document**:
+  store the downloaded file yourself.
+- For CMMC Level 2 programs the scores submitted to SPRS can be recorded with a date, a score and a short note. An entry is
+  never edited; a wrong one is voided and stays in the list. PBC-GRC does not send anything to SPRS.
+- The report options of the SSP export can be saved for a program, so that everyone starts from the same choice.
+- The SSP can be downloaded as a Word file.
+
+### Assignments
+
+- An assignment can have a due date. A register can have a reviewer and a tool can have an owner. An assignment is a label
+  for follow-up and grants no access.
+- **Before going back to 0.6.1**, remove the register and tool assignments: they break its My Responsibilities screen.
+
+### Provider responsibility matrix
+
+- A provider's responsibility matrix (CSV) can be imported from the vendor register. It suggests Shared and Inherited labels
+  for objectives. Nothing changes until a person accepts a suggestion, and a label never changes a status or a score.
+
+### Evidence files
+
+- An evidence record takes its file once. Uploading a different file to the same record is refused (409): add the new file
+  as a new evidence record. Sending the same file again is accepted.
+- Evidence written by the vulnerability snapshot cannot be replaced by an upload.
+- "Check file now" asks the server to compare a stored file with the SHA-256 recorded at upload. Every role can use it.
+- The server no longer returns the storage path of an evidence file.
+
+### Errors and member changes
+
+- A control can no longer end up as Met when an objective is changed to not met at the same moment.
+- Two member changes made at the same moment can no longer leave an organization without an Owner.
+- When the database cannot say whether a person belongs to an organization, the request is refused with 503 and can be tried
+  again.
+- Requests that fail before they are processed are answered with JSON and a fixed message. Nothing from the request is
+  written to the log.
 
 ### Browser data of removed members
 
@@ -47,6 +94,11 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   upload to the server did not finish. Upload them before a person's access ends or is removed.
 - The audit trail and those files do not come back if the person is added again later.
 - Organizations that exist only in a browser are never removed this way.
+- **Signing out no longer loses a browser-only organization.** In earlier releases signing out, or a session ended by
+  the server, took such an organization out of the list, and the next page load deleted its implementation notes. It
+  is now kept in that browser, hidden while nobody is signed in, and shown again with the same role when the same
+  account signs in. Another account on that browser does not see it. Notes lost this way before the upgrade do not
+  come back.
 - On a browser shared by several accounts, the copy stays while another account on that browser still belongs to the
   organization.
 - **Before you restore or replace the server's database**, have every user upload their "Only in this browser" files.
@@ -86,4 +138,5 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 
 - The wording of the Privacy Policy and the Terms of Service was corrected to describe an installation you run
   yourself: what is stored where, that you hold the data and Pitch Black Cyber cannot delete it at the end of a
-  contract, and what the security statements cover. The "Last Updated" date shown in both documents was not changed.
+  contract, and what the security statements cover. The dates were not changed: the application still shows
+  "Effective Sept 2026", and the copies in the docs folder still say "Last Updated: September 1, 2026".

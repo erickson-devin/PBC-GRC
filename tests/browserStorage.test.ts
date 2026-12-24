@@ -24,7 +24,14 @@ import {
   runBrowserStorageScrub,
 } from '../src/services/browserStorageScrub';
 import { StorageService } from '../src/services/storageService';
-import { reconcileOrganizationCaches, removeDroppedOrganizations, removeOrganizationCache } from '../src/services/organizationCache';
+import {
+  parkBrowserOnlyOrganizations,
+  parkedOrganizationsOf,
+  reconcileOrganizationCaches,
+  removeDroppedOrganizations,
+  removeOrganizationCache,
+  withParkedOrganizations,
+} from '../src/services/organizationCache';
 import { redactLedgerNotesExcerpts, recordAuditEvent, verifyAuditChain, loadLedger, describeNotesForLedger, describeAddressForLedger } from '../src/data/audit/auditLogger';
 import { ingestAccretionDiscoveryPayload } from '../src/data/telemetry/assetRegistry';
 import type { AssessmentState } from '../src/types/cmmc';
@@ -938,6 +945,106 @@ async function main() {
   assert(
     helper.includes('EvidenceVault.clearTenantStrict(') && helper.includes('listLocalEvidenceCopies(') && !helper.includes('console.') && !helper.includes('catch'),
     'OE9 the evidence removal uses the strict clear, finds legacy copies, swallows and logs nothing', helper,
+  );
+
+  console.log('\n--- Browser-only organizations parked at sign-out (#435) ---');
+  const REG = 'pbc_live_tenants_v4';
+  const srv1 = makeTenant('srv1', true);
+  const brw1 = makeTenant('brw1', false);
+  const draft: Tenant = { ...makeTenant('tenant-live-default-01', false), isConfigured: false };
+  const u1 = { id: 'u1', roles: { srv1: 'VIEWER' as const, brw1: 'TENANT_OWNER' as const } };
+  const signedIn = (): MemoryStorage => {
+    const store = new MemoryStorage();
+    store.setItem(REG, JSON.stringify([srv1, brw1]));
+    for (const id of ['srv1', 'brw1']) store.setItem(ASSESSMENT_KEY_PREFIX + id, JSON.stringify(makeState(id, `n ${MARKER}`)));
+    return store;
+  };
+  const signedOut = (): MemoryStorage => {
+    const store = signedIn();
+    parkBrowserOnlyOrganizations(store, [srv1, brw1], u1);
+    return store;
+  };
+  const registry = (store: MemoryStorage) => JSON.parse(store.getItem(REG) ?? '[]') as Tenant[];
+  const parked1 = [{ ...brw1, parkedFor: { userId: 'u1', role: 'TENANT_OWNER' } }];
+  const notesKept = (store: MemoryStorage, id: string) => store.getItem(ASSESSMENT_KEY_PREFIX + id)!.includes(MARKER);
+
+  const bo1 = signedOut();
+  assert(JSON.stringify(registry(bo1)) === JSON.stringify(parked1), 'BO1 sign-out leaves only the browser-only organization in the registry, parked with its account and role', registry(bo1));
+
+  const bo2 = signedOut();
+  bo2.setItem(REG, JSON.stringify(withParkedOrganizations(bo2, [draft])));
+  const rBo2 = await runBrowserStorageScrub(bo2, () => undefined);
+  assert(notesKept(bo2, 'brw1') && !notesKept(bo2, 'srv1') && rBo2.keptBrowserOnly === 1, 'BO2 the scrub at the next load keeps the notes of a parked organization and not those of a server one', rBo2);
+
+  const bo3 = signedOut();
+  const mine = parkedOrganizationsOf(bo3, 'u1');
+  const theirs = parkedOrganizationsOf(bo3, 'u2');
+  assert(
+    JSON.stringify(mine) === JSON.stringify({ tenants: [brw1], roles: { brw1: 'TENANT_OWNER' } }) && theirs.tenants.length === 0 && Object.keys(theirs.roles).length === 0,
+    'BO3 only the account that signed out gets its organization and role back', mine,
+  );
+
+  const bo4 = signedOut();
+  bo4.setItem(REG, JSON.stringify(withParkedOrganizations(bo4, [srv1, brw1])));
+  await runBrowserStorageScrub(bo4, () => undefined);
+  assert(JSON.stringify(registry(bo4)) === JSON.stringify([srv1, brw1]) && notesKept(bo4, 'brw1'), 'BO4 once restored the entry is written unparked and once, and keeps its notes', registry(bo4));
+
+  const bo5 = signedOut();
+  parkBrowserOnlyOrganizations(bo5, [makeTenant('srv2', true)], { id: 'u2', roles: { srv2: 'VIEWER' } });
+  const bo5b = signedOut();
+  parkBrowserOnlyOrganizations(bo5b, [brw1], u1);
+  assert(
+    JSON.stringify(registry(bo5)) === JSON.stringify(parked1) && JSON.stringify(registry(bo5b)) === JSON.stringify(parked1),
+    'BO5 another account signing out keeps the parked entry and adds no server one; parking twice gives one entry', registry(bo5),
+  );
+
+  const bo6 = new MemoryStorage();
+  bo6.setItem(REG, JSON.stringify([{ ...makeTenant(draft.id, false), parkedFor: { userId: 'u1' } }]));
+  const bo6Out = withParkedOrganizations(bo6, [draft]);
+  assert(bo6Out.length === 2 && bo6Out[1].parkedFor?.userId === 'u1', 'BO6 a first-run draft does not displace a parked organization with the placeholder id', bo6Out);
+
+  const bo7 = seeded(['a', 'b', 'brw1'], { u1: ['a', 'b'] });
+  bo7.setItem(REG, JSON.stringify(parked1));
+  const n7b = reconcileOrganizationCaches(bo7, listing(['a']), withParkedOrganizations(bo7, []));
+  assert(JSON.stringify(n7b) === JSON.stringify(['b']) && kept(bo7, 'brw1'), 'BO7 a sync removes nothing of a parked organization', n7b);
+
+  const bo8 = new MemoryStorage();
+  bo8.setItem(REG, JSON.stringify([srv1]));
+  parkBrowserOnlyOrganizations(bo8, [srv1], u1);
+  const bo8b = new MemoryStorage();
+  bo8b.setItem(REG, 'garbage');
+  let bo8Threw = false;
+  try { parkedOrganizationsOf(bo8b, 'u1'); parkBrowserOnlyOrganizations(bo8b, [srv1], u1); } catch { bo8Threw = true; }
+  assert(
+    bo8.getItem(REG) === null && !bo8Threw && parkedOrganizationsOf(bo8b, 'u1').tenants.length === 0,
+    'BO8 with nothing to park the registry key goes; an unreadable registry never throws',
+  );
+
+  const bo9 = movedTo();
+  bo9.setItem(REG, JSON.stringify([{ ...makeTenant('old1', false), parkedFor: { userId: 'u2' } }]));
+  await removeDroppedOrganizations(bo9, listing(['a']), withParkedOrganizations(bo9, []), vault(['a', 'b']).clear, always);
+  assert(bo9.getItem(NOTES) !== null && bo9.getItem(CONTROL_MOVES) !== null, 'BO9 the failed-move notes and record of a parked organization stay');
+
+  const resetStart = tenantCtxSrc.indexOf('const resetForSignOut = useCallback');
+  const resetBody = tenantCtxSrc.slice(resetStart, tenantCtxSrc.indexOf('}, [commitPrograms, dropLiveData]);', resetStart));
+  const removalLine = resetBody.split('\n').find((l) => l.includes('.forEach(k => localStorage.removeItem(k))')) ?? '';
+  const authStart = tenantCtxSrc.indexOf('const syncAuthUser = useCallback');
+  const authBody = tenantCtxSrc.slice(authStart, tenantCtxSrc.indexOf('}, [liveTenants', authStart));
+  const initialStart = tenantCtxSrc.indexOf('useState<Tenant[]>(() => {');
+  const initialBody = tenantCtxSrc.slice(initialStart, tenantCtxSrc.indexOf('// Active tenant', initialStart));
+  assert(
+    resetBody.indexOf('tabOwnsStoredSession()') > 0 && resetBody.indexOf('parkBrowserOnlyOrganizations(') > resetBody.indexOf('tabOwnsStoredSession()') &&
+      removalLine.includes('CURRENT_USER_KEY') && !removalLine.includes('LIVE_TENANTS_STORAGE_KEY') && authBody.includes('parkedOrganizationsOf(') && initialBody.includes('parkedFor'),
+    'BO10 sign-out parks before clearing and keeps the registry, sign-in restores, and the first load hides parked entries', removalLine,
+  );
+
+  const bo11 = signedOut();
+  parkBrowserOnlyOrganizations(bo11, [makeTenant('brw2', false)], { roles: {} } as unknown as typeof u1);
+  const bo11Reg = registry(bo11) as Tenant[];
+  assert(
+    JSON.stringify(bo11Reg.filter(t => t.id !== 'brw2')) === JSON.stringify(parked1) && bo11Reg.find(t => t.id === 'brw2')?.parkedFor?.userId === '' &&
+      parkedOrganizationsOf(bo11, '').tenants.length === 0,
+    'BO11 parking without a user keeps what is already parked, and parks the rest for nobody so that no sign-in receives it', bo11Reg,
   );
 
   console.log('\n================================================================');

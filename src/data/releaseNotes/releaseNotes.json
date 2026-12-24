@@ -2,6 +2,76 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "0.7.0",
+      "date": "2026-12-23",
+      "summary": "Saved SSP versions and a record of SPRS submissions, due dates on assignments, a Review Queue, and suspension of an organization that the server enforces.",
+      "sections": [
+        {
+          "heading": "Before you update",
+          "items": [
+            "Upload the evidence files listed under Only in this browser. When a person no longer belongs to an organization, their browser now deletes what it kept for it, and those files have no other copy.",
+            "Take a backup of the database and the evidence folder first. This update corrects the recorded SHA-256 and size of some evidence copies once. The files are not changed.",
+            "Organizations marked as suspended before this update are active afterwards. A platform administrator has to suspend them again.",
+            "Reload the application in each open browser tab after the update."
+          ]
+        },
+        {
+          "heading": "System Security Plan",
+          "items": [
+            "Save the SSP as a numbered version and approve it. A version keeps a fingerprint of the document and the facts behind it, not the document: store the downloaded file yourself.",
+            "For CMMC Level 2, record each score submitted to SPRS with its date. A wrong entry is voided, not edited. The application does not send anything to SPRS.",
+            "Download the SSP as a Word file, and save the report options for a program so that everyone starts from the same choice."
+          ]
+        },
+        {
+          "heading": "Follow-up",
+          "items": [
+            "An assignment can have a due date. A register can have a reviewer and a tool can have an owner.",
+            "The Review Queue shows what is waiting for a person to confirm, and a card on the dashboard shows what may need attention.",
+            "The history of a program can be read as one timeline on the Audit Trail page."
+          ]
+        },
+        {
+          "heading": "Registers",
+          "items": [
+            "Import a provider's responsibility matrix (CSV) from the vendor register. It suggests Shared and Inherited labels, and nothing changes until a person accepts one.",
+            "The data inventory records whether a program handles ITAR or EAR data, and guided questions suggest CUI categories."
+          ]
+        },
+        {
+          "heading": "Evidence",
+          "items": [
+            "Check file now compares a stored file with the SHA-256 recorded at upload.",
+            "An evidence record keeps the file it was given. To use a different file, add a new evidence record.",
+            "Copies of evidence on equivalent controls now show the SHA-256 of the original where they showed Not recorded."
+          ]
+        },
+        {
+          "heading": "Organizations and members",
+          "items": [
+            "While an organization is suspended its members cannot open its data. They can still sign in and use their other organizations. Nothing is deleted.",
+            "When a person is removed or their access ends, the copy of that organization's data in their browser is deleted, normally at their next sign-in.",
+            "An organization that exists only in one browser is kept when you sign out, and comes back when the same account signs in on that browser. Before, signing out could lose its notes.",
+            "Remove from This Browser replaces Sanitize and Destroy. Earlier certificates of destruction for an organization stored on the server did not remove any server data."
+          ]
+        },
+        {
+          "heading": "Exports and audit trail",
+          "items": [
+            "Each download or print of a generated document is recorded in the audit trail of the browser that made it.",
+            "Three columns of the control matrix CSV are renamed or new. Check spreadsheets and scripts that read it."
+          ]
+        },
+        {
+          "heading": "Help and legal text",
+          "items": [
+            "About this page, in the header, explains the screen you are on.",
+            "The Privacy Policy and the Terms of Service now describe software installed on your own servers."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.6.1",
       "date": "2026-12-01",
       "summary": "The application opens faster, and a CMMC Level 1 program no longer offers POA&M drafts for an operating system past end of life.",
