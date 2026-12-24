@@ -1,5 +1,5 @@
 import { getAccountDormantDays } from './localAuth';
-import { findLocalUserByEmail, disableDormantLocalUser, listDormantCandidates, type LocalUser } from './localUsers';
+import { DAY_MS, isDormant, findLocalUserByEmail, disableDormantLocalUser, listDormantCandidates, type LocalUser } from './localUsers';
 import { platformAdminEmails } from './platformAdmin';
 import { accountLogRef } from './loginThrottle';
 import { listStoredPlatformAdminEmails } from '../platformSetup';
@@ -13,17 +13,6 @@ import type { AccountEventInput } from './accountEvents';
  * manage). The last enabled platform administrator is never disabled here: the installation would have nobody left to restore anyone
  * (the CLI `npm run auth:enable-user` is the break-glass). Logs carry counts, SQLSTATE codes and account references only.
  */
-
-const DAY_MS = 24 * 3_600_000;
-
-type ActivityTimes = Pick<LocalUser, 'lastLoginAt' | 'createdAt' | 'dormancyResetAt'>;
-
-/** True when the latest of the sign-in, creation and restore times is older than `days` before `now`. Never with days <= 0. */
-export function isDormant(u: ActivityTimes, now: Date, days: number): boolean {
-  if (!(days > 0)) return false;
-  const latest = Math.max(u.lastLoginAt?.getTime() ?? 0, u.createdAt.getTime(), u.dormancyResetAt.getTime());
-  return latest < now.getTime() - days * DAY_MS;
-}
 
 /** One startup line. */
 export function describeAccountDormancy(days: number): string {

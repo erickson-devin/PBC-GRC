@@ -64,6 +64,7 @@ import { errorMessage } from '../src/utils/errors';
 import { OWNER_LEVEL_ROLES, isOwnerLevel, isTenantRole } from '../src/utils/roles';
 import { isAffiliation, isUsPerson, membershipExpired, type Affiliation, type UsPerson } from '../src/utils/memberProfile';
 import { buildSchemaSql } from './schema';
+import { listBlockedAccountIds } from './auth/localUsers';
 import type { EnclaveStackProfile, TenantRole } from '../src/types/tenant';
 
 // In-memory tenant isolation state for fallback when local PostgreSQL is not running
@@ -900,6 +901,13 @@ export const lockTenantMembers = (c: pg.PoolClient, tenantId: string): Promise<p
 type MembersRun = (text: string, params: SqlParam[]) => Promise<pg.QueryResult>;
 const memoryMemberQueues = new Map<string, Promise<unknown>>(); // by tenant id
 
+/** Who asks for a member change. `role` is the request's role; with `fromMembership` it is read again under the member lock. */
+export interface MemberCaller { userId: string; role: TenantRole; fromMembership: boolean }
+
+/** The caller's role now; null when their membership is gone. A role from a token claim has no row to read again. */
+const callerRoleNow = (caller: MemberCaller, stored: unknown): TenantRole | null =>
+  !caller.fromMembership ? caller.role : isTenantRole(stored) ? stored : null;
+
 /**
  * Runs `fn` as the only member change of the tenant, so what it reads still holds when it writes: one PostgreSQL transaction under the
  * tenant's advisory lock, or a per-tenant queue in memory mode. Any failure is a MembershipUnavailableError, and nothing is committed.
@@ -934,29 +942,48 @@ async function membersTransaction<T>(tenantId: string, fn: (run: MembersRun) => 
   }
 }
 
-/** The tenant's member rows as a member change sees them: the named one, its (valid) role, and how many Tenant Owners there are. */
-async function readMembersForChange(run: MembersRun, tenantId: string, userId: string): Promise<{ row: pg.QueryResultRow | undefined; role: TenantRole | null; owners: number }> {
+/**
+ * The tenant's member rows as a member change sees them: the named one and its (valid) role, the caller's role now (null without a `caller`
+ * or a membership), and, when the named one is a Tenant Owner, how many OTHER Tenant Owners can sign in.
+ */
+async function readMembersForChange(
+  run: MembersRun,
+  tenantId: string,
+  userId: string,
+  caller?: MemberCaller
+): Promise<{ row: pg.QueryResultRow | undefined; role: TenantRole | null; otherOwners: number; callerRole: TenantRole | null }> {
   const { rows } = await run('SELECT * FROM tenant_users WHERE tenant_id = $1', [tenantId]);
   const row = rows.find((r) => r.user_id === userId);
-  return { row, role: row && isTenantRole(row.role) ? row.role : null, owners: rows.filter((r) => r.role === 'TENANT_OWNER').length };
+  const role = row && isTenantRole(row.role) ? row.role : null;
+  let otherOwners = 0;
+  if (role === 'TENANT_OWNER') {
+    const others = rows.filter((r) => r.role === 'TENANT_OWNER' && r.user_id !== userId).map((r) => String(r.user_id));
+    const blocked = await listBlockedAccountIds(others, run);
+    otherOwners = others.filter((id) => !blocked.has(id)).length;
+  }
+  return { row, role, otherOwners, callerRole: caller ? callerRoleNow(caller, rows.find((r) => r.user_id === caller.userId)?.role) : null };
 }
 
 /**
- * Adds a member or changes their role, deciding and writing in one step. `allowed` judges the member's current role (null: not a member);
- * the last Tenant Owner cannot be demoted. `clearedExpiry` is the access expiry date a promotion to an owner-level role removed.
+ * Adds a member or changes their role, deciding and writing in one step. `allowed` judges the member's current role (null: not a member) and
+ * the `caller`'s role now (null without a `caller`); a caller who is no longer a member is refused; the last Tenant Owner who can sign in
+ * cannot be demoted. `clearedExpiry` is the access expiry date a promotion to an owner-level role removed.
  */
 export function saveTenantMember(
   tenantId: string,
   member: { userId: string; email: string; name: string; role: TenantRole },
-  allowed: (current: TenantRole | null) => boolean
+  allowed: (current: TenantRole | null, callerRole: TenantRole | null) => boolean,
+  caller?: MemberCaller
 ): Promise<
   | { ok: true; member: TenantMember; previousRole: TenantRole | null; clearedExpiry: string | null }
-  | { ok: false; reason: 'forbidden' | 'last_owner'; currentRole: TenantRole | null }
+  | { ok: false; reason: 'caller_not_member' }
+  | { ok: false; reason: 'forbidden' | 'last_owner'; currentRole: TenantRole | null; callerRole: TenantRole | null }
 > {
   return membersTransaction(tenantId, async (run) => {
-    const { row, role: previousRole, owners } = await readMembersForChange(run, tenantId, member.userId);
-    if (!allowed(previousRole)) return { ok: false, reason: 'forbidden', currentRole: previousRole } as const;
-    if (previousRole === 'TENANT_OWNER' && member.role !== 'TENANT_OWNER' && owners <= 1) return { ok: false, reason: 'last_owner', currentRole: previousRole } as const;
+    const { row, role: previousRole, otherOwners, callerRole } = await readMembersForChange(run, tenantId, member.userId, caller);
+    if (caller && !callerRole) return { ok: false, reason: 'caller_not_member' } as const;
+    if (!allowed(previousRole, callerRole)) return { ok: false, reason: 'forbidden', currentRole: previousRole, callerRole } as const;
+    if (previousRole === 'TENANT_OWNER' && member.role !== 'TENANT_OWNER' && otherOwners === 0) return { ok: false, reason: 'last_owner', currentRole: previousRole, callerRole } as const;
     // An owner-level role never carries an expiry: a promotion clears it (the upsert does that).
     const clearedExpiry = isOwnerLevel(member.role) && previousRole && !isOwnerLevel(previousRole) ? dateOnly(row?.access_expires_on) : null;
     const written = await run(UPSERT_MEMBER, [member.userId, member.email, member.name, tenantId, member.role]);
@@ -965,18 +992,25 @@ export function saveTenantMember(
 }
 
 /**
- * Removes a member, deciding and deleting in one step. `allowed` judges the member's current role; the last Tenant Owner cannot be removed.
+ * Removes a member, deciding and deleting in one step. `allowed` judges the member's current role and the `caller`'s role now (null without a
+ * `caller`); a caller who is no longer a member is refused; the last Tenant Owner who can sign in cannot be removed.
  */
 export function removeTenantMember(
   tenantId: string,
   userId: string,
-  allowed: (current: TenantRole) => boolean
-): Promise<{ ok: true; previousRole: TenantRole } | { ok: false; reason: 'not_found' } | { ok: false; reason: 'forbidden' | 'last_owner'; currentRole: TenantRole }> {
+  allowed: (current: TenantRole, callerRole: TenantRole | null) => boolean,
+  caller?: MemberCaller
+): Promise<
+  | { ok: true; previousRole: TenantRole }
+  | { ok: false; reason: 'caller_not_member' | 'not_found' }
+  | { ok: false; reason: 'forbidden' | 'last_owner'; currentRole: TenantRole; callerRole: TenantRole | null }
+> {
   return membersTransaction(tenantId, async (run) => {
-    const { role, owners } = await readMembersForChange(run, tenantId, userId);
+    const { role, otherOwners, callerRole } = await readMembersForChange(run, tenantId, userId, caller);
+    if (caller && !callerRole) return { ok: false, reason: 'caller_not_member' } as const;
     if (!role) return { ok: false, reason: 'not_found' } as const;
-    if (!allowed(role)) return { ok: false, reason: 'forbidden', currentRole: role } as const;
-    if (role === 'TENANT_OWNER' && owners <= 1) return { ok: false, reason: 'last_owner', currentRole: role } as const;
+    if (!allowed(role, callerRole)) return { ok: false, reason: 'forbidden', currentRole: role, callerRole } as const;
+    if (role === 'TENANT_OWNER' && otherOwners === 0) return { ok: false, reason: 'last_owner', currentRole: role, callerRole } as const;
     await run('DELETE FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [tenantId, userId]);
     return { ok: true, previousRole: role } as const;
   });
@@ -1000,18 +1034,30 @@ export interface MemberProfilePatch {
  * Changes the profile fields of one member (the caller has already checked who may change what). Only the keys present in `patch` change.
  * Naming a primary contact clears the flag on the previous one in the same transaction. An owner-level member never keeps an expiry (the
  * UPDATE clears it whatever the patch says). `usPerson` also records who set it and when. Returns the profile before and after and the role,
- * or null when the member does not exist. Throws PrimaryContactConflictError when a concurrent request named another primary contact.
+ * or null when the member does not exist. With a `guard` the caller's role is read again in the same step: when they are no longer a member,
+ * or `allowed` says no, nothing is written and `refused` comes back with their role now and the member's role.
+ * Throws PrimaryContactConflictError when a concurrent request named another primary contact.
  */
 export async function updateTenantMemberProfile(
   tenantId: string,
   userId: string,
   patch: MemberProfilePatch,
-  actorUserId: string
-): Promise<{ before: MemberProfile; after: MemberProfile; role: TenantRole } | null> {
+  actorUserId: string,
+  guard?: { caller: MemberCaller; allowed: (target: TenantRole, callerRole: TenantRole) => boolean }
+): Promise<{ before: MemberProfile; after: MemberProfile; role: TenantRole } | { refused: true; callerRole: TenantRole | null; role: TenantRole } | null> {
+  const refusal = (role: TenantRole, stored: unknown) => {
+    if (!guard) return null;
+    const callerRole = callerRoleNow(guard.caller, stored);
+    return callerRole && guard.allowed(role, callerRole) ? null : ({ refused: true, callerRole, role } as const);
+  };
+
   if (isMemoryMode()) {
     const key = `${tenantId}__${userId}`;
     const existing = memoryTenantUsers.get(key);
     if (!existing || !isTenantRole(existing.role)) return null;
+    // No await between this check and the write below: nothing can change the caller's row in between.
+    const refused = refusal(existing.role, guard && memoryTenantUsers.get(`${tenantId}__${guard.caller.userId}`)?.role);
+    if (refused) return refused;
     const before = mapMemberProfile(existing);
     if (patch.primaryContact === true) {
       for (const [k, other] of memoryTenantUsers) {
@@ -1035,10 +1081,19 @@ export async function updateTenantMemberProfile(
   try {
     await client.query('BEGIN');
     await client.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', tenantId]);
+    await lockTenantMembers(client, tenantId);
     const current = await client.query('SELECT * FROM tenant_users WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE', [tenantId, userId]);
     if (current.rows.length === 0 || !isTenantRole(current.rows[0].role)) {
       await client.query('ROLLBACK');
       return null;
+    }
+    if (guard) {
+      const own = guard.caller.fromMembership ? await client.query('SELECT role FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [tenantId, guard.caller.userId]) : null;
+      const refused = refusal(current.rows[0].role, own?.rows[0]?.role);
+      if (refused) {
+        await client.query('ROLLBACK');
+        return refused;
+      }
     }
     const before = mapMemberProfile(current.rows[0]);
     const sets: string[] = [];

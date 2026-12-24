@@ -78,6 +78,11 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 
 - A control can no longer end up as Met when an objective is changed to not met at the same moment.
 - Two member changes made at the same moment can no longer leave an organization without an Owner.
+- An Owner whose account is disabled or dormant no longer counts as the organization's remaining Owner: the last Owner
+  who can sign in cannot be removed or demoted. If every Owner is disabled or dormant, promote another member or have
+  an administrator restore one first.
+- A member change is decided on the role the person holds when it is written. Someone whose role was lowered or removed
+  a moment earlier is refused (403).
 - When the database cannot say whether a person belongs to an organization, the request is refused with 503 and can be tried
   again.
 - Requests that fail before they are processed are answered with JSON and a fixed message. Nothing from the request is

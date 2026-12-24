@@ -10,16 +10,17 @@ import {
   __setLocalUserTimesForTests,
   createLocalUser,
   findLocalUserById,
+  isDormant,
   setLocalUserDisabled,
 } from '../server/auth/localUsers';
-import { __resetMemoryTenantsForTests, createTenantWithOwner, upsertTenantMember } from '../server/db';
+import { __resetMemoryTenantsForTests, __setMembershipClockForTests, createTenantWithOwner, upsertTenantMember } from '../server/db';
 import { __resetMemoryInvitationsForTests } from '../server/invitations';
 import { __resetPlatformSetupForTests, addPlatformAdmin, removePlatformAdmin } from '../server/platformSetup';
 import { __resetLoginThrottleForTests, __resetMfaStateForTests, __setMfaClockForTests } from '../server/routes/auth';
 import { __resetSessionsForTests } from '../server/auth/sessionStore';
 import { __resetMfaRequirementCacheForTests } from '../server/auth/mfaEnforcement';
 import { __resetAccountEventsForTests, listAccountEvents } from '../server/auth/accountEvents';
-import { disableDormantAccounts, isDormant } from '../server/auth/accountDormancy';
+import { disableDormantAccounts } from '../server/auth/accountDormancy';
 import { sessionCookieFrom } from './sessionCookieJar';
 
 /**
@@ -398,6 +399,30 @@ async function run() {
     delete process.env.ACCOUNT_DORMANT_DAYS;
   }
   assert(login13.status === 200 && (await findLocalUserById(o13.id))?.disabled === false, 'D13: with ACCOUNT_DORMANT_DAYS=0 an account idle for 400 days signs in', login13.status);
+
+  // ------------------------------------------------------------------------------------------------ D16
+  console.log('\n--- D16: restore re-reads the caller role (#445) ---');
+  const m3 = byEmail('assessor357@dorm.mil');
+  const ownerRow = { userId: owner.id, email: owner.email, name: owner.name };
+  const code = fresh(owner);
+  // The clock is read just before the request's own membership row: the demotion lands right after that read.
+  let armed = true;
+  __setMembershipClockForTests(() => {
+    if (armed) {
+      armed = false;
+      queueMicrotask(() => void upsertTenantMember(TENANT, { ...ownerRow, role: 'VIEWER' }));
+    }
+    return Date.now();
+  });
+  let late;
+  try {
+    late = await call('POST', `/tenants/${TENANT}/members/${m3.id}/restore`, { token: ownerTok, tenant: TENANT, body: { code } });
+  } finally {
+    __setMembershipClockForTests(null);
+  }
+  const m3U = await findLocalUserById(m3.id);
+  assert(late.status === 403 && late.body?.code === 'owner_required' && m3U?.disabled === true && m3U.disabledReason === 'dormant', 'D16: an Owner demoted while the restore runs is refused (403 owner_required) and the account stays disabled', [late.status, late.body, m3U?.disabledReason]);
+  await upsertTenantMember(TENANT, { ...ownerRow, role: 'TENANT_OWNER' });
 
   // ------------------------------------------------------------------------------------------------ D14, D15
   console.log('\n--- D14: the log ---');
