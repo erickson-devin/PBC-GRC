@@ -965,7 +965,8 @@ async function readMembersForChange(
 }
 
 /**
- * Adds a member or changes their role, deciding and writing in one step. `allowed` judges the member's current role (null: not a member) and
+ * Adds a member or changes their role, deciding and writing in one step. An existing member keeps the stored email and name: a role change is
+ * not a way to relabel a person (#458). `allowed` judges the member's current role (null: not a member) and
  * the `caller`'s role now (null without a `caller`); a caller who is no longer a member is refused; the last Tenant Owner who can sign in
  * cannot be demoted. `clearedExpiry` is the access expiry date a promotion to an owner-level role removed.
  */
@@ -986,7 +987,7 @@ export function saveTenantMember(
     if (previousRole === 'TENANT_OWNER' && member.role !== 'TENANT_OWNER' && otherOwners === 0) return { ok: false, reason: 'last_owner', currentRole: previousRole, callerRole } as const;
     // An owner-level role never carries an expiry: a promotion clears it (the upsert does that).
     const clearedExpiry = isOwnerLevel(member.role) && previousRole && !isOwnerLevel(previousRole) ? dateOnly(row?.access_expires_on) : null;
-    const written = await run(UPSERT_MEMBER, [member.userId, member.email, member.name, tenantId, member.role]);
+    const written = await run(UPSERT_MEMBER, [member.userId, row?.user_email ?? member.email, row?.user_name ?? member.name, tenantId, member.role]);
     return { ok: true, member: mapMemberRow(written.rows[0]), previousRole, clearedExpiry } as const;
   });
 }
