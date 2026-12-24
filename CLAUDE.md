@@ -6,15 +6,15 @@ On-prem CMMC / NIST compliance platform: React + Vite client (`src/`), Express 5
 
 Node is on PATH (v24 locally; CI and the Dockerfile use Node 22, `engines` is `>=22.13`). Run from the repo root.
 
-| Gate | Command | Baseline (2026-12-01, release 0.6.1, branch `release/0.6.1`) |
+| Gate | Command | Baseline (2026-12-23, release 0.7.0) |
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) | exit 0 |
-| Build | `npm run build` (`tsc && vite build`) | exit 0; the entry chunk is about 856 kB and the build fails when it goes over 1000 kB (`scripts/entryChunkBudget.ts`): load a new screen on demand with `lazyScreen` in `src/App.tsx` instead of raising the budget |
-| Tests | `npm run test:all` (about 3m) | exit 0: 194 suites, 190 `TEST RESULTS` lines, 13718 of 13718 assertions |
+| Build | `npm run build` (`tsc && vite build`) | exit 0; the entry chunk is about 902 kB and the build fails when it goes over 1000 kB (`scripts/entryChunkBudget.ts`): load a new screen on demand with `lazyScreen` in `src/App.tsx` instead of raising the budget |
+| Tests | `npm run test:all` (about 3m) | exit 0: 216 suites, 212 `TEST RESULTS` lines, 15655 of 15655 assertions |
 | One suite | `npx tsx tests/<name>.test.ts` (or `npm run test:<name>`) | each prints a final `📊 TEST RESULTS: n / n` line |
 | Node 22 (what CI runs) | `npx -y -p node@22 -- npm run test:all` | passes |
 | Dead code (report only, not in CI) | `npm run dead-code -- --base origin/main` (the whole repo without `--base`; `--help` for the flags) | `--base`: nothing new on a branch you finished. Whole repo (2026-12-15): 119 unused exports (73 of them redundant `export default` lines), 5 orphaned files, 67 in frozen files (never edit). Intentional cases go in `scripts/findUnused.allow.json` with a reason |
-| Exporter (Python) | `cd exporters/pbc-vm-exporter && python -m pytest -q` (venv: `python -m venv .venv`, then `pip install -e ".[dev]"`) | 475 passed, 2 skipped; CI job "exporter" |
+| Exporter (Python) | `cd exporters/pbc-vm-exporter && python -m pytest -q` (venv: `python -m venv .venv`, then `pip install -e ".[dev]"`) | 477 passed, 2 skipped; CI job "exporter" |
 
 * CI (`.github/workflows/ci.yml`) runs three jobs on every PR to `main`: `test` (the three gates: typecheck, build, tests), `exporter` (pytest plus the offline dry run) and `live-postgres` (row-level security and the other checks that need a real PostgreSQL, which cannot run locally); `docker-publish.yml` repeats them on `main` before publishing an image. There is no lint, format, locale or spec-parity gate, and no linter or formatter is configured: **match the surrounding style by hand**. `/test` runs all of the above.
 * Suites run against the in-memory store (`DB_MODE=memory`, set by `tests/testEnv.ts`): no database or secrets. Suites that boot the server share **port 8080**, so **never run two of them at the same time**.

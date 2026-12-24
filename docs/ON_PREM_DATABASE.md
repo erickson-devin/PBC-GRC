@@ -137,6 +137,11 @@ above), and that new password is checked against the full history. The person's 
 History starts empty after the upgrade that adds this. Lowering N trims at the next change;
 raising it does not bring trimmed entries back. A change costs up to N bcrypt comparisons.
 
+**Password hashing cost (`LOCAL_AUTH_BCRYPT_COST`).** The bcrypt cost for new password hashes: a whole number from 4 to 15,
+default 12. Any other value is ignored without a message and 12 is used. Each step up doubles the time a sign-in or password
+change takes. Existing hashes keep the cost they were made with until the password changes. Leave it unset: a value below 12
+weakens stored passwords. The compose file does not pass it to the container, so it applies to source installs only.
+
 **Browser sessions (cookie).** The session is an HttpOnly cookie `pbc_session` (SameSite=Strict, Path=/api, lifetime = the
 session's, 8 h by default) that page script cannot read and that is never kept in browser storage; the page keeps only a
 random session reference. `Secure` is set when the request is HTTPS: TLS at the proxy with `TRUST_PROXY` naming the proxy and
@@ -440,21 +445,6 @@ afterwards, and it is all intended.
 * **Account event log.** It now accepts `vm_token_created` and `vm_token_revoked` (issue #214), and `membership_updated`,
   `announcement_posted` and `announcement_withdrawn` (issues #258, #260). The three new codes are a one-way widening of the
   check: an older image still starts but shows such rows as unrecognised, and the check cannot be narrowed again.
-* **Organization suspension (issue #416).** `tenants` gains the column `suspended_at`, set while a platform administrator has
-  suspended the organization. No rows are changed at upgrade.
-  * Refused while suspended: every request on the organization's data by a signed-in person (403, reason `tenant_suspended`)
-    and every scanner push or check with one of its service tokens (403 `tenant_suspended`). The tokens are not revoked and
-    work again after reactivation.
-  * Still open: sign-in and account pages, the list of the person's organizations (which marks the suspended one), what's new,
-    accepting an invitation and the platform console. Jobs already running, the vulnerability scheduler and retention continue.
-  * A platform administrator who is a member of the organization is not refused. One who is not a member gets no access from
-    this.
-  * The account event log accepts `tenant_suspended` and `tenant_reactivated`, another one-way widening of the check.
-  * **Rolling back:** an older image ignores the column, so it stops enforcing a suspension. Before rolling back, decide how
-    to keep people out of a suspended organization (for example by removing its members).
-* **Platform organization list (issue #424).** Platform administrators can list every organization: name, id, suspension,
-  active member count and whether they belong to it. An upgrade adds one SELECT-only policy
-  (`rls_tenants_platform_directory`) and changes no rows.
 * **Member access expiry, affiliation, US person flag and primary contact (issues #258, #259).** `tenant_users` gains the
   columns `access_expires_on` (a date), `affiliation`, `us_person`, `us_person_recorded_by`, `us_person_recorded_at` and
   `is_primary_contact`, two value checks and a unique index that allows one primary contact per tenant. No rows are changed:
@@ -540,11 +530,6 @@ One environment variable is added: `ACCOUNT_DORMANT_DAYS` (empty means the defau
   it does not recognise, and it never deletes a row of these tables. A member who leaves, or a team that is removed, keeps its assignments (they show as "no
   longer a member" or "team removed"); deleting a program removes its assignments, and deleting a team that still has assignments is refused unless the
   owner forces it. **Nothing in this change is one-way.** An assignment is a label: it grants no access, and the sign-off of an SSP section is unchanged.
-* **Due dates, register reviewers and tool owners (#364).** One nullable column, `program_assignments.due_on` (a date), added with `ADD COLUMN IF NOT EXISTS` after the
-  table is created, so an older image ignores it. The new target kinds `register` (the reviewer of the tools, document or data inventory register) and `tool` (the
-  owner of a tool) fit the existing pattern CHECK: no constraint changes. The history of an assignment adds `detail.due { from, to }` (dates only) when the date
-  changes. Deleting a tool removes its owner assignments in every program of the organization. Downgrade note: an older image's My Responsibilities screen breaks
-  while `register` or `tool` assignments exist, so remove them before going back.
 * **Program summary and global search add no table.** The program summary (the journey bar and the dashboard) reads existing data and returns counts and
   dates only. The global search takes its text in the request body (never in a URL), runs a case-insensitive substring match (`ILIKE`, no database extension
   is needed), is limited to 60 searches a minute per user, is never cached and never logs the text searched for or a snippet of what was found.
@@ -587,26 +572,6 @@ Two environment variables are added: `VM_WARN_ONLY_SEVERITIES` (empty means the 
   `program_os_lifecycle_drafts` (draft POA&M items for operating systems past end of life: a draft is part of the POA&M exports only after a person
   accepts it) and `program_device_lifecycle_events` (the history: counts, ids and the note's digest and length, never the note; append-only). Nothing here
   writes an asset, an existing POA&M item or a control. An older image ignores the three tables. **Nothing in this change is one-way.**
-* **Provider responsibility matrix imports (issue #334).** Two new tables, both following the program row-level-security pattern:
-  `program_responsibility_imports` (one row per imported file: the provider chosen at upload, the framework, the file's SHA-256 and byte length, and counts)
-  and `program_responsibility_suggestions` (one row per objective the file proposes a Shared or Inherited label for, with its review state). The file itself,
-  its name and the provider's name are not stored; the provider is a vendor of the register and is cleared from a row when that vendor is deleted. A
-  suggestion changes nothing until a person accepts it, and accepting sets the objective's responsibility label only (the history records the person; no
-  status, roll-up, score or POA&M item changes). Deleting an import removes its suggestions and keeps the labels already accepted. An older image ignores
-  the two tables. **Nothing in this change is one-way.**
-* **Stored SSP versions and SPRS submissions (issues #361, #362).** Three new tables, all following the program row-level-security pattern and all
-  append-only (a trigger refuses UPDATE and TRUNCATE; a program's delete removes its rows): `program_ssp_versions` (one row per saved version of the SSP: the
-  SHA-256 and byte length of the generated document, the framework, baseline and scoping, the control count, the SPRS score, POA&M dates and section sign-offs
-  the server read when it was saved, and who saved it), `program_sprs_submissions` (the history of scores submitted to SPRS: a date, a score, the version
-  it names, if any, and an optional note of at most 500 characters) and `program_ssp_record_events` (approving or deleting a version and voiding a
-  submission; a record's status is read from these rows). The document text is never stored, so a version proves what was generated without keeping it;
-  the note is the only free text and may be CUI, so treat a backup like the notes of the register. An approved version is never changed. An older image
-  ignores the three tables. **Nothing in this change is one-way.**
-* **SSP report options saved per program (issue #363).** One nullable column, `programs.ssp_report_options`: the report options a server-backed program's
-  SSP export window starts from (six switches, booleans only, never CUI). Empty means the full plan, which is never stored. It is added with
-  `ADD COLUMN IF NOT EXISTS` and an inline CHECK that is never dropped and re-added. Each change is recorded in `program_inventory_events` (action
-  `ssp_report_options_changed`, the option keys that are off before and after, never text). An older image ignores the column and leaves it
-  untouched; restoring a backup taken before the upgrade gives every program the full plan. **Nothing in this change is one-way.**
 * **Network and data flow diagrams in the SSP (issue #244) add no table.** A diagram is an approved document of the register linked to its checklist
   entry. The checklist gains three recommended entries (a data flow diagram for CMMC Level 2, and a network diagram and a data flow diagram for NIST SP
   800-53), so the "expected documents" count of those programs rises after the upgrade. The printed or downloaded SSP now contains the diagram images,
@@ -639,6 +604,108 @@ Take the backup in step 1 below as for every deploy; rolling back is only settin
   stays in the POA&M and its exports. Nothing is deleted. Other frameworks are unchanged.
 * **Dependencies.** The npm packages were updated within their current major versions (Express 5.3.0, pg 8.23.1, React 19.3.1 among them).
   No package was added.
+
+### Upgrading from 0.6.1 to 0.7.0
+
+Take the backup in step 1 below first. The schema changes apply themselves at the first start. Coming from an older release, read
+the sections above as well. What people will notice on screen is in [RELEASE_NOTES.md](RELEASE_NOTES.md).
+
+**Before you upgrade**
+
+* Decide which organizations must be suspended. A suspension set in 0.6.1 was only a mark in one administrator's browser and is
+  not carried over: every organization is active after the upgrade until a platform administrator suspends it.
+* Have users upload the evidence files their browser lists under "Only in this browser". From this release a browser deletes what
+  it kept for an organization once the server no longer lists that person as a member, and those files have no other copy.
+* Check scripts that call the API (see "What changes for scripts" below).
+
+**What the first start does to the database**
+
+* **One repair updates existing rows.** Evidence copied to an equivalent control of another framework could be stored with a
+  placeholder instead of its SHA-256. Each such copy in `evidence_metadata` takes the SHA-256 and the size of its original, once.
+  Only a copy that differs from its original changes, and only when the original has a real SHA-256 and belongs to the same
+  organization; a copy that has no program yet is skipped. Originals, files on disk and all other columns are not touched. The
+  repair briefly lifts and restores row security on the table inside one statement, like the earlier one-time data fixes, and a
+  comment on the column marks it as done.
+* **Everything else adds and changes no existing row:**
+  * `tenants.suspended_at`: set while an organization is suspended (issue #416).
+  * `rls_tenants_platform_directory`: a SELECT-only policy that lets the server list every organization for a platform
+    administrator (name, id, suspension, active member count and whether they belong to it; issue #424).
+  * `program_ssp_versions`, `program_sprs_submissions` and `program_ssp_record_events` (issues #361, #362): saved SSP versions,
+    the scores submitted to SPRS, and the approvals, deletions and voids of both. All three are append-only: a trigger refuses
+    UPDATE and TRUNCATE, and deleting a program removes its rows. A version holds the SHA-256 and length of the document and the
+    facts read when it was saved, never the document text, and an approved version is never changed. The note of a submission
+    (at most 500 characters) may be CUI, so treat a backup like the notes of the register.
+  * `program_responsibility_imports` and `program_responsibility_suggestions` (issue #334): imports of a provider's
+    responsibility matrix and the labels they suggest. The file, its name and the provider's name are not stored; the provider is
+    a vendor of the register and is cleared from a row when that vendor is deleted. A suggestion changes nothing until a person
+    accepts it, and accepting sets the objective's responsibility label only (the history records the person). Deleting an
+    import removes its suggestions and keeps the labels already accepted.
+  * `programs.ssp_report_options` (issue #363): the report options a program's SSP export starts from, six switches, never CUI.
+    Empty means the full plan. Each change is recorded in `program_inventory_events` (action `ssp_report_options_changed`, the
+    option keys that are off before and after, never text).
+  * `program_assignments.due_on` (issue #364): an optional due date. Assignments can now also name the reviewer of a register and
+    the owner of a tool (target kinds `register` and `tool`). The history of an assignment adds `detail.due { from, to }` (dates
+    only) when the date changes, and deleting a tool removes its owner assignments in every program of the organization.
+  * `program_data_inventory.handles_itar` and `handles_ear`: whether the program handles ITAR or EAR data. Empty means not
+    answered.
+  * The account event log accepts `tenant_suspended` and `tenant_reactivated`. The check is rebuilt once.
+* The five new tables follow the program row-level-security pattern, and the database role needs nothing new.
+
+One environment variable is added: `SSP_AI_GAP_OBJECTIVES` (empty means the behaviour of 0.6.1; see `docs/SSP_IMPORT.md`).
+
+**Organization suspension**
+
+* While an organization is suspended, every request by a signed-in member for its data is refused (403, reason
+  `tenant_suspended`), and so is every scanner push or check with one of its service tokens (403 `tenant_suspended`). The tokens
+  are not revoked and work again after reactivation.
+* Sign-in and account pages, the list of the person's organizations (which marks the suspended one), what's new, accepting an
+  invitation and the platform console stay open. Jobs already running, the vulnerability scheduler and retention continue.
+* A platform administrator who is a member of the organization is not refused. One who is not a member gets no access from this.
+
+**What changes for scripts**
+
+* An evidence record takes its file once. Uploading different content to a record that already has its file answers 409
+  `evidence_already_uploaded`: create a new evidence record instead. Sending the same content again is accepted. A record written
+  by the vulnerability snapshot refuses every upload (409 `evidence_system_managed`).
+* Evidence answers no longer contain the storage path on the server.
+* A request that fails before it reaches a route, or in a route that stops unexpectedly, is answered with JSON (`error` and `code`),
+  for example 400 `malformed_request` or 413 `request_too_large`. The log holds one line with the type and status, never the
+  request.
+* When the database cannot answer who belongs to an organization, the request is refused with 503 `membership_unavailable`. Try
+  again; nothing was written.
+
+**Check the upgrade**
+
+1. `GET /api/v1/health` reports `"version":"0.7.0"` and `"database":"connected"`.
+2. `docker compose logs singularity-app` shows
+   `[PostgreSQL] Database schema, control mappings, and RLS policies verified.` and no `[FATAL]`.
+3. The new tables and the repair marker exist (this only reads; expect `5` and a text that ends in `(#396)`):
+
+   ```bash
+   docker exec singularity-db psql -U postgres -d cmmc_compliance_db -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('program_ssp_versions', 'program_sprs_submissions', 'program_ssp_record_events', 'program_responsibility_imports', 'program_responsibility_suggestions')"
+   docker exec singularity-db psql -U postgres -d cmmc_compliance_db -c "SELECT col_description('evidence_metadata'::regclass, (SELECT attnum FROM pg_attribute WHERE attrelid = 'evidence_metadata'::regclass AND attname = 'file_hash'))"
+   ```
+4. Ask people to reload browser tabs that were open during the upgrade.
+
+**Rolling back to 0.6.1.** The way back that also returns the data to its earlier state is step 4: restore the dump, then set
+`IMAGE_TAG` back. Everything recorded since the upgrade is lost. A 0.6.1 image also starts on the upgraded database without a
+restore, because it ignores the new tables and columns, but take care of these first:
+
+* **It does not enforce a suspension.** Members and scanners of a suspended organization get in again. List the suspended
+  organizations and decide how to keep people out, for example by removing the members:
+
+  ```bash
+  docker exec singularity-db psql -U postgres -d cmmc_compliance_db -c "SELECT id, name, suspended_at FROM tenants WHERE suspended_at IS NOT NULL"
+  ```
+* **Its My Responsibilities screen breaks while `register` or `tool` assignments exist.** Remove them in the application before
+  going back, or delete them afterwards (this cannot be undone and is not recorded in the history):
+
+  ```bash
+  docker exec singularity-db psql -U postgres -d cmmc_compliance_db -c "DELETE FROM program_assignments WHERE target_kind IN ('register', 'tool')"
+  ```
+* It shows the two new account event codes as unrecognised, and the check cannot be narrowed again.
+* The evidence repair stays in place and does no harm. It does not run a second time: copies made while 0.6.1 runs again can carry
+  a placeholder, and a later upgrade does not repair them.
 
 What makes an upgrade safe is the release routine around it:
 
@@ -701,17 +768,23 @@ its tenant's imports are listed.
 **Is the app looking at the right database?** If everyone is signed out and nobody can sign in after a deploy, check before
 changing anything: `docker inspect singularity-db --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'`
 shows the data directory in use, `docker exec singularity-db psql -U postgres -l` lists the databases, and
-`docker exec singularity-db psql -U postgres -d app_db -c "SELECT count(*) FROM local_users"` shows whether accounts exist.
+`docker exec singularity-db psql -U postgres -d cmmc_compliance_db -c "SELECT count(*) FROM local_users"` shows whether accounts exist.
 `PLATFORM_ADMIN_EMAILS` closes the first-time setup wizard: on an empty database with it set, create the administrator with
 `docker exec -e LOCAL_USER_PASSWORD singularity-app npm run auth:create-user -- <email> "<name>"` (set
 `LOCAL_USER_PASSWORD` in the shell first, for example with `read -rs LOCAL_USER_PASSWORD && export LOCAL_USER_PASSWORD`).
 
 ## Existing data volume (already initialised before this change)
 
-The init script only runs when the volume is first created. For an existing deployment, run once as the admin user:
+The init script only runs when the volume is first created. For an existing deployment, run this once as the admin user,
+connected to the application database (`docker exec -it singularity-db psql -U postgres -d cmmc_compliance_db`):
 
 ```sql
-CREATE ROLE grc_app WITH LOGIN PASSWORD '...' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+CREATE ROLE grc_app WITH LOGIN PASSWORD '...' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+-- the application role may not create extensions, so they must exist before the app starts:
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+-- only the roles named here may connect to the database:
+REVOKE ALL ON DATABASE cmmc_compliance_db FROM PUBLIC;
 GRANT CONNECT ON DATABASE cmmc_compliance_db TO grc_app;
 GRANT USAGE, CREATE ON SCHEMA public TO grc_app;
 -- tables created earlier by the admin user must be owned by (or granted to) the app role:

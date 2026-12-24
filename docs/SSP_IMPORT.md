@@ -80,15 +80,18 @@ Tests: `npm run test:ssp-import`.
 Needs a local Ollama server. `docker-compose.yml` includes one with GPU support as an optional profile: add
 `COMPOSE_PROFILES=ai` to `.env` (or run `docker compose --profile ai up -d`), then load the model once with
 `docker compose exec ollama ollama pull llama3.2:3b`. Ollama is not a dependency of the app, so a host without a GPU still
-starts and imports use rule-based matching. To use an Ollama already running on the host instead, set
-`OLLAMA_BASE_URL=http://host.docker.internal:11434` (on Linux add `extra_hosts: ["host.docker.internal:host-gateway"]` to the
-app service). The variables are in `.env.example`; outside Docker, set `SSP_AI_ENABLED=true`.
+starts and imports use rule-based matching. To use an Ollama already running on the host instead, change the
+`OLLAMA_BASE_URL` line of the app service in `docker-compose.yml` to `http://host.docker.internal:11434` (compose does not read
+it from `.env`; on Linux also add `extra_hosts: ["host.docker.internal:host-gateway"]` there). The variables are in
+`.env.example`; outside Docker, set `SSP_AI_ENABLED=true`.
 Release note: the default model is now `llama3.2:3b`. A source install without `OLLAMA_MODEL` that only pulled the 8B model
 reports `model_missing` and uses rule-based matching until it pulls the 3B model or sets `OLLAMA_MODEL`.
 
 **Documents never leave your network.** The base URL comes from server configuration only. A host that is not on this machine
-or a private network (loopback, RFC 1918, a bare Docker service name, `*.local` / `*.internal`) is refused, unless an operator
-sets `OLLAMA_ALLOW_REMOTE=true`. The platform never downloads a model: an air-gapped install loads it ahead of time.
+or a private network (loopback, RFC 1918, a bare Docker service name, `*.local` / `*.internal`) is refused. Leave
+`OLLAMA_ALLOW_REMOTE` unset: it switches this check off, SSP text would then leave your network, and the compose file
+deliberately does not pass it to the container. The platform never downloads a model: an air-gapped install loads it ahead of
+time.
 
 **Checked before work starts.** When the AI option is chosen the upload is refused with the reason (switched off, Ollama
 unreachable, or the model not installed and how to load it) before anything is stored. The model is checked again when the
