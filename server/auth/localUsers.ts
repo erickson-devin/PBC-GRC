@@ -486,6 +486,12 @@ export function isDormant(u: ActivityTimes, now: Date, days: number): boolean {
   return latestActivity(u) < now.getTime() - days * DAY_MS;
 }
 
+/** When the account went dormant: when it was disabled, or when its inactivity period ran out if that came first (the sweep runs daily). Null when neither applies. */
+export function wentDormantAt(u: ActivityTimes & Pick<LocalUser, 'disabledAt'>, days: number): Date | null {
+  const times = [...(u.disabledAt ? [u.disabledAt.getTime()] : []), ...(days > 0 ? [latestActivity(u) + days * DAY_MS] : [])];
+  return times.length > 0 ? new Date(Math.min(...times)) : null;
+}
+
 /** Enabled accounts whose latest sign-in, creation or restore is older than `cutoff`, by id. */
 export async function listDormantCandidates(cutoff: Date, limit = 1000): Promise<LocalUser[]> {
   if (getDbMode() === 'memory') {

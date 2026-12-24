@@ -225,10 +225,27 @@ async function run() {
 
   const bobToken = signLocalToken({ id: bob.id, email: 'bob@enclave.mil', name: 'Bob' }).token; // no `ver` claim: what a token minted before 5.9 looks like
   assert((await call('GET', '/controls', { token: bobToken, tenant: tenantId })).status === 403, 'a valid local user who is not a member gets 403');
-  const add = await call('POST', `/tenants/${tenantId}/members`, { token: annToken, tenant: tenantId, body: { userId: bob.id, email: 'bob@enclave.mil', role: 'ASSESSOR' } });
-  assert(add.status === 201, 'the owner adds Bob as ASSESSOR');
+  // #440: a person joins only by accepting an invitation
+  const addBob = (role: string) => call('POST', `/tenants/${tenantId}/members`, { token: annToken, tenant: tenantId, body: { userId: bob.id, email: 'bob@enclave.mil', role } });
+  const direct = await addBob('ASSESSOR');
+  assert(direct.status === 403 && direct.body?.code === 'invitation_required' && (await call('GET', '/controls', { token: bobToken, tenant: tenantId })).status === 403, 'I440-1: adding a non-member directly -> 403 invitation_required, and Bob still has no access', [direct.status, direct.body]);
+  const invited = await call('POST', `/tenants/${tenantId}/invites`, { token: annToken, tenant: tenantId, body: { email: 'bob@enclave.mil', role: 'ASSESSOR' } });
+  const members = await call('GET', `/tenants/${tenantId}/members`, { token: annToken, tenant: tenantId });
+  const invites = await call('GET', `/tenants/${tenantId}/invites`, { token: annToken, tenant: tenantId });
+  const bobInvite = (invites.body?.invitations as Record<string, any>[] | undefined)?.find((i) => i.email === 'bob@enclave.mil');
+  assert(
+    invited.status === 201 && members.status === 200 && !(members.body?.members as Record<string, any>[]).some((m) => m.userId === bob.id) && bobInvite !== undefined && ['account', 'lastLoginAt', 'disabled', 'disabledAt'].every((k) => !(k in bobInvite)),
+    'I440-2: an invitation does not make Bob a member and carries no account facts',
+    [invited.status, members.body, bobInvite]
+  );
+  const early = await call('POST', `/tenants/${tenantId}/members/${bob.id}/restore`, { token: annToken, tenant: tenantId, body: { code: '123456' } });
+  assert(early.status === 404, 'I440-3: restore while the invitation is pending -> 404', [early.status, early.body]);
+  const accepted = await call('POST', '/invites/accept', { token: bobToken, body: { token: invited.body?.token } });
+  assert(accepted.status === 200 && accepted.body?.role === 'ASSESSOR' && accepted.body?.previousRole === null, 'I440-4: Bob accepts and joins as ASSESSOR', [accepted.status, accepted.body]);
   assert((await call('GET', '/controls', { token: bobToken, tenant: tenantId })).status === 200, 'Bob can now read');
   assert((await call('PUT', '/controls/AC.L1-3.1.1', { token: bobToken, tenant: tenantId, body: { status: 'MET' } })).status === 403, 'but the read-only role holds for local users too (403)');
+  const changed = await addBob('VIEWER');
+  assert(changed.status === 200 && changed.body?.created === false && changed.body?.previousRole === 'ASSESSOR', 'I440-5: changing the role of an existing member works as before', [changed.status, changed.body]);
 
   const ghostToken = signLocalToken({ id: 'lu_ghost_no_account', email: 'ghost@enclave.mil', name: 'Ghost' }).token;
   const ghostMe = await call('GET', '/auth/me', { token: ghostToken });

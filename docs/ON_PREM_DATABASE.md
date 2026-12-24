@@ -236,11 +236,11 @@ signed in. A daily sweep disables the dormant accounts, and a sign-in with the r
 and disables it on the spot (the answer is the same as for a wrong password). A disable for inactivity ends the account's
 sessions but keeps its second factor. The last enabled platform administrator is never disabled this way. A platform
 administrator restores any account with Enable in the administration console; a Tenant Owner or MSP Admin can restore a
-dormant member whose role they manage, with their own authenticator code. The break-glass, run at the server's keyboard, is
-`npm run auth:enable-user -- <email>`. After the upgrade every existing account gets a full period first, so nobody is disabled
-by the upgrade itself. The measure is the last sign-in, not the last activity: with a very long `LOCAL_AUTH_TOKEN_TTL_SECONDS` a
-person who stays signed in can look inactive. This release adds columns to `local_users` at startup (`disabled_reason`,
-`disabled_at`, `dormancy_reset_at`); no rows are rewritten.
+dormant member whose role they manage, with their own authenticator code, if the person was already a member when the account
+went dormant. The break-glass, run at the server's keyboard, is `npm run auth:enable-user -- <email>`. After the upgrade every
+existing account gets a full period first, so nobody is disabled by the upgrade itself. The measure is the last sign-in, not
+the last activity: with a very long `LOCAL_AUTH_TOKEN_TTL_SECONDS` a person who stays signed in can look inactive. This release
+adds columns to `local_users` at startup (`disabled_reason`, `disabled_at`, `dormancy_reset_at`); no rows are rewritten.
 
 **Account events.** Password changes and resets, second-factor enrolment, regeneration and reset, disable and enable, role
 changes, member removal, sign-out and refused step-ups are recorded in `local_account_events`: who (an id or a kind, never a name

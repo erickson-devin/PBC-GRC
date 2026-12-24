@@ -21,6 +21,7 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   organization is active until a platform administrator suspends it again.
 - **Reload browser tabs that were open during the upgrade.** A tab left open can say that a page could not be loaded.
 - **Check scripts that upload evidence or read API errors.** See "Evidence files" and "Errors and member changes".
+  Scripts that add members through the API must send invitations instead.
 
 ### Organization suspension
 
@@ -83,6 +84,10 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   an administrator restore one first.
 - A member change is decided on the role the person holds when it is written. Someone whose role was lowered or removed
   a moment earlier is refused (403).
+- New members join only by accepting an invitation. A request that adds an account directly by its id is refused (403
+  `invitation_required`). Changing the role of an existing member works as before.
+- An Owner or MSP Admin can restore a dormant account only if the person was already a member when the account went
+  dormant. Otherwise a platform administrator restores it.
 - When the database cannot say whether a person belongs to an organization, the request is refused with 503 and can be tried
   again.
 - Requests that fail before they are processed are answered with JSON and a fixed message. Nothing from the request is

@@ -30,6 +30,8 @@ declare global {
       tenantRole?: TenantRole;
       /** True when tenantRole was read from the caller's tenant_users row (not a token claim or the dev default). */
       tenantRoleFromMembership?: boolean;
+      /** True for a dev/test mock token (never in production: see isMockAuthAllowed). */
+      devMockToken?: boolean;
       /** The program (authorization boundary) the request runs in; set by the program-context middleware, not by authentication. */
       programId?: string;
       program?: Program;
@@ -409,6 +411,7 @@ async function handle(req: Request, res: Response, next: NextFunction, requireTe
     const resolvedRole = await resolveTenantRole(identity, resolved.tenantId, devMock, resolved.memberRole);
     req.tenantRole = resolvedRole.role;
     req.tenantRoleFromMembership = resolvedRole.fromMembership;
+    req.devMockToken = devMock;
     next();
   } catch (err: unknown) {
     console.error('[AuthMiddleware] Tenant resolution failed:', errorMessage(err));

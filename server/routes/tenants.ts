@@ -26,7 +26,7 @@ import { isPlatformAdminUser } from '../auth/platformAdmin';
 import { recordAccountEventBestEffort } from '../auth/accountEvents';
 import { invalidateMfaRequirement } from '../auth/mfaEnforcement';
 import { getAccountDormantDays } from '../auth/localAuth';
-import { findLocalUserById, getLocalUserAccountSummaries, setLocalUserDisabled, type LocalUserAccountSummary } from '../auth/localUsers';
+import { findLocalUserById, getLocalUserAccountSummaries, setLocalUserDisabled, wentDormantAt, type LocalUserAccountSummary } from '../auth/localUsers';
 import { requireAdminStepUp } from './auth';
 import { ensureActiveTenant, ensureOwnerRole, roleNotGrantableBody } from './tenantGuards';
 import tenantInvitesRouter from './tenantInvites';
@@ -341,9 +341,13 @@ function membershipUnavailable(res: Response, err: unknown): boolean {
 /** The caller as a member change re-checks them under the member lock. */
 const callerOf = (req: Request): MemberCaller => ({ userId: req.user!.uid, role: req.tenantRole!, fromMembership: req.tenantRoleFromMembership === true });
 
+/** 403 body for a direct add: new members come through an invitation, which the person accepts (#440). */
+const INVITATION_REQUIRED = { error: 'This person is not a member of this organization. Send them an invitation: they join when they accept it.', code: 'invitation_required' } as const;
+
 /**
  * POST /api/v1/tenants/:tenantId/members
- * Adds a user to the tenant, or changes the role of an existing member (upsert on user + tenant).
+ * Changes the role of an existing member. A non-member is refused (403 invitation_required): people join by accepting an invitation.
+ * Only a dev/test mock token (never in production) may still add one (upsert on user + tenant).
  * Body: { userId, email, name?, role }.
  * Caller must be a TENANT_OWNER, TENANT_ADMIN or MSP_ADMIN (enforced by requireWriteRole). Additional rules:
  *   - the caller may only set a role it can grant and only change a member whose current role it can manage
@@ -379,16 +383,18 @@ router.post('/:tenantId/members', async (req: Request, res: Response): Promise<v
     return;
   }
 
+  const mayAdd = req.devMockToken === true;
   try {
     // The caller's role is read again under the member lock, never from the body: the new role and the member's current role must both be ones it may manage.
     const saved = await saveTenantMember(
       tenantId,
       { userId, email: email.trim().toLowerCase(), name: (typeof name === 'string' && name.trim()) || email.split('@')[0], role },
-      (current, callerRole) => canChangeMemberRole(callerRole, current, role),
+      (current, callerRole) => (current !== null || mayAdd) && canChangeMemberRole(callerRole, current, role),
       callerOf(req)
     );
     if (!saved.ok) {
       if (saved.reason === 'caller_not_member') res.status(403).json(NOT_A_MEMBER);
+      else if (saved.reason === 'forbidden' && saved.currentRole === null && !mayAdd) res.status(403).json(INVITATION_REQUIRED);
       else if (saved.reason === 'forbidden') res.status(403).json(roleNotGrantableBody(saved.callerRole, saved.currentRole && !canManageRole(saved.callerRole, saved.currentRole) ? saved.currentRole : role));
       else res.status(409).json({ error: 'The last Tenant Owner cannot be demoted. Promote another member first.', code: 'last_owner' });
       return;
@@ -627,6 +633,7 @@ router.patch('/:tenantId/members/:userId', async (req: Request, res: Response): 
  * Restores a member whose account was disabled for inactivity (IA.L2-3.5.6). Tenant Owner or MSP Admin only, for a member whose role the
  * caller can manage, and with the caller's own fresh second-factor code (requireAdminStepUp, checked last so a refused request does not
  * spend the code). Only an account disabled for inactivity: an administrator's disable stays with the platform administrators.
+ * Only a member from before the account went dormant (409 joined_after_dormancy): otherwise a platform administrator restores it.
  * Answers { restored: true, userId, account }; logs ids only.
  */
 router.post('/:tenantId/members/:userId/restore', async (req: Request, res: Response): Promise<void> => {
@@ -661,6 +668,13 @@ router.post('/:tenantId/members/:userId/restore', async (req: Request, res: Resp
     }
     if (!(target.disabled && target.disabledReason === 'dormant')) {
       res.status(409).json({ error: 'This account is not blocked for inactivity', reason: 'not_dormant' });
+      return;
+    }
+    // Only a member from before the account went dormant: joining later must not be a way to re-enable it (#440).
+    const joinedAt = (await listTenantMembers(tenantId)).find((m) => m.userId === userId)?.createdAt;
+    const dormantAt = wentDormantAt(target, getAccountDormantDays());
+    if (!joinedAt || !dormantAt || Date.parse(joinedAt) > dormantAt.getTime()) {
+      res.status(409).json({ error: 'This person became a member after the account was blocked for inactivity. Ask a platform administrator to restore it.', reason: 'joined_after_dormancy' });
       return;
     }
     if (!(await requireAdminStepUp(req, res, 'restore'))) return;

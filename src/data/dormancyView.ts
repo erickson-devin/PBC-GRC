@@ -38,6 +38,7 @@ export const RESTORE_ERROR_TEXT = {
   role_not_grantable: 'Your role cannot restore a member with this role. Ask an MSP Admin or a platform administrator. Nothing was changed.',
   not_found: 'This person is no longer a member of this organization. Nothing was changed.',
   not_dormant: 'This account is no longer blocked for inactivity: it was already restored, or a platform administrator disabled it. Nothing was changed.',
+  joined_after_dormancy: 'This person became a member after the account was blocked for inactivity, so only a platform administrator can restore it. Nothing was changed.',
   mfa_not_enrolled: 'You need two-step verification on your own account to restore members. Set it up in Account settings first, or ask a platform administrator to restore this account.',
   locked: 'Too many attempts. Wait a few minutes, then try again with a new code.',
   unreachable: 'Cannot reach the server. Nothing was changed. Check your connection and try again.',
@@ -46,7 +47,7 @@ export const RESTORE_ERROR_TEXT = {
 } as const;
 
 /** The refusal codes the restore endpoint sends as `reason`. */
-const SERVER_REASONS = ['code_required', 'invalid_request', 'invalid_code', 'owner_required', 'role_not_grantable', 'not_dormant', 'mfa_not_enrolled'] as const;
+const SERVER_REASONS = ['code_required', 'invalid_request', 'invalid_code', 'owner_required', 'role_not_grantable', 'not_dormant', 'joined_after_dormancy', 'mfa_not_enrolled'] as const;
 
 /** A non-negative integer, else null (0 means automatic blocking is off). */
 export function parseDormantDays(raw: unknown): number | null {
