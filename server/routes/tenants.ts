@@ -348,6 +348,7 @@ const INVITATION_REQUIRED = { error: 'This person is not a member of this organi
  * POST /api/v1/tenants/:tenantId/members
  * Changes the role of an existing member. A non-member is refused (403 invitation_required): people join by accepting an invitation.
  * Only a dev/test mock token (never in production) may still add one (upsert on user + tenant).
+ * The email and name in the body are used only for such an add: an existing member keeps the stored ones.
  * Body: { userId, email, name?, role }.
  * Caller must be a TENANT_OWNER, TENANT_ADMIN or MSP_ADMIN (enforced by requireWriteRole). Additional rules:
  *   - the caller may only set a role it can grant and only change a member whose current role it can manage

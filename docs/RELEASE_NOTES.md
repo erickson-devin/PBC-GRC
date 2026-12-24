@@ -88,6 +88,8 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   `invitation_required`). Changing the role of an existing member works as before.
 - An Owner or MSP Admin can restore a dormant account only if the person was already a member when the account went
   dormant. Otherwise a platform administrator restores it.
+- Changing a member's role no longer changes the email and name stored for that member. A request that sends different
+  ones changes the role only.
 - When the database cannot say whether a person belongs to an organization, the request is refused with 503 and can be tried
   again.
 - Requests that fail before they are processed are answered with JSON and a fixed message. Nothing from the request is
