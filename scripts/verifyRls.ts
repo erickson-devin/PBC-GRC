@@ -18,7 +18,7 @@
  *   8. program isolation (the RESTRICTIVE rls_<table>_program_isolation policies on the six program-scoped tables): a tenant cannot see another tenant's programs, a program cannot take another tenant's program id (composite foreign key), program B can neither read, update nor insert into program A's rows (and no program context sees and writes nothing), the same control id is one row per program (the old unique key is gone), the policies are in the catalog, every legacy table is finalized (program_id NOT NULL, no program_required check) or still waiting for a backfill (nullable, NOT VALID check), and an upgrade of legacy rows without a program (isolated schema rls_verify_upgrade, SKIPPED when CREATE SCHEMA is refused): visible under the default program only until migrateTenantToPrograms adopts them (8h: the schema step of initDb tolerates those rows, finalizes program_id once they are adopted, and never adds the check back). 8f: the same program isolation for control_objectives and control_objective_events (assessment objectives; new tables with program_id NOT NULL, so no program_required check). 8i: program_events isolation (same pattern as 8f, no foreign key, kind CHECK), the programs_scoping_check / programs_scoping_privacy_check / programs_scoping_framework_check refusals, and the one VM target per tenant (unq_programs_vm_target, programs_vm_target_check). 8j: program_assets isolation (boundary asset membership; same pattern as 8i), the two composite foreign keys (another tenant's asset or program is refused), and the cascade from an asset delete through FORCE RLS. 8l: program_ssp_metadata isolation (SSP metadata, issue #84; same pattern as 8j), the composite foreign key to programs, the primary key (one row per program), the shape CHECK (known keys, string values, 262 144 bytes), the first-writer race of writeSspMetadata, the tenants.stack_profile CHECK, and the cascade from a program delete.
  *   7b. account events (issue #40) and sessions (issue #163): local_sessions and local_account_events are global tables without row security; the sessions foreign key cascades, the sid / revoke-reason CHECKs refuse bad rows, a revoke changes exactly one row, and pruning removes only sessions that expired more than a day ago; the event table is append-only for the application role (UPDATE, DELETE and TRUNCATE refused with 42501), refuses an "@" in details and an action outside the list, and only the retention sweep can delete (the test event is backdated about 4000 days so no real event matches).
  *   9. objective catalog update (issue #273): the one-time migration of stored CMMC objective answers (ensureObjectiveCatalogCurrent) on PostgreSQL. control_objectives.objective_catalog_rev exists and is nullable; two concurrent calls change a legacy row once (SELECT ... FOR UPDATE: one 'catalog-update' event, hashes and lengths only), keep narrative, evidence and Not met answers, re-roll up the Met control, stamp the revision, leave the updated_at of unchanged rows alone, and a third call does nothing; another program of the tenant, an archived program and a non-CMMC framework are not touched.
- *   10. objective roll-up (issue #307): writeObjective with framework CMMC_L2 lowers one objective of a Met control and the control is lowered in the same transaction. The event CHECK on control_assessment_events.source accepts 'objective-rollup', exactly one such event exists (MET -> the rolled-up status, notes unchanged and kept only as a digest), another program's Met control is untouched, and the same write under a non-CMMC framework lowers nothing. 10g (issue #438): writeObjective and writeMetControl started together with no control row never leave the control Met with a Not met objective. 4b also demotes both owners of a two-owner tenant at once (issue #439): one change is made and one owner is left.
+ *   10. objective roll-up (issue #307): writeObjective with framework CMMC_L2 lowers one objective of a Met control and the control is lowered in the same transaction. The event CHECK on control_assessment_events.source accepts 'objective-rollup', exactly one such event exists (MET -> the rolled-up status, notes unchanged and kept only as a digest), another program's Met control is untouched, and the same write under a non-CMMC framework lowers nothing. 10g (issue #438): writeObjective and writeMetControl started together with no control row never leave the control Met with a Not met objective. 4b also demotes both owners of a two-owner tenant at once (issue #439): one change is made and one owner is left, and counts only Owners who can sign in (issue #444): a disabled or dormant one does not, one without a local account does.
  *   11. Tools and services register (#239, #243, #248, #249): 8t inventory_vendors, inventory_tools and inventory_events (tenant isolation, the composite vendor key that nulls on delete, the unique name / seed / rank indexes, the CHECKs, the append-only history); 8u program_tools and program_tool_controls (program isolation, composite foreign keys, cascades from a tool and from a program); 8v the data inventory (program_data_inventory, program_cui_categories, program_cui_category_tools: isolation, the category and role CHECKs, the cascade from the answer); 8w program_vendor_documents (isolation, doc_kind CHECK, vendor cascade) and program_inventory_events (isolation, no foreign key, append-only). Rows are prefixed rls_verify.
  *   12. Document register (#240, #250): 8r governance_documents (tenant isolation, the unique live-title and seed-key indexes with a RETIRED title reusable, the kind / approval / seed CHECKs); 8s program_governance_documents, program_document_controls, program_document_attachments and program_document_expectations (program isolation, composite foreign keys to the program and the document, the one-primary partial unique index, the id CHECKs, cascades from a document and from a program). Rows are prefixed rls_verify.
  *   13. SPRS goal, teams and assignments (#252, #253): 8aa programs.sprs_goal (the inline range and framework CHECK, NULL accepted); 8ab tenant_teams and tenant_team_members (tenant isolation, the unique name ignoring case, the CHECKs, the composite team key, the cascade from a team); 8ac program_assignments (program isolation, the shape CHECK, one assignee per target and duty, the composite program key, the cascade from a program, the due_on date column and the register and tool kinds of #364). Rows are prefixed rls_verify.
@@ -30,7 +30,7 @@
  *   19. Review queue (#365): 8aq the store function countPendingStaged against the live database (the PENDING count per job under the program row policy, another program sees none, no query for an empty list). Rows are prefixed rls_verify.
  *   20. SSP report options (#363): 8ar programs.ssp_report_options (the inline CHECK: exactly the six known booleans, the all-on object refused, NULL and a tailored object accepted; tenant isolation; updateProgram stores it and records an ssp_report_options_changed inventory event of option keys). Rows are prefixed rls_verify.
  *   21. Program history (#373): 8as the five paged store readers behind GET /program-history against the live database (rows of one millisecond whose microseconds differ read in the same order in one page or in eight: date_trunc('milliseconds') then area then id; the area filter; another program and another tenant). Rows use the actor rls_verify_actor.
- * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
+ * It inserts and removes a few rows prefixed "rls_verify_" in tenants, tenant_users, enclave_assets, programs, control_assessments, control_assessment_events (actor "rls_verify_actor"), the vm_* tables (plus "RLS-VERIFY-" rows in vm_vulns) and local_users (ids "rls_verify_lu_*", plus their local_user_password_history rows, and "rls_verify_mp_*" for section 4b); section 3e also writes control_objective_events (actor "rls_verify_actor") for programs it creates and deletes; section 8e creates and drops the schema rls_verify_upgrade. Exit code 0 = all checks passed.
  */
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -899,6 +899,8 @@ async function verifyMembershipProfile() {
   const U2 = 'rls_verify_mp_u2';
   const U3 = 'rls_verify_mp_u3';
   const OWNERS_TENANT = 'rls_verify_tenant_owners'; // only the two owners of the last-owner check
+  const OWNERS_TENANT_2 = 'rls_verify_tenant_owners2'; // only the two owners of the working-owner checks
+  const savedDormantDays = process.env.ACCOUNT_DORMANT_DAYS;
   try {
     await join(TENANT_X, U1);
     await join(TENANT_X, U2);
@@ -941,10 +943,45 @@ async function verifyMembershipProfile() {
     const demoted = await Promise.all(two.map((user) => saveTenantMember(OWNERS_TENANT, { ...owner(user), role: 'VIEWER' }, () => true)));
     const left = (await members(OWNERS_TENANT)).filter((m) => m.role === 'TENANT_OWNER').length;
     check(demoted.filter((r) => r.ok).length === 1 && left === 1, 'two Tenant Owners demoted at once: one change is made and one Owner is left', 'ok ' + demoted.filter((r) => r.ok).length + ', owners ' + left);
+
+    // #444: only an Owner who can sign in counts; the account is read by the app role inside the tenant transaction
+    const { removeTenantMember } = await import('../server/db');
+    process.env.ACCOUNT_DORMANT_DAYS = '90'; // read per call; restored in the finally below
+    const [O3, O4] = ['rls_verify_mp_o3', 'rls_verify_mp_o4'];
+    for (const user of [O3, O4]) {
+      await pool.query("INSERT INTO local_users (id, email, name, password_hash) VALUES ($1, $2, 'rls_verify', 'x')", [user, `${user}@example.mil`]);
+      await upsertTenantMember(OWNERS_TENANT_2, owner(user));
+    }
+    const demoteO3 = () => saveTenantMember(OWNERS_TENANT_2, { ...owner(O3), role: 'VIEWER' }, () => true);
+    const reasonOf = (r: { ok: boolean; reason?: string }) => (r.ok ? 'ok' : String(r.reason));
+
+    await pool.query("UPDATE local_users SET disabled = TRUE, disabled_reason = 'admin' WHERE id = $1", [O4]);
+    const whileDisabled = reasonOf(await demoteO3());
+    check(whileDisabled === 'last_owner', '4b-O1: with the other Owner disabled, the working one cannot be demoted', whileDisabled);
+
+    await pool.query(
+      "UPDATE local_users SET disabled = FALSE, disabled_reason = NULL, last_login_at = NOW() - INTERVAL '4000 days', created_at = NOW() - INTERVAL '4000 days', dormancy_reset_at = NOW() - INTERVAL '4000 days' WHERE id = $1",
+      [O4]
+    );
+    const whileDormant = reasonOf(await demoteO3());
+    check(whileDormant === 'last_owner', '4b-O2: an Owner dormant but not yet disabled does not count either', whileDormant);
+
+    await pool.query("UPDATE local_users SET disabled = TRUE, disabled_reason = 'admin' WHERE id = $1", [O4]);
+    const removedO4 = reasonOf(await removeTenantMember(OWNERS_TENANT_2, O4, () => true));
+    const stillO3 = (await members(OWNERS_TENANT_2)).some((m) => m.userId === O3 && m.role === 'TENANT_OWNER');
+    check(removedO4 === 'ok' && stillO3, '4b-O3: the disabled Owner can be removed while the working one stays', `${removedO4}, o3 owner ${stillO3}`);
+
+    await upsertTenantMember(OWNERS_TENANT_2, owner(O4));
+    await pool.query('DELETE FROM local_users WHERE id = $1', [O4]);
+    const withoutAccount = reasonOf(await demoteO3());
+    check(withoutAccount === 'ok', '4b-O4: an Owner with no local account counts as working', withoutAccount);
   } finally {
-    for (const t of [TENANT_X, TENANT_Y, OWNERS_TENANT]) {
+    for (const t of [TENANT_X, TENANT_Y, OWNERS_TENANT, OWNERS_TENANT_2]) {
       await queryWithTenant(t, "DELETE FROM tenant_users WHERE user_id LIKE 'rls_verify_mp_%'", []).catch(() => undefined);
     }
+    await pool.query("DELETE FROM local_users WHERE id LIKE 'rls_verify_mp_%'").catch(() => undefined);
+    if (savedDormantDays === undefined) delete process.env.ACCOUNT_DORMANT_DAYS;
+    else process.env.ACCOUNT_DORMANT_DAYS = savedDormantDays;
   }
 }
 
