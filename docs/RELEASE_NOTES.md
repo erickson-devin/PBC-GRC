@@ -114,6 +114,9 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 - A browser-only organization from old browser data that still carries the first-run placeholder id is no longer mistaken
   for an unfinished draft. Before, the first sync with the server, or a sign-in with another email domain, dropped it
   and the next page load deleted its implementation notes.
+- Two browser-only organizations with the same email domain, or with names that differ only in a legal suffix such as
+  LLC or Inc., are no longer merged into one entry. Before, one of them left the list and the next page load deleted
+  its implementation notes. Only an unfinished first-run draft is merged away now.
 - **Signing out no longer loses a browser-only organization.** In earlier releases signing out, or a session ended by
   the server, took such an organization out of the list, and the next page load deleted its implementation notes. It
   is now kept in that browser, hidden while nobody is signed in, and shown again with the same role when the same
@@ -126,7 +129,10 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   organization or remove it from that browser, and either is written to the audit trail. The server must be reachable,
   because it confirms the administrator and rules out data of organizations it holds. Data of an organization from a
   server that was since reinstalled can appear in this list. **Do not discard an "orphan" asset list of an organization
-  you may want to recover.**
+  you may want to recover.** Data cannot be re-attached under a name that an organization in the list already has.
+- The notice for asset lists left by an earlier move shows each list by a short reference, and no longer by the id it
+  was stored under: that id is built from an organization's name. New audit entries for a claim or a discard carry the
+  same reference. It is the reference the platform console shows for the same organization.
 - On a browser shared by several accounts, the copy stays while another account on that browser still belongs to the
   organization.
 - **Before you restore or replace the server's database**, have every user upload their "Only in this browser" files.

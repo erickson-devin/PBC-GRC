@@ -93,10 +93,8 @@ export const successText = (action: LeftoverAction, tag: string): string =>
     ? `The data of organization ${tag} was removed from this browser.`
     : `Organization ${tag} was added to your list. You can now open it from the organization switcher.`;
 
-export function failureText(action: LeftoverAction, result: AttachResult | false | 'error'): string {
-  if (result === 'duplicate') {
-    return `An organization with the same name or domain is already in this browser. Nothing was changed.${action === 'reattach' ? ' Enter a different name and try again.' : ''}`;
-  }
+export function failureText(result: AttachResult | false | 'error'): string {
+  if (result === 'duplicate') return 'An organization with this name is already in your list. Nothing was changed. Enter a different name and try again.';
   if (result === 'refused') return 'Your platform administrator rights could not be confirmed, or your session changed. Nothing was changed. Sign in again and retry.';
   if (result === false) return 'The data could not be removed completely. Try again.';
   return 'The action did not finish. Close this window, check the list, and try again.';

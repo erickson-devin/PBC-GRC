@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { keys as idbKeys } from 'idb-keyval';
 import { clearOrganizationEvidence, useTenant } from '../context/TenantContext';
-import { computeSha256 } from '../data/audit/cryptoUtils';
 import { recordAuditEvent } from '../data/audit/auditLogger';
 import type { AttachResult, LeftoverOrganization, ParkedOrganization } from '../data/leftoverOrganizationsView';
+import { organizationReference } from '../data/organizationReference';
+import { isUnfinishedDraft, normalizeOrgName } from '../data/tenantSync';
 import { ApiClient } from '../services/apiClient';
 import { findLeftoverOrganizations, leftoverTenant } from '../services/leftoverOrganizations';
 import { listParkedOrganizations, parkedOrganization, removeOrganizationCache, removeParkedOrganization } from '../services/organizationCache';
@@ -28,7 +29,6 @@ type Lists = Pick<LeftoverOrganizations, 'status' | 'parked' | 'leftovers' | 'le
 const NOTHING: Lists = { status: 'ready', parked: [], leftovers: [], leftoversUnavailable: false };
 
 /** A reference that says nothing about the organization (an id can contain its name). */
-const tagOf = async (id: string): Promise<string> => (await computeSha256(id)).replace('sim_hash_', '').slice(0, 8);
 
 /** The keys of the evidence files in this browser; none when they cannot be listed. No file is read. */
 const evidenceKeys = (): Promise<string[]> => idbKeys().then((all) => all.map(String), () => []);
@@ -49,7 +49,7 @@ const readServerIds = async (): Promise<Set<string> | null> => {
  * all (#448). Platform administrators only, confirmed with the server again at every action.
  */
 export function useLeftoverOrganizations(): LeftoverOrganizations {
-  const { isSuperAdmin, currentUser, currentTenant, attachBrowserOrganization } = useTenant();
+  const { isSuperAdmin, currentUser, currentTenant, tenants, attachBrowserOrganization } = useTenant();
   const [lists, setLists] = useState<Lists>({ ...NOTHING, status: 'loading' });
   const latest = useRef(0); // an older load that answers late changes nothing
 
@@ -60,10 +60,10 @@ export function useLeftoverOrganizations(): LeftoverOrganizations {
     const [serverIds, stored] = await Promise.all([readServerIds(), evidenceKeys()]);
     // Browser storage is read after the awaits, so an action that finished meanwhile is already in it
     const parked = await Promise.all(listParkedOrganizations(localStorage, currentUser.id).map(async (row) => (
-      { ...row, tag: await tagOf(row.id), evidenceFiles: evidenceCount(stored, row.id) }
+      { ...row, tag: await organizationReference(row.id), evidenceFiles: evidenceCount(stored, row.id) }
     )));
     const leftovers = await Promise.all((serverIds ? findLeftoverOrganizations(localStorage, serverIds) : []).map(async (row) => (
-      { ...row, tag: await tagOf(row.id), evidenceFiles: evidenceCount(stored, row.id) }
+      { ...row, tag: await organizationReference(row.id), evidenceFiles: evidenceCount(stored, row.id) }
     )));
     if (seq === latest.current) setLists({ status: 'ready', parked, leftovers, leftoversUnavailable: !serverIds });
   }, [isSuperAdmin, currentUser.id]);
@@ -89,7 +89,7 @@ export function useLeftoverOrganizations(): LeftoverOrganizations {
     actorEmail: currentUser.email,
     actorRole: currentUser.roles[ledgerTenantId] || 'Operator',
     actionType,
-    targetEntity: `BrowserOrganization:${await tagOf(id)}`,
+    targetEntity: `BrowserOrganization:${await organizationReference(id)}`,
     newState: { source, evidenceFiles },
   }), [currentUser]);
 
@@ -105,6 +105,7 @@ export function useLeftoverOrganizations(): LeftoverOrganizations {
   const reattach = useCallback(async (id: string, input: { name: string; framework: ComplianceFramework }): Promise<AttachResult> => {
     const name = input.name.trim();
     if (!isSuperAdmin || !name) return 'refused';
+    if (tenants.some((t) => !isUnfinishedDraft(t) && normalizeOrgName(t.name) === normalizeOrgName(name))) return 'duplicate';
     const serverIds = await readServerIds();
     if (!serverIds || !findLeftoverOrganizations(localStorage, serverIds).some((r) => r.id === id)) return 'refused';
     const evidenceFiles = evidenceCount(await evidenceKeys(), id);
@@ -114,7 +115,7 @@ export function useLeftoverOrganizations(): LeftoverOrganizations {
     );
     if (result === 'attached') settle(id);
     return result;
-  }, [isSuperAdmin, attachBrowserOrganization, record, settle]);
+  }, [isSuperAdmin, tenants, attachBrowserOrganization, record, settle]);
 
   const remove = useCallback(async (id: string): Promise<boolean> => {
     if (!isSuperAdmin) return false;

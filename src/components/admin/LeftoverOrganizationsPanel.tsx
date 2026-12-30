@@ -62,7 +62,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ action, row, run, onClose
       return;
     }
     setBusy(false);
-    setError(failureText(action, result));
+    setError(failureText(result));
   };
 
   return (

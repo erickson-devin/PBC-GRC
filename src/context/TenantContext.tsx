@@ -25,6 +25,8 @@ import {
   serverTenantToTenant,
   toServerPatch,
   ServerTenantPatch,
+  normalizeOrgName,
+  deduplicateTenants,
 } from '../data/tenantSync';
 import type { SspMetadataFields, SspMetadataRecord } from '../types/sspMetadata';
 import { EvidenceVault } from '../services/evidenceVault';
@@ -139,67 +141,6 @@ export function buildInviteUrl(token: string): string {
  */
 export function isSuperAdminUser(user?: User | null): boolean {
   return user?.isSuperAdmin === true;
-}
-
-/**
- * Normalized string helper for deduplication
- * Removes legal entity suffixes (LLC, Inc, Corp, Co) and symbols to compare true entity identity
- */
-function normalizeOrgName(name: string): string {
-  if (!name) return '';
-  return name
-    .toLowerCase()
-    .replace(/[,.]/g, '')
-    .replace(/\b(llc|inc|corp|corporation|ltd|co|company|technologies|systems|group|enclave)\b/g, '')
-    .replace(/[^a-z0-9]/g, '')
-    .trim();
-}
-
-/**
- * Deduplicate tenant lists by unique id, verified domain, or normalized name
- * Merges duplicate entries and retains the most configured / recent authoritative record
- */
-function deduplicateTenants(tenantList: Tenant[]): Tenant[] {
-  const seenIds = new Set<string>();
-  const seenEntities = new Map<string, Tenant>();
-  const result: Tenant[] = [];
-
-  for (const t of tenantList) {
-    if (!t || !t.id) continue;
-    if (seenIds.has(t.id)) continue;
-
-    // Use normalized domain or normalized company name as entity identity
-    const domainKey = t.domain && t.domain.trim() ? t.domain.toLowerCase().trim() : '';
-    const nameKey = normalizeOrgName(t.name);
-    // Tenants confirmed by the server are distinct by id: two real organisations can normalise to the same name.
-    const entityKey = t.serverBacked ? `id:${t.id}` : domainKey ? `dom:${domainKey}` : `name:${nameKey}`;
-
-    if (seenEntities.has(entityKey)) {
-      const existing = seenEntities.get(entityKey)!;
-      // Prefer configured over unconfigured, or newer record
-      const preferCurrent =
-        (!existing.isConfigured && t.isConfigured) ||
-        (Boolean(t.isConfigured === existing.isConfigured) &&
-          new Date(t.updatedAt || t.createdAt).getTime() >
-            new Date(existing.updatedAt || existing.createdAt).getTime());
-
-      if (preferCurrent) {
-        const idx = result.findIndex(r => r.id === existing.id);
-        if (idx !== -1) {
-          result[idx] = t;
-          seenEntities.set(entityKey, t);
-          seenIds.add(t.id);
-          seenIds.delete(existing.id);
-        }
-      }
-    } else {
-      seenEntities.set(entityKey, t);
-      seenIds.add(t.id);
-      result.push(t);
-    }
-  }
-
-  return result;
 }
 
 /** The user before anyone has signed in: no identity and no access to any tenant. */
@@ -354,7 +295,7 @@ interface TenantContextType {
 
   initializeBlankTenant: (email: string, domain?: string, orgName?: string) => Tenant;
   /** Platform administrators only (#448, #449): adds an organization whose data only this browser holds, after `record` succeeds. */
-  attachBrowserOrganization: (tenant: Tenant, record: () => Promise<unknown>) => Promise<'attached' | 'duplicate' | 'refused'>;
+  attachBrowserOrganization: (tenant: Tenant, record: () => Promise<unknown>) => Promise<'attached' | 'refused'>;
   completeTenantOnboarding: (tenantId: string, data: {
     organizationName: string;
     cageCode?: string;
@@ -1945,14 +1886,11 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
    * Adds an organization whose data only this browser holds (#448, #449): platform administrators only, confirmed with the
    * server now. `record` writes the ledger entry first; when it rejects, nothing is added.
    */
-  const attachBrowserOrganization = useCallback(async (tenant: Tenant, record: () => Promise<unknown>): Promise<'attached' | 'duplicate' | 'refused'> => {
+  const attachBrowserOrganization = useCallback(async (tenant: Tenant, record: () => Promise<unknown>): Promise<'attached' | 'refused'> => {
     const epoch = teamEpoch.current;
     const sessionHolds = () => isSuperAdminUser(currentUserRef.current) && tabOwnsStoredSession() && teamEpoch.current === epoch;
-    const conflict = (): 'duplicate' | 'refused' | null => {
-      const others = liveTenantsRef.current.filter(t => !isFirstRunDraft(t));
-      if (others.some(t => t.id === tenant.id)) return 'refused';
-      return deduplicateTenants([...others, tenant]).length !== deduplicateTenants(others).length + 1 ? 'duplicate' : null;
-    };
+    // A configured organization is never merged away (deduplicateTenants), so only its id can clash
+    const conflict = (): 'refused' | null => (liveTenantsRef.current.some(t => !isFirstRunDraft(t) && t.id === tenant.id) ? 'refused' : null);
     if (!sessionHolds() || (await ApiClient.getPlatformStatus())?.isPlatformAdmin !== true) return 'refused';
     const before = conflict();
     if (before) return before;

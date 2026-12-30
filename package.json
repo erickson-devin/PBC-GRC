@@ -140,6 +140,7 @@
     "db:prune-assessment-events": "tsx scripts/pruneAssessmentEvents.ts",
     "db:prove-control-serialization": "tsx scripts/proveControlWriteSerialization.ts",
     "db:verify-vm": "tsx scripts/verifyVmLive.ts",
+    "sync:db-image": "tsx scripts/syncDbImage.ts",
     "test:sprs": "tsx tests/sprsScoring.test.ts",
     "test:rbac": "tsx tests/rbac.test.ts",
     "test:storage": "tsx tests/storageConfig.test.ts",

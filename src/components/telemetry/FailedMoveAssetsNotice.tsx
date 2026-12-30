@@ -9,7 +9,8 @@ type OrphanAction = 'claim' | 'discard';
 /**
  * Offers a retry for assets that did not reach the server when a browser-only tenant was moved (#92), and, for a write role
  * (Tenant Owner, Admin or MSP Admin), a claim or discard for asset lists an earlier move left under an unregistered tenant id (#112). Both orphan actions
- * need an inline confirmation; only the old id and a count are shown, never an asset's fields. Renders nothing when there is nothing to show.
+ * need an inline confirmation; only a short reference for the old id and a count are shown, never the id itself (it can name another
+ * organization, #464) or an asset's fields. Renders nothing when there is nothing to show.
  */
 export const FailedMoveAssetsNotice: React.FC = () => {
   const { pending, status, error, lastResult, retry, orphans, claim, discard } = useFailedMoveAssets();
@@ -52,7 +53,7 @@ export const FailedMoveAssetsNotice: React.FC = () => {
     setConfirm(null);
   };
 
-  const runOrphanAction = async (action: OrphanAction, tenantId: string, assetCount: number) => {
+  const runOrphanAction = async (action: OrphanAction, tenantId: string, tag: string, assetCount: number) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setOrphanBusy(true);
@@ -62,8 +63,8 @@ export const FailedMoveAssetsNotice: React.FC = () => {
     try {
       await (action === 'claim' ? claim(tenantId) : discard(tenantId));
       setOrphanResult(action === 'claim'
-        ? `Claimed ${assetCount} ${noun} from ${tenantId}. Retry moving ${assetCount === 1 ? 'it' : 'them'} in the notice above.`
-        : `Discarded ${assetCount} ${noun} from ${tenantId}. ${assetCount === 1 ? 'It was' : 'They were'} deleted from this browser.`);
+        ? `Claimed ${assetCount} ${noun} from list ${tag}. Retry moving ${assetCount === 1 ? 'it' : 'them'} in the notice above.`
+        : `Discarded ${assetCount} ${noun} from list ${tag}. ${assetCount === 1 ? 'It was' : 'They were'} deleted from this browser.`);
       setConfirm(null);
       orphanRegionRef.current?.focus();
     } catch {
@@ -109,7 +110,7 @@ export const FailedMoveAssetsNotice: React.FC = () => {
             <>
               <p className="leading-relaxed text-slate-300">
                 <strong className="text-amber-200">{orphans.length} asset list{orphans.length === 1 ? ' from an earlier move is' : 's from earlier moves are'} still in this browser.</strong>{' '}
-                They were left under a browser-only tenant id that is no longer registered here, so they did not move with it. Claim a list only if you recognise it as this organisation&apos;s; otherwise discard it.
+                They were left under a browser-only tenant id that is no longer registered here, so they did not move with it. Each list is shown by a short reference, because the id can name another organisation. Claim a list only if you know it is this organisation&apos;s; otherwise discard it.
               </p>
               <ul aria-label="Asset lists left in this browser" className="mt-3 space-y-2">
                 {orphans.map(o => {
@@ -119,7 +120,7 @@ export const FailedMoveAssetsNotice: React.FC = () => {
                     <li key={o.tenantId} className="rounded-xl border border-amber-500/30 bg-slate-950/40 p-2.5">
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <p className="min-w-0 text-slate-300">
-                          <span className="font-mono text-slate-200 break-all">{o.tenantId}</span>
+                          List <span className="font-mono text-slate-200">{o.tag}</span>
                           <span className="text-slate-400"> · {o.assetCount} {noun}</span>
                         </p>
                         {!open && (
@@ -129,7 +130,7 @@ export const FailedMoveAssetsNotice: React.FC = () => {
                               ref={el => { if (el) triggerRefs.current.set(`claim:${o.tenantId}`, el); else triggerRefs.current.delete(`claim:${o.tenantId}`); }}
                               onClick={() => openConfirm('claim', o.tenantId)}
                               disabled={orphanActionsDisabled}
-                              aria-label={`Claim ${o.assetCount} ${noun} from ${o.tenantId}`}
+                              aria-label={`Claim ${o.assetCount} ${noun} from list ${o.tag}`}
                               className="btn-secondary px-3 py-1.5 text-xs"
                             >
                               <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
@@ -140,7 +141,7 @@ export const FailedMoveAssetsNotice: React.FC = () => {
                               ref={el => { if (el) triggerRefs.current.set(`discard:${o.tenantId}`, el); else triggerRefs.current.delete(`discard:${o.tenantId}`); }}
                               onClick={() => openConfirm('discard', o.tenantId)}
                               disabled={orphanActionsDisabled}
-                              aria-label={`Discard ${o.assetCount} ${noun} from ${o.tenantId}`}
+                              aria-label={`Discard ${o.assetCount} ${noun} from list ${o.tag}`}
                               className="btn-ghost px-3 py-1.5 text-xs text-rose-300 hover:text-rose-200"
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -154,12 +155,12 @@ export const FailedMoveAssetsNotice: React.FC = () => {
                           <p id={confirmId} className="leading-relaxed text-slate-300">
                             {open.action === 'claim' ? (
                               <>
-                                Claiming adds {o.assetCount} {noun} from <span className="font-mono">{o.tenantId}</span> to this tenant&apos;s retry, which moves {o.assetCount === 1 ? 'it' : 'them'} into this tenant&apos;s inventory.{' '}
-                                <strong className="text-amber-200">If that id belonged to another organisation, its assets will become part of this tenant.</strong>
+                                Claiming adds {o.assetCount} {noun} from list <span className="font-mono">{o.tag}</span> to this tenant&apos;s retry, which moves {o.assetCount === 1 ? 'it' : 'them'} into this tenant&apos;s inventory.{' '}
+                                <strong className="text-amber-200">If that list belonged to another organisation, its assets will become part of this tenant.</strong>
                               </>
                             ) : (
                               <>
-                                Discarding deletes {o.assetCount} {noun} from <span className="font-mono">{o.tenantId}</span> from this browser and <strong className="text-rose-300">cannot be undone.</strong>
+                                Discarding deletes the {o.assetCount} {noun} of list <span className="font-mono">{o.tag}</span> from this browser and <strong className="text-rose-300">cannot be undone.</strong>
                               </>
                             )}
                           </p>
@@ -168,7 +169,7 @@ export const FailedMoveAssetsNotice: React.FC = () => {
                             <button type="button" autoFocus onClick={cancelConfirm} disabled={orphanBusy} className="btn-ghost px-3 py-1.5 text-xs">
                               Cancel
                             </button>
-                            <button type="button" onClick={() => void runOrphanAction(open.action, o.tenantId, o.assetCount)} disabled={orphanBusy || status !== 'idle'} className={`${open.action === 'claim' ? 'btn-primary' : 'btn-danger'} px-3 py-1.5 text-xs`}>
+                            <button type="button" onClick={() => void runOrphanAction(open.action, o.tenantId, o.tag, o.assetCount)} disabled={orphanBusy || status !== 'idle'} className={`${open.action === 'claim' ? 'btn-primary' : 'btn-danger'} px-3 py-1.5 text-xs`}>
                               {orphanBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : open.action === 'claim' ? <Inbox className="h-3.5 w-3.5" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
                               <span>{orphanBusy ? (open.action === 'claim' ? 'Claiming…' : 'Discarding…') : `${open.action === 'claim' ? 'Claim' : 'Discard'} ${o.assetCount} ${noun}`}</span>
                             </button>

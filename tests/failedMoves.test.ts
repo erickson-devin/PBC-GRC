@@ -15,6 +15,7 @@ import { toAssetInput, pushAssetsToServer } from '../src/services/assetMove';
 import { unmatchedLocalAssets, planLocalAssetCleanup, ENCLAVE_ASSETS_KEY_PREFIX, type ScrubStorage } from '../src/services/browserStorageScrub';
 import { findOrphanAssetLists, claimOrphanAssetList, discardOrphanAssetList } from '../src/services/orphanAssetLists';
 import { isDemoSeedAsset } from '../src/data/telemetry/assetRegistry';
+import { organizationReference } from '../src/data/organizationReference';
 
 let passed = 0;
 let total = 0;
@@ -253,14 +254,19 @@ async function main() {
     'S112-4 an orphan carries only the id and a count'
   );
 
+  const ref9 = await organizationReference('old9');
+  assert(
+    /^[0-9a-f]{8}$/.test(ref9) && ref9 === (await organizationReference('old9')) && ref9 !== (await organizationReference('old8')) && !(await organizationReference('tenant-acme-secret-1111')).includes('acme'),
+    'S464-1 the reference of an id is 8 hex characters, stable, different per id and holds no part of the id'
+  );
   const sp5 = mkSpy();
   const old9Before = of1.getItem(ENCLAVE_ASSETS_KEY_PREFIX + 'old9');
   const ok5 = await claimOrphanAssetList(of1, 'old9', 'srv1', AT, sp5.record);
   assert(
-    ok5 === true && sp5.calls.length === 1 && JSON.stringify(sp5.calls[0]) === JSON.stringify({ targetEntity: 'LocalAssetList:old9', newState: { assetCount: expected9 } })
+    ok5 === true && sp5.calls.length === 1 && JSON.stringify(sp5.calls[0]) === JSON.stringify({ targetEntity: `LocalAssetList:${ref9}`, newState: { assetCount: expected9 } })
       && JSON.stringify(failedMovesFor(of1, 'srv1').find(r => r.fromTenantId === 'old9')) === JSON.stringify({ fromTenantId: 'old9', toTenantId: 'srv1', at: AT, assetsFailed: expected9 })
       && of1.getItem(ENCLAVE_ASSETS_KEY_PREFIX + 'old9') === old9Before && findOrphanAssetLists(of1, 'srv1').length === 0,
-    'S112-5 a claim writes one id+count ledger entry, links the list to the tenant and leaves the assets in place'
+    'S112-5 a claim writes one reference+count ledger entry, links the list to the tenant and leaves the assets in place'
   );
   const sp6 = mkSpy();
   const movesBefore = readFailedMoves(of1).length;
@@ -271,9 +277,9 @@ async function main() {
   const sp7 = mkSpy();
   const ok7 = await discardOrphanAssetList(of7, 'old9', 'srv1', sp7.record);
   assert(
-    ok7 === true && sp7.calls.length === 1 && JSON.stringify(sp7.calls[0]) === JSON.stringify({ targetEntity: 'LocalAssetList:old9', newState: { assetCount: expected9 } })
-      && of7.getItem(ENCLAVE_ASSETS_KEY_PREFIX + 'old9') === null && !JSON.stringify(sp7.calls).includes('HOST-SECRET'),
-    'S112-7 a discard writes one id+count ledger entry (no host) and removes the list'
+    ok7 === true && sp7.calls.length === 1 && JSON.stringify(sp7.calls[0]) === JSON.stringify({ targetEntity: `LocalAssetList:${ref9}`, newState: { assetCount: expected9 } })
+      && of7.getItem(ENCLAVE_ASSETS_KEY_PREFIX + 'old9') === null && !JSON.stringify(sp7.calls).includes('HOST-SECRET') && !JSON.stringify([sp5.calls, sp7.calls]).includes('old9'),
+    'S112-7 a discard writes one reference+count ledger entry (no host, and never the old id, #464) and removes the list'
   );
   const of8 = mkOrphanFixture();
   const ok8 = await discardOrphanAssetList(of8, 'old9', 'srv1', mkSpy(true).record);
@@ -368,12 +374,18 @@ async function main() {
   assert(cNotice.includes('Keep the server&apos;s version') && cNotice.includes('ConfirmKeepServerAnswersDialog') && cHook.includes('conflictIds'), 'C9 the keep-server action is offered only from the conflicts a retry found');
   const orphanSrc = notice;
   assert(
-    /const \{[^}]*\borphans\b[^}]*\} = useFailedMoveAssets\(\)/.test(orphanSrc) && orphanSrc.includes('orphans.map(') && orphanSrc.includes('{o.tenantId}') && orphanSrc.includes('{o.assetCount}')
+    /const \{[^}]*\borphans\b[^}]*\} = useFailedMoveAssets\(\)/.test(orphanSrc) && orphanSrc.includes('orphans.map(') && orphanSrc.includes('>{o.tag}</span>') && orphanSrc.includes('{o.assetCount}')
       && orphanSrc.includes('aria-label="Asset lists left in this browser by an earlier move"'),
-    'S112-U1 the notice renders the orphan lists (old id and count) in their own labelled region'
+    'S112-U1 the notice renders the orphan lists (a reference and a count) in their own labelled region'
+  );
+  const leftoverHookSrc = readSrc('src/hooks/useLeftoverOrganizations.ts');
+  assert(
+    !orphanSrc.includes('>{o.tenantId}<') && !/(from|of|list) \$\{(o\.)?tenantId\}/.test(orphanSrc) && !/aria-label=\{`[^`]*tenantId/.test(orphanSrc)
+      && hook.includes('tag: await organizationReference(o.tenantId)') && leftoverHookSrc.includes('tag: await organizationReference(row.id)') && !leftoverHookSrc.includes('computeSha256'),
+    'S464-2 the notice never renders an old organization id (text, labels and result lines), and its reference is the one the platform console shows'
   );
   assert(
-    orphanSrc.includes('Claiming adds') && orphanSrc.includes('If that id belonged to another organisation, its assets will become part of this tenant.')
+    orphanSrc.includes('Claiming adds') && orphanSrc.includes('If that list belonged to another organisation, its assets will become part of this tenant.')
       && orphanSrc.includes('Discarding deletes') && orphanSrc.includes('cannot be undone.')
       && orphanSrc.includes('autoFocus') && orphanSrc.includes("e.key !== 'Escape'") && orphanSrc.split('aria-live="polite"').length === 3,
     'S112-U2 claim and discard both confirm first (cross-organisation warning, cannot be undone), with focus on Cancel, Escape and a live result'
