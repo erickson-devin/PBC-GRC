@@ -6,7 +6,7 @@ import { getDbMode, pool, queryWithProgram, type ProgramScope } from '../db';
  * Storage of the provider responsibility matrix imports (#334): the import records and the suggested labels staged from them, per program.
  * Nothing of the file is stored: an import holds ids, the file's SHA-256 and byte length, and counts; a suggestion holds ids and a label. The cells,
  * the file name and the provider's name never reach this file. It writes its own two tables only: accepting a suggestion sets the objective's label
- * through server/controlObjectives.ts (the route does that), never from here.
+ * through server/controlObjectives.ts (accept.ts does that), never from here.
  *
  * The in-memory emulator (server/db.ts) answers unknown SQL with no rows, so memory mode keeps its own Maps here and fails closed: a scope without a
  * tenant or a program reads nothing and cannot write. The pattern is server/deviceLifecycle.ts.
@@ -235,8 +235,11 @@ export async function getSuggestion(scope: ProgramScope, importId: string, id: s
   return row ? suggestionFrom(row) : null;
 }
 
-/** Records the decision on a PENDING suggestion. Null when it is unknown or was already decided (the update only matches a PENDING row, so two reviewers cannot both decide it). */
-export async function setReviewState(scope: ProgramScope, importId: string, id: string, state: 'ACCEPTED' | 'REJECTED', who: ImportActor): Promise<ResponsibilitySuggestion | null> {
+/**
+ * Records the decision on a PENDING suggestion. Null when it is unknown or was already decided (the update only matches a PENDING row, so two reviewers cannot both decide it).
+ * With `client`, PostgreSQL runs the update on the caller's transaction (already under the program's row policy).
+ */
+export async function setReviewState(scope: ProgramScope, importId: string, id: string, state: 'ACCEPTED' | 'REJECTED', who: ImportActor, client?: pg.PoolClient | null): Promise<ResponsibilitySuggestion | null> {
   if (!hasScope(scope)) return null;
   const writer = clean(who);
   if (getDbMode() === 'memory') {
@@ -246,7 +249,8 @@ export async function setReviewState(scope: ProgramScope, importId: string, id: 
     memorySuggestions.set(id, next);
     return publicSuggestion(next);
   }
-  const res = await queryWithProgram(scope, DECIDE_SUGGESTION, [scope.tenantId, scope.programId, importId, id, state, writer.actor, writer.userId]);
+  const params = [scope.tenantId, scope.programId, importId, id, state, writer.actor, writer.userId];
+  const res = client ? await client.query(DECIDE_SUGGESTION, params) : await queryWithProgram(scope, DECIDE_SUGGESTION, params);
   return res.rows[0] ? suggestionFrom(res.rows[0]) : null;
 }
 

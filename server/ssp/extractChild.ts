@@ -63,6 +63,7 @@ process.once('message', async (raw: ChildInput) => {
       maxPages: raw.maxPages,
       maxChars: raw.maxChars,
       maxZipEntries: raw.maxZipEntries,
+      maxInflatedBytes: raw.maxInflatedBytes,
     });
     process.send?.({ ok: true, result });
   } catch (err: unknown) {

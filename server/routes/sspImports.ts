@@ -278,6 +278,7 @@ router.get('/:jobId/staged', async (req: Request, res: Response): Promise<void> 
 /**
  * PATCH /:jobId/staged/:id: record a review decision. Body: { reviewState: PENDING | ACCEPTED | EDITED | REJECTED,
  * editedNotes? }. Sending editedNotes with ACCEPTED makes it EDITED. Nothing is written to the controls here.
+ * 409 suggestion_changed when the suggestion left the state it was read in (another decision or a commit): nothing is saved.
  */
 router.patch('/:jobId/staged/:id', async (req: Request, res: Response): Promise<void> => {
   const scope = await scopeOf(req);
@@ -331,7 +332,11 @@ router.patch('/:jobId/staged/:id', async (req: Request, res: Response): Promise<
       reviewedBy: state === 'PENDING' ? null : reviewerName(req),
       reviewedAt: state === 'PENDING' ? null : new Date().toISOString(),
       ...(baseHash !== undefined ? { baseHash } : {}),
-    });
+    }, [item.reviewState]);
+    if (!updated) {
+      res.status(409).json({ error: 'This suggestion was changed by someone else or by a commit. Check its current state and decide again.', code: 'suggestion_changed' });
+      return;
+    }
     res.json({ staged: updated });
   } catch (err: unknown) {
     console.error('[SSP Import] review update failed:', logDetail(err));

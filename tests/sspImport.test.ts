@@ -5,17 +5,20 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
-import { makeDocx, makePdf } from './sspFixtures';
+import JSZip from 'jszip';
+import { makeDocx, makeDocxBody, makePdf, wp } from './sspFixtures';
 import { server } from '../server/index';
 import { firstProgram } from './programFixture';
 import { NIST_ANCHOR_PREFIX_RE, chunkDocument, isAnchorLine } from '../server/ssp/chunk';
 import { mapDocumentToControls, reflowPdfLines } from '../server/ssp/controlMapper';
 import { classifyChildExit, detectDocumentKind, extractDocument, ExtractionError } from '../server/ssp/extract';
-import { extractWith } from '../server/ssp/extractCore';
+import { assertInflatedSize, extractWith } from '../server/ssp/extractCore';
 import { mapDocumentIsolated } from '../server/ssp/mapDocument';
 import { saveUploadedPolicy } from '../server/ssp/policyVault';
 import { isJobActive, recoverStaleJobs } from '../server/ssp/runner';
-import { createJob, getJob, newId, updateJob } from '../server/ssp/store';
+import { commitReviewedSuggestions } from '../server/ssp/commit';
+import { commitStaged, createJob, getJob, getStaged, listStaged, newId, replaceStaged, updateJob, updateStaged } from '../server/ssp/store';
+import { listControlAssessmentEvents, readControlAssessments } from '../server/controlAssessments';
 import { getFrameworkControls } from '../src/data/frameworks';
 import { createProgram } from '../server/programs';
 import { firstProgram } from './programFixture';
@@ -213,6 +216,50 @@ async function extractionTests() {
   assert(corrupt instanceof ExtractionError, 'a corrupt PDF fails cleanly instead of crashing the server', corrupt?.code);
   const notZip = await extractDocument(Buffer.from('PK\x03\x04garbage'), 'docx').then(() => null, (e) => e);
   assert(notZip instanceof ExtractionError, 'a corrupt DOCX fails cleanly', notZip?.code);
+
+  await inflationTests();
+}
+
+/** What a .docx may unpack to (#473). The padding is an XML comment on purpose: visible text would already hit the text limit. */
+async function inflationTests() {
+  const MB = 1024 * 1024;
+  const small = SSP_LINES.map(wp).join('');
+  const pad = (n: number) => `<!--${'x'.repeat(n)}-->`;
+  const plainText = (await extractDocument(await makeDocxBody(small), 'docx')).text;
+  const read = (data: Buffer, maxInflatedBytes?: number) =>
+    extractDocument(data, 'docx', { maxInflatedBytes }).then((r) => r.text, (e) => (e instanceof ExtractionError ? e.code : String(e)));
+  // the size the archive declares for its LAST entry, rewritten in the central directory
+  const declare = (data: Buffer) => {
+    data.writeUInt32LE(10, data.lastIndexOf(Buffer.from('PK\x01\x02', 'latin1')) + 24);
+    return data;
+  };
+  const withEntries = async (entries: Array<[string, Buffer]>) => {
+    const zip = await JSZip.loadAsync(await makeDocxBody(small));
+    for (const [name, data] of entries) zip.file(name, data);
+    return zip.generateAsync({ type: 'nodebuffer' });
+  };
+
+  const padded = await makeDocxBody(pad(8 * MB) + small, { compress: true });
+  const refused = await read(padded, MB);
+  assert(padded.length < MB && refused === 'too_large', 'a small DOCX that unpacks past the limit is refused as too large', [padded.length, refused.slice(0, 40)]);
+  assert((await read(padded)) === plainText, 'under the default limit the same file reads exactly as the unpadded one');
+  const lying = await read(declare(await makeDocxBody(pad(2 * MB) + small, { compress: true })), MB);
+  assert(lying === 'too_large', 'a declared size that says 10 bytes does not get an entry past the limit', lying.slice(0, 40));
+  const media = await read(await withEntries([1, 2, 3].map((n) => [`word/media/${n}.bin`, Buffer.alloc(400 * 1024)] as [string, Buffer])), MB);
+  assert(media === 'too_large', 'the limit is on all entries together, not on one', media.slice(0, 40));
+  const odd = await read(declare(await withEntries([['word/media/x.bin', Buffer.alloc(1024)]])));
+  assert(odd === plainText, 'a wrong declared size on an entry the text does not need changes nothing', odd.slice(0, 40));
+
+  const bomb = new JSZip();
+  bomb.file('zeros.bin', Buffer.alloc(64 * MB));
+  const loaded = await JSZip.loadAsync(await bomb.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+  let seen = 0;
+  const entry = loaded.files['zeros.bin'] as any;
+  const internalStream = entry.internalStream.bind(entry);
+  entry.internalStream = (type: string) => internalStream(type).on('data', (chunk: Uint8Array) => (seen += chunk.length));
+  const stopped = await assertInflatedSize(loaded, MB).then(() => null, (e: Error) => e.message);
+  await new Promise((r) => setTimeout(r, 100));
+  assert(stopped === 'too_much_inflated' && seen > MB && seen <= 18 * MB, 'the inflation stops at the limit instead of running to the end of the entry', [stopped, seen]);
 }
 
 const health = async () => (await fetch(`${BASE}/health`)).status;
@@ -253,7 +300,7 @@ async function isolationTests() {
   const pdf = makePdf([SSP_LINES.slice(0, 5), SSP_LINES.slice(5)]);
   const docx = await makeDocx(SSP_LINES);
   const realPdf = REAL_PDF;
-  const core = (data: Buffer, kind: 'pdf' | 'docx') => extractWith({ kind, data: new Uint8Array(data), maxPages: 500, maxChars: 5_000_000, maxZipEntries: 2000 });
+  const core = (data: Buffer, kind: 'pdf' | 'docx') => extractWith({ kind, data: new Uint8Array(data), maxPages: 500, maxChars: 5_000_000, maxZipEntries: 2000, maxInflatedBytes: 200 * 1024 * 1024 });
   for (const [label, data, kind] of [['PDF', pdf, 'pdf'], ['DOCX', docx, 'docx'], ['two-page SSP', realPdf, 'pdf']] as const) {
     const viaChild = JSON.stringify(await extractDocument(data, kind));
     assert(viaChild === JSON.stringify(await core(data, kind)), `the ${label} read in the child is identical to the same read in-process`);
@@ -655,6 +702,67 @@ async function programTests() {
   assert((await notesIn(A, 'AC.L1-3.1.1')) === 'EDITED IN A' && (await notesIn(undefined, 'AC.L1-3.1.1')) === 'DEFAULT PROGRAM NOTES', 'the conflicting control kept its notes, in both programs');
 }
 
+/**
+ * Commit and review racing each other (#475). In memory mode the store's functions do their work synchronously when called, so a
+ * call made right after a commit was started (and not awaited) lands after the commit listed the item and before it claimed it.
+ */
+async function raceTests() {
+  console.log('\n--- Commit and review races ---');
+  const owner = person('u_ssp_raceowner');
+  const tenant = (await call('POST', '/tenants', owner, undefined, { name: 'Race SSP Org' })).body?.tenant?.id as string;
+  const scope = { tenantId: tenant, programId: (await firstProgram(tenant)).id };
+  /** A job ready for review with one ACCEPTED suggestion for a control no other case writes. */
+  const seed = async (controlId: string) => {
+    const jobId = newId('sspj');
+    await createJob({ id: jobId, tenantId: tenant, programId: scope.programId, createdBy: 'race', createdByUserId: null, fileName: 'r.pdf', mimeType: 'application/pdf', fileSize: 1, fileSha256: 'a'.repeat(64), framework: 'CMMC_L1', storedProvider: 'local', storedPath: 'none', analyzer: 'rules' });
+    await replaceStaged(scope, jobId, [{ controlId, framework: 'CMMC_L1', matchKind: 'CMMC_ID_SECTION', origin: 'RULES', sectionHeading: 'h', suggestedNotes: 'OLD', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic', summary: '', gaps: [] }, baseHash: null }]);
+    const job = (await updateJob(scope, jobId, { status: 'READY_FOR_REVIEW' }))!;
+    const id = (await listStaged(scope, jobId))[0].id;
+    await updateStaged(scope, jobId, id, { reviewState: 'ACCEPTED' });
+    return { job, jobId, id };
+  };
+  const stored = async (jobId: string, id: string) => (await getStaged(scope, jobId, id))!;
+  const commit = (job: Awaited<ReturnType<typeof seed>>['job']) => commitReviewedSuggestions(scope, job, 'race');
+  const events = async (controlId: string) => (await listControlAssessmentEvents(scope, controlId, 10)).filter((e) => e.source === 'ssp-commit');
+
+  const r1 = await seed('AC.L1-3.1.1');
+  const committing = commit(r1.job);
+  const rejecting = updateStaged(scope, r1.jobId, r1.id, { reviewState: 'REJECTED' }, ['ACCEPTED']);
+  const [done1, rejected] = await Promise.all([committing, rejecting]);
+  assert(rejected?.reviewState === 'REJECTED' && done1.committed.length === 0 && done1.conflicts.length === 0 && done1.skipped.join() === r1.id, 'a rejection made after the commit listed the item is kept: the item is skipped', done1);
+  assert((await stored(r1.jobId, r1.id)).reviewState === 'REJECTED' && !(await readControlAssessments(scope)).has('AC.L1-3.1.1') && (await events('AC.L1-3.1.1')).length === 0, '... and nothing was written for it: no control answer, no history event');
+
+  const r2 = await seed('AC.L1-3.1.2');
+  const seen = await stored(r2.jobId, r2.id);
+  await commit(r2.job);
+  const late = await updateStaged(scope, r2.jobId, r2.id, { reviewState: 'REJECTED' }, [seen.reviewState]);
+  const after = await stored(r2.jobId, r2.id);
+  assert(seen.reviewState === 'ACCEPTED' && late === null && after.reviewState === 'COMMITTED' && Boolean(after.committedAt), 'a rejection that arrives after the commit is refused: the item stays COMMITTED', after);
+
+  const r3 = await seed('AC.L1-3.1.20');
+  const both = await Promise.all([commit(r3.job), commit(r3.job)]);
+  assert(both.filter((b) => b.committed.join() === r3.id).length === 1 && both.filter((b) => b.skipped.join() === r3.id).length === 1 && both.every((b) => b.conflicts.length === 0), 'two commits at once: one writes the item, the other skips it (no false conflict)', both);
+  assert((await stored(r3.jobId, r3.id)).reviewState === 'COMMITTED' && (await events('AC.L1-3.1.20')).length === 1, '... with exactly one history event');
+
+  const r4 = await seed('AC.L1-3.1.22');
+  const failed = await commitStaged(scope, r4.jobId, r4.id, async () => {
+    throw new Error('write failed');
+  }).then(() => null, (e: Error) => e.message);
+  const kept = await stored(r4.jobId, r4.id);
+  assert(failed === 'write failed' && kept.reviewState === 'ACCEPTED' && kept.committedAt === null, 'a write that fails leaves the item ACCEPTED, to be committed again', kept);
+
+  const r5 = await seed('IA.L1-3.5.1');
+  const p5 = commit(r5.job);
+  await updateStaged(scope, r5.jobId, r5.id, { reviewState: 'EDITED', editedNotes: 'NEW' }, ['ACCEPTED']);
+  const done5 = await p5;
+  assert(done5.committed.join() === r5.id && (await readControlAssessments(scope)).get('IA.L1-3.5.1')?.notes === 'NEW', 'an edit made after the commit listed the item is the text that is committed', done5);
+
+  const source = (file: string) => fs.readFileSync(path.join(process.cwd(), file), 'utf8').replace(/\r\n/g, '\n');
+  const route = source('server/routes/sspImports.ts');
+  assert(route.includes('[item.reviewState]') && route.includes("code: 'suggestion_changed'"), 'the review route saves only over the state it read, and answers suggestion_changed');
+  assert(source('src/components/sspImport/SspImportView.tsx').includes('status === 409) await loadDetail('), 'the review screen reloads the import on a 409');
+}
+
 async function run() {
   unitTests();
   await extractionTests();
@@ -662,6 +770,7 @@ async function run() {
   await slowDocumentTests();
   await apiTests();
   await programTests();
+  await raceTests();
 }
 
 run()

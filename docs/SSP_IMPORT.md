@@ -16,8 +16,8 @@ Two ways to read a document, chosen per import:
 * Frameworks: **CMMC Level 1 and Level 2** only (17 / 110 practices), and only a framework that is part of the tenant's
   assessment program. The document is mapped to the ONE framework you ask for.
 * No cross-framework propagation: a match is never copied to equivalent controls of another framework.
-* Files: PDF and `.docx` (not legacy `.doc`), up to 50 MB, 500 pages. Scanned documents (no text layer) fail with a clear
-  message; OCR is not included.
+* Files: PDF and `.docx` (not legacy `.doc`), up to 50 MB, 500 pages. A Word file may also unpack to at most 200 MB (all of
+  its parts together). Scanned documents (no text layer) fail with a clear message; OCR is not included.
 
 ## Who can do what
 
@@ -29,7 +29,7 @@ Two ways to read a document, chosen per import:
 
 ## How a document is matched
 
-1. The text is extracted in a separate, short-lived child process (`server/ssp/extractChild.ts`, started with `child_process.fork`, a 768 MB heap cap and a 90 s timeout). The document bytes reach it over the in-memory IPC channel and are never written to disk, and it gets only a minimal environment (no secrets). If the parser crashes, runs out of memory, hangs or throws, that import fails with a clear message and the API keeps running.
+1. The text is extracted in a separate, short-lived child process (`server/ssp/extractChild.ts`, started with `child_process.fork`, a 768 MB heap cap and a 90 s timeout). The document bytes reach it over the in-memory IPC channel and are never written to disk, and it gets only a minimal environment (no secrets). If the parser crashes, runs out of memory, hangs or throws, that import fails with a clear message and the API keeps running. A Word file is a zip: before it is parsed, its entries are inflated as a stream (nothing is kept) and the import is refused as too large once they pass 200 MB, whatever sizes the file declares.
 2. It is split into sections at headings and at lines that start with a control reference.
 3. A control is found by its CMMC identifier (`AC.L2-3.1.1`) or its NIST SP 800-171 number (`3.1.1`).
    * a section that starts with the identifier is the document's description of that control (`CMMC_ID_SECTION`, the
@@ -51,6 +51,9 @@ only). They are not an assessment of whether a practice is met.
 * Commit changes **implementation notes only**, never the status. A control with no answer yet starts as `NOT_STARTED`.
 * A suggestion is committed only if the control's answer is unchanged since the suggestion was staged. Otherwise it becomes a
   `CONFLICT`, nothing is written for it, and it can be reviewed again against the current answer.
+* Each suggestion is committed in one transaction: the control write, its history event and the `COMMITTED` state happen
+  together or not at all. A review decision made while a commit runs is never lost: either it arrives first and the commit
+  skips the suggestion, or the commit does and the decision is refused (`409 suggestion_changed`).
 * The commit records `SSP import <job id> - reviewed by <reviewer>` in `updated_by`, and the history event names the reviewer.
   The uploaded file's name is never written to a control or the server log. Controls committed before this change keep their
   old label, which named the file, until their next change; history events never carried it, and existing rows are not rewritten.
@@ -69,8 +72,8 @@ only). They are not an assessment of whether a practice is met.
 | `POST /:jobId/cancel` | stop an import that has not finished |
 | `GET /:jobId`, `GET /:jobId/file` | the job; the stored original |
 | `GET /:jobId/staged` | suggestions, each with the control's current answer |
-| `PATCH /:jobId/staged/:id` | `{ reviewState: PENDING \| ACCEPTED \| EDITED \| REJECTED, editedNotes? }` |
-| `POST /:jobId/commit` | apply the accepted / edited suggestions; returns `committed` and `conflicts` |
+| `PATCH /:jobId/staged/:id` | `{ reviewState: PENDING \| ACCEPTED \| EDITED \| REJECTED, editedNotes? }`; `409 suggestion_changed` if the suggestion changed state meanwhile (nothing is saved) |
+| `POST /:jobId/commit` | apply the accepted / edited suggestions; returns `committed`, `conflicts` and `skipped` (the decision changed during the commit) |
 | `DELETE /:jobId` | remove the import, its suggestions and the stored document |
 
 Tests: `npm run test:ssp-import`.

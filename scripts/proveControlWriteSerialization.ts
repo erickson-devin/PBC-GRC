@@ -17,7 +17,10 @@
  * Phases 6 and 7 (issue #445): a member change and a profile change read the caller's role again after that wait. Phase 8 (issue #444):
  * an owner account disabled during the wait no longer counts.
  * Phase 9 (issue #455): an invitation write reads the caller's role again after that wait. Phase 10: accepting an invitation takes the
- * member lock before the invitation row, so a revocation holding that lock does not deadlock with it.
+ * member lock before the invitation row, so a revocation holding that lock does not deadlock with it. Phase 11 (issue #469): an accept
+ * that waited is refused when the token or address changed meanwhile, and joins with the role the invitation now holds.
+ * Phases 12 to 14 (issue #475): a rejection that arrives while an SSP commit holds the suggestion is refused; a commit waits for an
+ * uncommitted rejection and skips the suggestion; accepting a responsibility suggestion waits for an uncommitted rejection and writes nothing.
  * Uses one scratch tenant ("serial_proof_...", plus local_users rows with that prefix) and removes it afterwards. Prints only ids, counts, milliseconds and SQLSTATE
  * codes, never notes text. Exit code 0 = all checks passed.
  */
@@ -32,11 +35,15 @@ process.env.NODE_ENV = 'production'; // never fall back to the in-memory store: 
 const { randomBytes } = await import('crypto');
 const { pool, initDb, queryWithTenant, queryWithProgram, checkDatabaseConnection, listTenantMembers, lockTenantMembers, removeTenantMember, saveTenantMember, updateTenantMemberProfile, upsertTenantMember } = await import('../server/db');
 const { canChangeMemberRole, canManageRole } = await import('../src/utils/roles');
-const { lockProgramAnswers, ObjectivesNotMetError, writeMetControl, writeObjective, writeObjectivesBulk } = await import('../server/controlObjectives');
+const { listObjectiveEvents, lockProgramAnswers, ObjectivesNotMetError, readObjectives, writeMetControl, writeObjective, writeObjectivesBulk } = await import('../server/controlObjectives');
 const { cmmcNumberOf, guideObjectives } = await import('../src/data/cmmcGuide/guide');
 const { writeControlAssessment, readControlAssessments, listControlAssessmentEvents, checkExpectedUpdatedAt, notesDigest } = await import('../server/controlAssessments');
-const { createInvitation, listInvitations, redeemInvitation, revokeInvitation, InvitationRefusedError } = await import('../server/invitations');
+const { createInvitation, generateInviteToken, hashInviteToken, listInvitations, redeemInvitation, revokeInvitation, InvitationRefusedError } = await import('../server/invitations');
 const { createProgram, listPrograms } = await import('../server/programs');
+const { commitReviewedSuggestions } = await import('../server/ssp/commit');
+const { commitStaged, createJob, listStaged, newId, replaceStaged, updateJob, updateStaged } = await import('../server/ssp/store');
+const { createImport, getSuggestion } = await import('../server/responsibilityImport/store');
+const { acceptSuggestion } = await import('../server/responsibilityImport/accept');
 type ControlAssessment = import('../server/controlAssessments').ControlAssessment;
 type PoolClient = import('pg').PoolClient;
 
@@ -51,6 +58,8 @@ const CONTROL = 'AC.L1-3.1.1';
 // never written before their phase, so there is no control row a row lock could hold
 const CONTROL_MET_SECOND = 'AC.L1-3.1.2';
 const CONTROL_MET_FIRST = 'AC.L1-3.1.20';
+const CONTROL_SSP_HELD = 'AC.L1-3.1.22';
+const CONTROL_SSP_REJECTED = 'IA.L1-3.5.1';
 const who = (name: string) => ({ source: 'human' as const, actor: `serial-proof-${name}`, userId: null });
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const digest = (s: string) => notesDigest(s).sha256;
@@ -75,6 +84,16 @@ async function waitsOnAdvisoryLock(): Promise<boolean> {
     const res = await pool.query(
       "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
     );
+    if (res.rows[0].n > 0) return true;
+    await sleep(50);
+  }
+  return false;
+}
+
+/** Polls pg_stat_activity until a session of this database waits for any lock (row, transaction or advisory): true, or false after 5 s. */
+async function waitsOnAnyLock(): Promise<boolean> {
+  for (let waited = 0; waited <= 5000; waited += 50) {
+    const res = await pool.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
     if (res.rows[0].n > 0) return true;
     await sleep(50);
   }
@@ -206,10 +225,13 @@ try {
   const asMet = () => ({ status: 'MET', notes: null, role: null, updatedBy: 'serial-proof' });
   const objectiveIds = (controlId: string) => guideObjectives(cmmcNumberOf(controlId)!, 'CMMC_L1').map((o) => `${controlId}[${o.letter}]`);
   const allObjectivesMet = (controlId: string) => writeObjectivesBulk(s, objectiveIds(controlId).map((objectiveId) => ({ objectiveId, controlId, status: 'MET' as const })), person);
-  const beginLocked = async (c: PoolClient) => {
+  const beginScoped = async (c: PoolClient) => {
     await c.query('BEGIN');
     await c.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', s.tenantId]);
     await c.query('SELECT set_config($1, $2, true)', ['app.current_program_id', s.programId]);
+  };
+  const beginLocked = async (c: PoolClient) => {
+    await beginScoped(c);
     await lockProgramAnswers(c, s);
   };
   await allObjectivesMet(CONTROL_MET_SECOND);
@@ -396,8 +418,112 @@ try {
   check(!redeemed.ok && redeemed.reason === 'used', 'B is refused: the invitation was revoked while it waited');
   check(!(await listTenantMembers(TENANT)).some((m) => m.userId === invitee.uid), 'no member was added');
 
+  // ---- Phase 11: an accept consumes the invitation only as it read it: token, address and role (#469) ----
+  console.log('\nPhase 11: an accept re-checks the invitation that was edited while it waited');
+  for (const edit of ['token', 'email', 'role'] as const) {
+    const person = { uid: `invitee_469_${edit}`, email: `invitee469-${edit}@example.invalid`, name: 'serial_proof' };
+    const issued = await createInvitation(TENANT, { ...newInvitation(person.email), role: 'ASSESSOR' as const });
+    await holdMemberLock(cA);
+    let done = false;
+    const bAccept = redeemInvitation(issued.token, person).finally(() => {
+      done = true;
+    });
+    bAccept.catch(() => undefined);
+    check(await waitsOnAdvisoryLock(), `B (${edit} edited) waits for the member lock`);
+    check(!done, `B (${edit} edited) has not decided yet`);
+    const [column, value] =
+      edit === 'token' ? ['token_hash', hashInviteToken(generateInviteToken())] : edit === 'email' ? ['email', `moved469@example.invalid`] : ['role', 'VIEWER'];
+    await cA.query(`UPDATE tenant_invitations SET ${column} = $3 WHERE tenant_id = $1 AND id = $2`, [TENANT, issued.invitation.id, value]);
+    await cA.query('COMMIT');
+    const outcome = await bAccept;
+    const member = (await listTenantMembers(TENANT)).find((m) => m.userId === person.uid);
+    if (edit === 'role') check(outcome.ok && outcome.role === 'VIEWER' && member?.role === 'VIEWER', 'B joins with the role the invitation now holds');
+    else check(!outcome.ok && outcome.reason === 'used' && !member, `B is refused and no member was added: the ${edit} changed while it waited`);
+  }
+
+  // ---- Phase 12: a decision waits for the commit that holds the suggestion, and is then refused (#475) ----
+  console.log('\nPhase 12: a rejection waits for an SSP commit that holds the suggestion');
+  /** A job ready for review with one ACCEPTED suggestion for a control this script never writes elsewhere. */
+  const seedStaged = async (controlId: string) => {
+    const jobId = newId('sspj');
+    await createJob({ id: jobId, tenantId: TENANT, programId: s.programId, createdBy: 'serial-proof', createdByUserId: null, fileName: 'proof.pdf', mimeType: 'application/pdf', fileSize: 1, fileSha256: '0'.repeat(64), framework: 'CMMC_L1', storedProvider: 'local', storedPath: 'none', analyzer: 'rules' });
+    await replaceStaged(s, jobId, [{ controlId, framework: 'CMMC_L1', matchKind: 'CMMC_ID_SECTION', origin: 'RULES', sectionHeading: '', suggestedNotes: 'serial-proof', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic', summary: '', gaps: [] }, baseHash: null }]);
+    const job = (await updateJob(s, jobId, { status: 'READY_FOR_REVIEW' }))!;
+    const id = (await listStaged(s, jobId))[0].id;
+    await updateStaged(s, jobId, id, { reviewState: 'ACCEPTED' });
+    return { job, jobId, id };
+  };
+  const stagedState = async (jobId: string) => (await listStaged(s, jobId))[0]?.reviewState;
+  const held = await seedStaged(CONTROL_SSP_HELD);
+  let release: () => void = () => undefined;
+  let entered: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const inside = new Promise<void>((resolve) => (entered = resolve));
+  const bCommit = commitStaged(s, held.jobId, held.id, async () => {
+    entered();
+    await released;
+    return true;
+  });
+  bCommit.catch(() => undefined);
+  await Promise.race([inside, bCommit]); // the commit holds the row from here
+  let rejectDone = false;
+  const bReject = updateStaged(s, held.jobId, held.id, { reviewState: 'REJECTED' }, ['ACCEPTED']).finally(() => {
+    rejectDone = true;
+  });
+  bReject.catch(() => undefined);
+  check(await waitsOnAnyLock(), 'the rejection waits for the row');
+  check(!rejectDone, 'the rejection has not been answered yet');
+  release();
+  check((await bCommit) === 'COMMITTED', 'the commit finishes');
+  check((await bReject) === null, 'the rejection is refused');
+  check((await stagedState(held.jobId)) === 'COMMITTED', 'the suggestion stays COMMITTED');
+
+  // ---- Phase 13: a commit waits for an uncommitted rejection and then skips the suggestion (#475) ----
+  console.log('\nPhase 13: an SSP commit waits for an uncommitted rejection and skips the suggestion');
+  const rejectedItem = await seedStaged(CONTROL_SSP_REJECTED);
+  await beginScoped(cA);
+  await cA.query("UPDATE staged_controls SET review_state = 'REJECTED' WHERE tenant_id = $1 AND id = $2", [TENANT, rejectedItem.id]);
+  let commitDone = false;
+  const bSsp = commitReviewedSuggestions(s, rejectedItem.job, 'serial-proof').finally(() => {
+    commitDone = true;
+  });
+  bSsp.catch(() => undefined);
+  check(await waitsOnAnyLock(), 'the commit waits for the row');
+  check(!commitDone, 'the commit has not decided yet');
+  await cA.query('COMMIT');
+  const ssp = await bSsp;
+  check(ssp.skipped.join() === rejectedItem.id && ssp.committed.length === 0 && ssp.conflicts.length === 0, 'the suggestion is skipped');
+  check((await readControlAssessments(s)).get(CONTROL_SSP_REJECTED) === undefined, 'no control row was written');
+  check((await stagedState(rejectedItem.jobId)) === 'REJECTED', 'the suggestion stays REJECTED');
+
+  // ---- Phase 14: an accept that loses to a rejection writes no label (#475) ----
+  console.log('\nPhase 14: accepting a responsibility suggestion waits for an uncommitted rejection and writes nothing');
+  const actor = { actor: 'serial-proof', userId: null };
+  const objectiveId = objectiveIds(CONTROL)[0];
+  const staging = await createImport(
+    s,
+    { providerVendorId: null, frameworkId: 'CMMC_L1', csvSha256: '0'.repeat(64), csvBytes: 1, rowCount: 1, skippedCount: 0 },
+    [{ controlId: CONTROL, objectiveId, responsibility: 'SHARED', providerVendorId: null, sourceLine: 2 }],
+    actor
+  );
+  const suggestion = staging.suggestions[0];
+  await beginScoped(cA);
+  await cA.query("UPDATE program_responsibility_suggestions SET review_state = 'REJECTED', reviewed_at = NOW() WHERE tenant_id = $1 AND id = $2", [TENANT, suggestion.id]);
+  let acceptDone = false;
+  const bAccepting = acceptSuggestion(s, suggestion, false, actor).finally(() => {
+    acceptDone = true;
+  });
+  bAccepting.catch(() => undefined);
+  check(await waitsOnAnyLock(), 'the accept waits for the suggestion row');
+  check(!acceptDone, 'the accept has not decided yet');
+  await cA.query('COMMIT');
+  check((await bAccepting) === 'already_decided', 'the accept is told the suggestion was already decided');
+  check(!(await readObjectives(s)).some((o) => o.objectiveId === objectiveId), 'no objective row was written');
+  check((await listObjectiveEvents(s, objectiveId, 10)).length === 0, 'no objective history event was written');
+  check((await getSuggestion(s, staging.import.id, suggestion.id))?.reviewState === 'REJECTED', 'the suggestion stays REJECTED');
+
   if (failures === 0) {
-    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks, a member change reads the caller's role and the owner accounts after that wait, an invitation write reads the caller's role after it, and an accept takes the member lock before the invitation row (phases 1 to 10).`);
+    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks, a member change reads the caller's role and the owner accounts after that wait, an invitation write reads the caller's role after it, and an accept takes the member lock before the invitation row; an SSP commit, a review decision and a responsibility accept serialize on the suggestion's row (phases 1 to 14).`);
   }
 } catch (err) {
   const e = err as { name?: string; code?: string };
@@ -415,6 +541,9 @@ try {
     await queryWithProgram(s, 'DELETE FROM control_assessments WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithProgram(s, 'DELETE FROM control_objective_events WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithProgram(s, 'DELETE FROM control_objectives WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
+    // their suggestions go with them (ON DELETE CASCADE), and both go before the program
+    await queryWithProgram(s, 'DELETE FROM ssp_import_jobs WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
+    await queryWithProgram(s, 'DELETE FROM program_responsibility_imports WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM tenant_users WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM programs WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM tenant_invitations WHERE tenant_id = $1', [TENANT]).catch(() => undefined);

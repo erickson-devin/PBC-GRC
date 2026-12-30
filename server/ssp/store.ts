@@ -350,15 +350,16 @@ export interface StagedPatch {
   editedNotes?: string | null;
   reviewedBy?: string | null;
   reviewedAt?: string | null;
-  committedAt?: string | null;
   baseHash?: string | null;
 }
 
-export async function updateStaged(scope: ProgramScope, jobId: string, id: string, patch: StagedPatch): Promise<StagedControl | null> {
+/** With `expected`, the row is changed only while it is in one of those states: null when it has moved on. */
+export async function updateStaged(scope: ProgramScope, jobId: string, id: string, patch: StagedPatch, expected?: readonly SspReviewState[]): Promise<StagedControl | null> {
   const { tenantId } = scope;
   if (isMemory()) {
     const s = memoryStaged.get(id);
     if (!s || s.tenantId !== tenantId || s.jobId !== jobId || !inProgram(s.programId, scope)) return null;
+    if (expected && !expected.includes(s.reviewState)) return null;
     Object.assign(s, patch);
     return { ...s };
   }
@@ -372,15 +373,51 @@ export async function updateStaged(scope: ProgramScope, jobId: string, id: strin
   if (patch.editedNotes !== undefined) add('edited_notes', patch.editedNotes);
   if (patch.reviewedBy !== undefined) add('reviewed_by', patch.reviewedBy);
   if (patch.reviewedAt !== undefined) add('reviewed_at', patch.reviewedAt);
-  if (patch.committedAt !== undefined) add('committed_at', patch.committedAt);
   if (patch.baseHash !== undefined) add('base_hash', patch.baseHash);
   if (sets.length === 0) return getStaged(scope, jobId, id);
   vals.push(id, jobId, tenantId, scope.programId);
+  const where = `id = $${vals.length - 3} AND job_id = $${vals.length - 2} AND tenant_id = $${vals.length - 1} AND (program_id = $${vals.length} OR program_id IS NULL)`;
+  const inState = expected ? ` AND review_state = ANY($${vals.push(expected)}::text[])` : '';
+  return inTenantTx(tenantId, async (c) => {
+    const res = await c.query(`UPDATE staged_controls SET ${sets.join(', ')} WHERE ${where}${inState} RETURNING *`, vals as never[]);
+    return res.rows[0] ? rowToStaged(res.rows[0]) : null;
+  }, scope.programId);
+}
+
+/**
+ * Commits one accepted or edited suggestion: `write` and the new state are one transaction, on the row as it is under the lock.
+ * `write` returns false when the control changed (CONFLICT). Null: the suggestion is no longer accepted, and nothing was written.
+ */
+export async function commitStaged(
+  scope: ProgramScope,
+  jobId: string,
+  id: string,
+  write: (item: StagedControl, client: pg.PoolClient | null) => Promise<boolean>
+): Promise<'COMMITTED' | 'CONFLICT' | null> {
+  const { tenantId } = scope;
+  if (isMemory()) {
+    const s = memoryStaged.get(id);
+    if (!s || s.tenantId !== tenantId || s.jobId !== jobId || !inProgram(s.programId, scope) || (s.reviewState !== 'ACCEPTED' && s.reviewState !== 'EDITED')) return null;
+    const item = { ...s };
+    // No row lock here: the row is claimed before the first await and put back when the write fails
+    Object.assign(s, { reviewState: 'COMMITTED', committedAt: new Date().toISOString() });
+    try {
+      if (await write(item, null)) return 'COMMITTED';
+      Object.assign(s, { reviewState: 'CONFLICT', committedAt: null });
+      return 'CONFLICT';
+    } catch (err) {
+      Object.assign(s, { reviewState: item.reviewState, committedAt: item.committedAt });
+      throw err;
+    }
+  }
   return inTenantTx(tenantId, async (c) => {
     const res = await c.query(
-      `UPDATE staged_controls SET ${sets.join(', ')} WHERE id = $${vals.length - 3} AND job_id = $${vals.length - 2} AND tenant_id = $${vals.length - 1} AND (program_id = $${vals.length} OR program_id IS NULL) RETURNING *`,
-      vals as never[]
+      "SELECT * FROM staged_controls WHERE id = $1 AND job_id = $2 AND tenant_id = $3 AND (program_id = $4 OR program_id IS NULL) AND review_state IN ('ACCEPTED','EDITED') FOR UPDATE",
+      [id, jobId, tenantId, scope.programId]
     );
-    return res.rows[0] ? rowToStaged(res.rows[0]) : null;
+    if (!res.rows[0]) return null;
+    const state = (await write(rowToStaged(res.rows[0]), c)) ? 'COMMITTED' : 'CONFLICT';
+    await c.query('UPDATE staged_controls SET review_state = $1, committed_at = $2 WHERE id = $3 AND tenant_id = $4', [state, state === 'COMMITTED' ? new Date().toISOString() : null, id, tenantId]);
+    return state;
   }, scope.programId);
 }
