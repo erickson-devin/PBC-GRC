@@ -48,8 +48,12 @@ export const NIST_ANCHOR_PREFIX_RE = /^[\s|•*-]*(?:(?:control|requirement|prac
 const FAMILY_CODES = 'AC|AT|AU|CM|IA|IR|MA|MP|PS|PE|RA|CA|SC|SI';
 const FAMILY_NAMES =
   'Access Control|Awareness and Training|Audit and Accountability|Configuration Management|Identification and Authentication|Incident Response|Maintenance|Media Protection|Personnel Security|Physical Protection|Risk Assessment|Security Assessment|System and Communications Protection|System and Information Integrity';
+// Separators after a label are consumed in one way only ('#' and '.' are the only label endings WIDE_SEPARATORS does not
+// also match). Otherwise a line of repeated labels that does not match costs exponential time.
+const WIDE_SEPARATORS = '[\\s|•*\\-·▪◦●■□☐☑☒✓✔>:]*';
+const WIDE_HASH = '(?:\\s*#)?';
 const NIST_ANCHOR_PREFIX_WIDE_RE = new RegExp(
-  `^[\\s|•*\\-·▪◦●■□☐☑☒✓✔>]*(?:(?:(?:security\\s+)?(?:requirement|control|practice)(?:\\s+(?:id|no\\.?|number|#))?\\s*[:#-]?\\s*|(?:nist\\s+)?(?:sp\\s+)?800-171(?:\\s+r(?:ev\\.?)?\\s?2)?\\s*[:#-]?\\s*|(?:${FAMILY_CODES})(?:[.\\- ]?L[12])?[.\\- ]?\\s*|(?:${FAMILY_NAMES})\\s*[:#-]?\\s*)[\\s|•*\\-·▪◦●■□☐☑☒✓✔>:]*)*$`,
+  `^[\\s|•*\\-·▪◦●■□☐☑☒✓✔>]*(?:(?:(?:security\\s+)?(?:requirement|control|practice)(?:\\s+(?:id|no\\.?|number)${WIDE_HASH}|\\s+#${WIDE_HASH}|#)?|(?:nist\\s+)?(?:sp\\s+)?800-171(?:\\s+r(?:ev\\.?)?\\s?2)?${WIDE_HASH}|(?:${FAMILY_CODES})(?:[.\\- ]?L[12])?\\.?|(?:${FAMILY_NAMES})${WIDE_HASH})${WIDE_SEPARATORS})*$`,
   'i'
 );
 

@@ -10,7 +10,7 @@ Node is on PATH (v24 locally; CI and the Dockerfile use Node 22, `engines` is `>
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) | exit 0 |
 | Build | `npm run build` (`tsc && vite build`) | exit 0; the entry chunk is about 904 kB and the build fails when it goes over 1000 kB (`scripts/entryChunkBudget.ts`): load a new screen on demand with `lazyScreen` in `src/App.tsx` instead of raising the budget |
-| Tests | `npm run test:all` (about 3m) | exit 0: 217 suites, 213 `TEST RESULTS` lines, 15809 of 15809 assertions |
+| Tests | `npm run test:all` (about 3m) | exit 0: 217 suites, 213 `TEST RESULTS` lines, 15826 of 15826 assertions |
 | One suite | `npx tsx tests/<name>.test.ts` (or `npm run test:<name>`) | each prints a final `📊 TEST RESULTS: n / n` line |
 | Node 22 (what CI runs) | `npx -y -p node@22 -- npm run test:all` | passes |
 | Dead code (report only, not in CI) | `npm run dead-code -- --base origin/main` (the whole repo without `--base`; `--help` for the flags) | `--base`: nothing new on a branch you finished. Whole repo (2026-12-15): 119 unused exports (73 of them redundant `export default` lines), 5 orphaned files, 67 in frozen files (never edit). Intentional cases go in `scripts/findUnused.allow.json` with a reason |
