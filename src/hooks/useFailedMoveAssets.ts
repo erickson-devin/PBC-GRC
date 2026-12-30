@@ -8,6 +8,7 @@ import { clearLocalEnclaveAssets, getEnclaveAssets, isDemoSeedAsset } from '../d
 import { notifyAssetsChanged } from '../services/assetService';
 import { findOrphanAssetLists, claimOrphanAssetList, discardOrphanAssetList, type OrphanAssetList, type OrphanLedgerRecorder } from '../services/orphanAssetLists';
 import { recordAuditEvent } from '../data/audit/auditLogger';
+import { organizationReference } from '../data/organizationReference';
 import type { EnclaveAsset } from '../types/telemetry';
 
 export interface FailedMoveAssets {
@@ -16,12 +17,14 @@ export interface FailedMoveAssets {
   error: string | null;
   lastResult: { moved: number; stillLocal: number } | null;
   retry: () => Promise<void>;
-  /** Asset lists left under an unregistered tenant id; [] unless the user owns or manages this server tenant. */
-  orphans: OrphanAssetList[];
+  /** Asset lists left under an unregistered tenant id; [] unless the user owns or manages this server tenant. `tag` is what a screen shows in place of the id (#464). */
+  orphans: OrphanAssetListRow[];
   /** Resolve when done; reject (fixed text, no ids) when the list could not be claimed or discarded. */
   claim: (oldId: string) => Promise<void>;
   discard: (oldId: string) => Promise<void>;
 }
+
+export type OrphanAssetListRow = OrphanAssetList & { tag: string };
 
 /**
  * Assets that did not reach the server when a browser-only tenant was moved stay in this browser under the OLD tenant id, and a small
@@ -31,7 +34,8 @@ export interface FailedMoveAssets {
 export function useFailedMoveAssets(): FailedMoveAssets {
   const { currentTenant, currentUser, canManageTenant } = useTenant();
   const [pending, setPending] = useState(0);
-  const [orphans, setOrphans] = useState<OrphanAssetList[]>([]);
+  const [orphans, setOrphans] = useState<OrphanAssetListRow[]>([]);
+  const orphanRun = useRef(0);
   const [status, setStatus] = useState<FailedMoveAssets['status']>('idle');
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<FailedMoveAssets['lastResult']>(null);
@@ -94,7 +98,16 @@ export function useFailedMoveAssets(): FailedMoveAssets {
   // Asset lists an earlier move left under an unregistered id: only a write role (Tenant Owner, Admin or MSP Admin) of a server tenant is offered them
   const orphanScope = currentTenant.serverBacked && canManageTenant;
   const refreshOrphans = useCallback(() => {
-    setOrphans(orphanScope && ApiClient.getSessionRef() ? findOrphanAssetLists(localStorage, currentTenant.id) : []);
+    const run = ++orphanRun.current;
+    const found = orphanScope && ApiClient.getSessionRef() ? findOrphanAssetLists(localStorage, currentTenant.id) : [];
+    if (found.length === 0) {
+      setOrphans([]);
+      return;
+    }
+    // A list without a reference is not shown: the id is never a fallback
+    void Promise.all(found.map(async o => ({ ...o, tag: await organizationReference(o.tenantId) })))
+      .then(rows => { if (orphanRun.current === run) setOrphans(rows); })
+      .catch(() => { if (orphanRun.current === run) setOrphans([]); });
   }, [orphanScope, currentTenant.id]);
 
   useEffect(() => {

@@ -64,15 +64,13 @@ assert(actionLabel('takeOver', 'a1b2c3d4') === 'Take over organization a1b2c3d4'
 console.log('\n--- L3 confirmations and failures ---');
 assert(takeOverAccountText('other_account').includes('will no longer get it back'), 'L3: the other account loses it');
 assert(!takeOverAccountText('nobody').includes('will no longer get it back') && !takeOverAccountText('this_account').includes('will no longer get it back'), 'L3: nobody else loses it');
-assert(failureText('takeOver', 'duplicate').includes('Nothing was changed') && failureText('takeOver', 'refused').includes('Nothing was changed'), 'L3: duplicate and refused changed nothing');
+assert(failureText('duplicate').includes('Nothing was changed') && failureText('refused').includes('Nothing was changed'), 'L3: duplicate and refused changed nothing');
 assert(
-  failureText('reattach', 'duplicate').includes('Enter a different name') &&
-    !failureText('takeOver', 'duplicate').includes('Enter a different name') &&
-    !failureText('reattach', 'refused').includes('Enter a different name'),
-  'L3: only a duplicate re-attach asks for another name'
+  failureText('duplicate').includes('with this name') && failureText('duplicate').includes('Enter a different name') && !failureText('refused').includes('Enter a different name'),
+  'L3: only a name that is already in the list asks for another name (#465)'
 );
-assert(failureText('remove', false).includes('could not be removed completely'), 'L3: an incomplete removal');
-assert(failureText('remove', 'error').includes('did not finish'), 'L3: an action that threw');
+assert(failureText(false).includes('could not be removed completely'), 'L3: an incomplete removal');
+assert(failureText('error').includes('did not finish'), 'L3: an action that threw');
 assert(removalConfirmed(' A1B2C3D4 ', 'a1b2c3d4'), 'L3: the reference confirms, whatever its case and padding');
 assert(!removalConfirmed('', 'a1b2c3d4') && !removalConfirmed('a1b2', 'a1b2c3d4'), 'L3: nothing or part of it does not');
 

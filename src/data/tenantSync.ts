@@ -180,6 +180,77 @@ export const isTenantSuspended = (t: Pick<Tenant, 'serverBacked' | 'isSuspended'
 export const isUnfinishedDraft = (t: Pick<Tenant, 'serverBacked' | 'isConfigured'>): boolean => t.serverBacked !== true && t.isConfigured === false;
 
 /**
+ * Normalized string helper for deduplication
+ * Removes legal entity suffixes (LLC, Inc, Corp, Co) and symbols to compare true entity identity
+ */
+export function normalizeOrgName(name: string): string {
+  if (!name) return '';
+  return name
+    .toLowerCase()
+    .replace(/[,.]/g, '')
+    .replace(/\b(llc|inc|corp|corporation|ltd|co|company|technologies|systems|group|enclave)\b/g, '')
+    .replace(/[^a-z0-9]/g, '')
+    .trim();
+}
+
+/**
+ * Removes repeated entries from a tenant list. Only an unfinished draft is ever merged away (#465):
+ *  - an entry whose id was already seen is dropped;
+ *  - an organization on the server, and a configured browser-only one, is always kept: two real organizations can share
+ *    an email domain or normalise to the same name, and dropping one would unregister its data;
+ *  - an unfinished browser-only draft is dropped when a configured browser-only organization has its domain (or, without
+ *    a domain, its normalised name), and of two such drafts the newer one is kept.
+ */
+export function deduplicateTenants(tenantList: Tenant[]): Tenant[] {
+  const seenIds = new Set<string>();
+  const drafts = new Map<string, Tenant>();
+  const configuredKeys = new Set<string>();
+  const result: Tenant[] = [];
+  const replace = (old: Tenant, next: Tenant) => {
+    result[result.findIndex(r => r.id === old.id)] = next;
+    seenIds.delete(old.id);
+    seenIds.add(next.id);
+  };
+
+  for (const t of tenantList) {
+    if (!t || !t.id || seenIds.has(t.id)) continue;
+    if (t.serverBacked) {
+      seenIds.add(t.id);
+      result.push(t);
+      continue;
+    }
+    const domainKey = t.domain && t.domain.trim() ? t.domain.toLowerCase().trim() : '';
+    const key = domainKey ? `dom:${domainKey}` : `name:${normalizeOrgName(t.name)}`;
+    const draft = drafts.get(key);
+
+    if (!isUnfinishedDraft(t)) {
+      // A configured organization takes the place of a draft for the same entity, and is otherwise added
+      configuredKeys.add(key);
+      if (draft) {
+        replace(draft, t);
+        drafts.delete(key);
+      } else {
+        seenIds.add(t.id);
+        result.push(t);
+      }
+    } else if (configuredKeys.has(key)) {
+      continue;
+    } else if (draft) {
+      if (new Date(t.updatedAt || t.createdAt).getTime() > new Date(draft.updatedAt || draft.createdAt).getTime()) {
+        replace(draft, t);
+        drafts.set(key, t);
+      }
+    } else {
+      drafts.set(key, t);
+      seenIds.add(t.id);
+      result.push(t);
+    }
+  }
+
+  return result;
+}
+
+/**
  * Merges the server's tenant list into the cached one.
  *  - Every server tenant is created/updated and marked `serverBacked`; its role is the SERVER's role.
  *  - Previously server-backed tenants the server no longer lists are removed (membership revoked, or another

@@ -3,13 +3,15 @@
  *
  * Nothing links such a list to a tenant, so the start-up scrub skips it. A write role (Tenant Owner, Admin or MSP Admin) may claim one (it
  * then follows the #92 retry path into the current tenant) or discard it. Ids and counts only: an asset's name, host or
- * address is never read into a result or handed to the ledger. Pure module: the storage and the ledger writer are
- * injected. Every function is defensive and never throws.
+ * address is never read into a result or handed to the ledger, and the ledger gets a short reference in place of the old
+ * id, which can name another organization (#464). Pure module: the storage and the ledger writer are injected. Every
+ * function is defensive and never throws.
  */
 
 import { ENCLAVE_ASSETS_KEY_PREFIX, registeredTenantIds, type ScrubStorage } from './browserStorageScrub';
 import { readFailedMoves, recordFailedMove } from './failedMoves';
 import { isDemoSeedAsset } from '../data/telemetry/assetRegistry';
+import { organizationReference } from '../data/organizationReference';
 
 export interface OrphanAssetList {
   tenantId: string;
@@ -72,7 +74,7 @@ export async function claimOrphanAssetList(
   try {
     const found = findOrphanAssetLists(storage, currentTenantId).find(o => o.tenantId === oldId);
     if (!found) return false;
-    await record({ targetEntity: `LocalAssetList:${oldId}`, newState: { assetCount: found.assetCount } });
+    await record({ targetEntity: `LocalAssetList:${await organizationReference(oldId)}`, newState: { assetCount: found.assetCount } });
     recordFailedMove(storage, { fromTenantId: oldId, toTenantId: currentTenantId, at, assetsFailed: found.assetCount });
     return readFailedMoves(storage).some(r => r.fromTenantId === oldId && r.toTenantId === currentTenantId);
   } catch {
@@ -90,7 +92,7 @@ export async function discardOrphanAssetList(
   try {
     const found = findOrphanAssetLists(storage, currentTenantId).find(o => o.tenantId === oldId);
     if (!found) return false;
-    await record({ targetEntity: `LocalAssetList:${oldId}`, newState: { assetCount: found.assetCount } });
+    await record({ targetEntity: `LocalAssetList:${await organizationReference(oldId)}`, newState: { assetCount: found.assetCount } });
     storage.removeItem(ENCLAVE_ASSETS_KEY_PREFIX + oldId);
     return true;
   } catch {

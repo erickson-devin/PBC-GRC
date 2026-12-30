@@ -36,7 +36,7 @@ import {
   withParkedOrganizations,
 } from '../src/services/organizationCache';
 import { findLeftoverOrganizations, leftoverTenant } from '../src/services/leftoverOrganizations';
-import { mergeServerTenants, parseServerTenants } from '../src/data/tenantSync';
+import { deduplicateTenants, mergeServerTenants, parseServerTenants } from '../src/data/tenantSync';
 import { getFrameworkControls } from '../src/data/frameworks';
 import { redactLedgerNotesExcerpts, recordAuditEvent, verifyAuditChain, loadLedger, describeNotesForLedger, describeAddressForLedger } from '../src/data/audit/auditLogger';
 import { ingestAccretionDiscoveryPayload } from '../src/data/telemetry/assetRegistry';
@@ -1112,8 +1112,60 @@ async function main() {
   assert(
     !leftoverHook.includes('console.') && removeAt > 0 && removeBody.indexOf('getPlatformStatus(') > 0 && removeBody.indexOf('getPlatformStatus(') < removeBody.indexOf('clearOrganizationEvidence(') &&
       leftoverHook.includes("'BROWSER_ORGANIZATION_ATTACHED'") && leftoverHook.includes("'BROWSER_ORGANIZATION_REMOVED'") &&
-      attachAt > 0 && ['getPlatformStatus(', 'tabOwnsStoredSession()', 'deduplicateTenants('].every((t) => attachBody.includes(t)),
+      attachAt > 0 && ['getPlatformStatus(', 'tabOwnsStoredSession()'].every((t) => attachBody.includes(t)),
     'LO6 both actions ask the server first, record themselves and log nothing',
+  );
+  const reattachAt = leftoverHook.indexOf('const reattach = useCallback');
+  const reattachBody = leftoverHook.slice(reattachAt, leftoverHook.indexOf('\n  }, [', reattachAt));
+  assert(
+    reattachAt > 0 && reattachBody.indexOf("return 'duplicate'") > 0 && reattachBody.indexOf("return 'duplicate'") < reattachBody.indexOf('attachBrowserOrganization(') &&
+      reattachBody.includes('normalizeOrgName(') && !attachBody.includes("'duplicate'"),
+    'LO7 a re-attach under a name the list already has is refused before anything is written; a take over is not held to a name (#465)',
+  );
+
+  console.log('\n--- Repeated entries in the list (#465) ---');
+  const org = (id: string, name: string, domain: string, over: Partial<Tenant> = {}): Tenant =>
+    ({ id, name, domain, isConfigured: true, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z', primaryFramework: 'CMMC_L1', ...over }) as unknown as Tenant;
+  const idsOf = (list: Tenant[]) => list.map((t) => t.id).join();
+  const draftOf = (id: string, name: string, domain: string, updatedAt = '2026-02-01T00:00:00Z') => org(id, name, domain, { isConfigured: false, updatedAt });
+  const pairs: Array<[string, Tenant, Tenant]> = [
+    ['the same email domain', org('tenant-a-1111', 'Alpha Division', 'acme.test'), org('tenant-b-2222', 'Beta Division', 'acme.test', { updatedAt: '2026-03-01T00:00:00Z' })],
+    ['the same name once legal suffixes are dropped', org('tenant-a-1111', 'Acme LLC', ''), org('tenant-b-2222', 'Acme, Inc.', '', { updatedAt: '2026-03-01T00:00:00Z' })],
+  ];
+  for (const [label, a, b] of pairs) {
+    const dd = new MemoryStorage();
+    dd.setItem(ASSESSMENT_KEY_PREFIX + a.id, JSON.stringify(makeState(a.id, `a ${MARKER}`)));
+    dd.setItem(ASSESSMENT_KEY_PREFIX + b.id, JSON.stringify(makeState(b.id, `b ${MARKER}`)));
+    const kept = deduplicateTenants([a, b]);
+    // Written the way the persist effect writes it, then the scrub of the next page load
+    dd.setItem('pbc_live_tenants_v4', JSON.stringify(stripTenantRegistryForCache(kept)));
+    const ddScrub = await runBrowserStorageScrub(dd, () => undefined);
+    assert(
+      idsOf(kept) === 'tenant-a-1111,tenant-b-2222' && ddScrub.scrubbed === 0 && ddScrub.keptBrowserOnly === 2 &&
+        dd.getItem(ASSESSMENT_KEY_PREFIX + a.id)!.includes(MARKER) && dd.getItem(ASSESSMENT_KEY_PREFIX + b.id)!.includes(MARKER),
+      `DD1 two configured browser-only organizations with ${label} both stay listed and keep their notes`,
+      { kept: idsOf(kept), ddScrub },
+    );
+  }
+  const real = org('tenant-real-1', 'Acme LLC', 'acme.test');
+  assert(
+    idsOf(deduplicateTenants([draftOf('tenant-draft-1', 'Acme', 'acme.test'), org('tenant-other-9', 'Other', 'other.test'), real])) === 'tenant-real-1,tenant-other-9' &&
+      idsOf(deduplicateTenants([real, draftOf('tenant-draft-1', 'Acme', 'acme.test')])) === 'tenant-real-1',
+    'DD2 an unfinished draft for a configured organization is dropped, whichever comes first, and the organization takes its place',
+  );
+  assert(
+    idsOf(deduplicateTenants([draftOf('tenant-live-default-01', 'Acme', 'acme.test'), draftOf('tenant-draft-2', 'Acme', 'acme.test', '2026-03-01T00:00:00Z')])) === 'tenant-draft-2' &&
+      idsOf(deduplicateTenants([draftOf('tenant-draft-2', 'Acme', 'acme.test', '2026-03-01T00:00:00Z'), draftOf('tenant-live-default-01', 'Acme', 'acme.test')])) === 'tenant-draft-2' &&
+      idsOf(deduplicateTenants([draftOf('tenant-draft-1', 'Acme', 'acme.test'), draftOf('tenant-draft-3', 'Other', 'other.test')])) === 'tenant-draft-1,tenant-draft-3',
+    'DD3 a doubled draft is still collapsed to the newer one; drafts for different organizations both stay',
+  );
+  const legacy = { id: 'tenant-legacy-1', name: 'Acme', domain: 'acme.test', createdAt: '2025-01-01T00:00:00Z' } as unknown as Tenant;
+  const onServer = org('tenant-srv-1', 'Acme LLC', 'acme.test', { serverBacked: true });
+  assert(
+    idsOf(deduplicateTenants([real, { ...real, name: 'Renamed' }, onServer, org('tenant-srv-2', 'Acme LLC', 'acme.test', { serverBacked: true }), legacy])) === 'tenant-real-1,tenant-srv-1,tenant-srv-2,tenant-legacy-1' &&
+      deduplicateTenants([real, { ...real, name: 'Renamed' }])[0].name === 'Acme LLC' &&
+      deduplicateTenants([null as unknown as Tenant, { name: 'no id' } as unknown as Tenant]).length === 0,
+    'DD4 a repeated id is dropped; organizations on the server and an entry of unknown state are never merged; an entry without an id is left out',
   );
 
   console.log('\n--- Caches no list points at (#448) ---');
