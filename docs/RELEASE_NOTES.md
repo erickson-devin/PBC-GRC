@@ -67,6 +67,14 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 - A provider's responsibility matrix (CSV) can be imported from the vendor register. It suggests Shared and Inherited labels
   for objectives. Nothing changes until a person accepts a suggestion, and a label never changes a status or a score.
 
+### SSP import
+
+- A document that takes too long to map to controls is stopped after one minute and its import fails with "Mapping the
+  document to controls took too long and was stopped." The rest of the application keeps working meanwhile. Before, a
+  document with unusual lines could make the server stop answering everyone, also after a restart.
+- An import that is interrupted by a server restart is started again at most twice. After that it fails with "The
+  import was interrupted more than once and was stopped. Upload the document again."
+
 ### Evidence files
 
 - An evidence record takes its file once. Uploading a different file to the same record is refused (409): add the new file
