@@ -1114,7 +1114,7 @@ async function verifySuspension() {
 async function verifyLocalIdentities() {
   console.log('\n--- 7. Local identities: second factor storage (local_users, global table) ---');
   const { buildSchemaSql } = await import('../server/schema');
-  const { confirmTotp, consumeRecoveryCode, consumeTotpStep, replaceRecoveryCodeHashes, setLocalUserPassword, isInPasswordHistory, countPasswordHistory } = await import('../server/auth/localUsers');
+  const { confirmTotp, consumeRecoveryCode, consumeTotpStep, replaceRecoveryCodeHashes, setLocalUserPassword, isInPasswordHistory, countPasswordHistory, registerFailedLogin, registerSuccessfulLogin, MAX_FAILED_ATTEMPTS } = await import('../server/auth/localUsers');
   const { hashPassword } = await import('../server/auth/localAuth');
   const savedDepth = process.env.PASSWORD_HISTORY_DEPTH;
   process.env.PASSWORD_HISTORY_DEPTH = '2'; // read per call; restored in the finally below
@@ -1300,6 +1300,28 @@ async function verifyLocalIdentities() {
     await pool.query('DELETE FROM local_users WHERE id = $1', [ID(7)]);
     const orphans = await pool.query("SELECT COUNT(*)::int AS n FROM local_sessions WHERE user_id = $1", [ID(7)]);
     check(orphans.rows[0]?.n === 0, 'deleting the account deletes its sessions (cascade)', JSON.stringify(orphans.rows));
+
+    // #470: the failed-attempt count is incremented by the database, so concurrent failures all count.
+    await insertUser(8);
+    const failed = () => registerFailedLogin({ id: ID(8) });
+    const lockState = async () =>
+      (await pool.query('SELECT failed_attempts, locked_until::text AS locked_until, COALESCE(locked_until > NOW(), FALSE) AS locked FROM local_users WHERE id = $1', [ID(8)])).rows[0];
+    await Promise.all(Array.from({ length: MAX_FAILED_ATTEMPTS - 1 }, failed));
+    const counted = await lockState();
+    check(counted?.failed_attempts === MAX_FAILED_ATTEMPTS - 1 && counted?.locked_until === null, 'concurrent failed sign-ins all count', JSON.stringify(counted));
+    await Promise.all([failed(), failed(), failed()]);
+    const tripped = await lockState();
+    check(tripped?.failed_attempts === 0 && tripped?.locked === true, 'the failure that reaches the limit locks the account', JSON.stringify(tripped));
+    await failed();
+    const whileLocked = await lockState();
+    check(whileLocked?.locked_until === tripped?.locked_until && whileLocked?.failed_attempts === 0, 'a failure while locked neither extends the lock nor counts', JSON.stringify(whileLocked));
+    await pool.query("UPDATE local_users SET locked_until = NOW() - INTERVAL '1 minute' WHERE id = $1", [ID(8)]);
+    await failed();
+    const afterLock = await lockState();
+    check(afterLock?.failed_attempts === 1 && afterLock?.locked_until === null, 'after the lock ends the count starts again at one', JSON.stringify(afterLock));
+    await registerSuccessfulLogin({ id: ID(8), email: 'rls_verify_lu_8@example.mil' });
+    const cleared = await lockState();
+    check(cleared?.failed_attempts === 0 && cleared?.locked_until === null, 'a successful sign-in clears the count', JSON.stringify(cleared));
   } finally {
     if (savedDepth === undefined) delete process.env.PASSWORD_HISTORY_DEPTH;
     else process.env.PASSWORD_HISTORY_DEPTH = savedDepth;

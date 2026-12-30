@@ -272,6 +272,9 @@ assert(sidebar.includes('roleShortLabel(currentRole)') && !sidebar.includes('fun
 assert(superAdmin.includes('<RoleBadge role={inv.role}'), 'S6: the admin console shows invitation roles as RoleBadge');
 assert(editInvite.includes('role="radiogroup"') && editInvite.includes('onKeyDown={radioGroupKeyDown}') && editInvite.includes('MEMBER_ROLE_ORDER.filter(') && !editInvite.includes('Evaluate controls & upload evidence'), 'S6: the edit-invitation dialog has a role radiogroup without the false claim');
 assert(editInvite.includes("teamActionErrorMessage(err, null, 'invite',"), 'S6: the edit-invitation dialog maps refusals');
+assert(editInvite.includes('Changing the email creates a new link'), 'S6: the edit-invitation dialog says a new email replaces the link (#469)');
+assert(superAdmin.split('announceNewInviteLink(').length - 1 === 2, 'S6: resend and an edited email both announce the new link');
+assert(superAdmin.split('New invitation link created and copied').length - 1 === 1, 'S6: the new-link message is written once');
 
 console.log('--- S7 wording drift guard ---');
 // Phrasings that say only an owner or MSP admin may write (an Admin may now too). Case-insensitive.

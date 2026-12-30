@@ -74,6 +74,31 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   document with unusual lines could make the server stop answering everyone, also after a restart.
 - An import that is interrupted by a server restart is started again at most twice. After that it fails with "The
   import was interrupted more than once and was stopped. Upload the document again."
+- A Word document that unpacks to more than 200 MB is refused as too large before it is read.
+- A suggestion that someone else rejected or changed while a commit was running is no longer written to the control. The
+  commit result says how many were skipped. Saving a decision on a suggestion that changed meanwhile answers 409
+  (`suggestion_changed`) and shows its current state. The same holds for accepting a provider responsibility suggestion
+  that someone else has just rejected.
+
+### Sign-in, invitations and first-time setup
+
+- **Changing the email address of an invitation creates a new link.** The link sent to the old address stops working.
+  The new link is copied when the change is saved, and Copy Link gives it again. Changing only the role keeps the link.
+- Wrong passwords and codes entered at the same moment all count toward the lockout, and an attempt made while an
+  account is locked no longer shortens or clears the lock.
+- The invitation links shown at the end of the setup wizard have the same form as every other invitation link. Links
+  from an earlier setup keep working.
+- **Set `SETUP_TOKEN` before the first start of a new installation.** The setup wizard then asks for it, so nobody else
+  who reaches a fresh installation can complete the setup. `offline-load.sh` generates it (read it with
+  `grep '^SETUP_TOKEN=' .env`). The server log warns at startup while setup is open without a token.
+- `offline-load.sh` can be run again after an interrupted first run: the secrets are written before `.env` gets its
+  name, so a half-finished run leaves no `.env` without them.
+- Requests that sign in, sign out, register or complete the setup are refused (403 `csrf_rejected`) when the browser
+  names another site as their origin, also over plain HTTP where browsers send less information. **A reverse proxy in
+  front of a plain-HTTP installation must pass the original `Host` header, including a port other than 80**, or these
+  requests are refused. HTTPS installations with the sample nginx configuration need no change.
+- The API accepts JSON only: form-encoded request bodies are no longer read. Bodies sent to the sign-in, setup and
+  invitation addresses are limited to 100 kB (413 above that).
 
 ### Evidence files
 

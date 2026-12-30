@@ -76,9 +76,14 @@ assert(!/location[^{]*\{[^}]*add_header/.test(nginxCode), 'no add_header inside 
 const tenantCtx = fs.readFileSync(path.join(root, 'src/context/TenantContext.tsx'), 'utf8').replace(/\r\n/g, '\n');
 assert(tenantCtx.includes('isOwnerLevel(currentRole)') && tenantCtx.includes('canDeletePrograms') && tenantCtx.includes('canManageTenant = useMemo(() => canRoleWrite(currentRole)'), 'TenantContext derives canManageTenant from canRoleWrite (an Admin gets the team screen) and exposes isOwnerLevel and canDeletePrograms');
 const financeLog = fs.readFileSync(path.join(root, 'src/components/admin/FinanceProvisioningLog.tsx'), 'utf8').replace(/\r\n/g, '\n');
-for (const [name, src] of [['TenantContext.tsx', tenantCtx], ['FinanceProvisioningLog.tsx', financeLog]] as const) {
-  assert(src.includes('#accept-invite?token=') && !/(?<!#)accept-invite\?token=/.test(src), `${name} builds invitation links with the #accept-invite?token= fragment route, never a path`);
-}
+const badLinks = offenders(/(?<!#accept-)invite\?token=/);
+assert(badLinks.length === 0, 'every invitation link uses the #accept-invite?token= fragment route, never a path', badLinks);
+const linkBuilders = offenders(/#accept-invite\?token=\$\{/);
+assert(linkBuilders.length === 1 && linkBuilders[0] === path.join('src', 'context', 'TenantContext.tsx'), 'only buildInviteUrl (TenantContext.tsx) writes the link', linkBuilders);
+const setupSrc = fs.readFileSync(path.join(root, 'src/pages/SetupPage.tsx'), 'utf8');
+assert(setupSrc.includes('buildInviteUrl(') && financeLog.includes('buildInviteUrl('), 'the setup wizard and the provisioning log use buildInviteUrl (#472)');
+const acceptSrc = fs.readFileSync(path.join(root, 'src/pages/AcceptInvitePage.tsx'), 'utf8');
+assert(acceptSrc.includes("urlParams.get('token')") && acceptSrc.includes("hashParams.get('token')"), 'the accept page reads the token from the query and from the fragment');
 const serverIndex = fs.readFileSync(path.join(root, 'server/index.ts'), 'utf8');
 assert(!/privacy|terms/i.test(serverIndex), 'the Express server has no static routes for public pages');
 

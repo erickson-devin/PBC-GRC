@@ -28,7 +28,7 @@ const num = (id: string): string => id.match(/-(3\.\d+\.\d+)$/)![1];
 const body = (c: { title: string }): string => `Implementation: ${c.title} is enforced by the IT lead and reviewed every quarter; evidence is kept in the ticket system.`;
 
 async function run(docx: Buffer) {
-  const { text } = await extractWith({ kind: 'docx', data: docx, maxPages: 0, maxChars: 5_000_000, maxZipEntries: 1000 });
+  const { text } = await extractWith({ kind: 'docx', data: docx, maxPages: 0, maxChars: 5_000_000, maxZipEntries: 1000, maxInflatedBytes: 200 * 1024 * 1024 });
   const chunks = chunkDocument(text, [], { refStyle: 'cmmc' });
   return { text, chunks, result: mapDocumentToControls(text, [], 'CMMC_L2', chunks) };
 }

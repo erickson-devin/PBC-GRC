@@ -1,7 +1,9 @@
 import './testEnv';
 import { createHash } from 'node:crypto';
 import { server } from '../server/index';
-import { listImports, __resetResponsibilityImportsForTests } from '../server/responsibilityImport/store';
+import { getSuggestion, listImports, setReviewState, __resetResponsibilityImportsForTests } from '../server/responsibilityImport/store';
+import { acceptSuggestion } from '../server/responsibilityImport/accept';
+import type { ResponsibilitySuggestion } from '../src/types/responsibilityImport';
 import { getControlObjectives } from '../src/data/cmmcGuide/objectives';
 import { nist171r3ObjectiveTemplate } from '../src/data/frameworks/nist171r3/objectives';
 import { MAX_CRM_CSV_BYTES, MAX_CRM_ROWS } from '../src/types/responsibilityImport';
@@ -317,6 +319,24 @@ async function run() {
   assert(p3.status === 201 && (await listImports({ tenantId: T, programId: P3 })).length === 1, 'RA13a: an import exists in the program');
   const delProgram = await call('DELETE', `/tenants/${T}/programs/${P3}`, owner, T);
   assert(delProgram.status === 204 && (await listImports({ tenantId: T, programId: P3 })).length === 0, 'RA13b: a program holding only an import can be deleted, and the import goes with it', [delProgram.status, p3Id]);
+
+  console.log('\n--- RA15: the label and the decision are one transaction (#475) ---');
+  // program B holds no objective yet
+  const scopeB = { tenantId: T, programId: B };
+  const who = { actor: 'u_ri_owner', userId: 'u_ri_owner' };
+  const raced = await post(CSV, V1, B);
+  const racedId = raced.body?.import?.id as string;
+  const [s1, s2, s3] = (raced.body?.suggestions ?? []) as ResponsibilitySuggestion[];
+  const stateOf = async (sid: string) => (await getSuggestion(scopeB, racedId, sid))?.reviewState;
+  const read = (await getSuggestion(scopeB, racedId, s1.id))!;
+  await setReviewState(scopeB, racedId, s1.id, 'REJECTED', who);
+  const lost = await acceptSuggestion(scopeB, read, false, who);
+  assert(read.reviewState === 'PENDING' && lost === 'already_decided' && (await objective(s1.objectiveId, B)) === undefined && (await history(s1.objectiveId, B)).length === 0 && (await stateOf(s1.id)) === 'REJECTED', 'RA15a: a suggestion rejected after the accept read it: no label, no history, still REJECTED', lost);
+  const twice = await Promise.all([acceptSuggestion(scopeB, s2, false, who), acceptSuggestion(scopeB, s2, false, who)]);
+  assert(twice.filter((r) => r === 'already_decided').length === 1 && twice.filter((r) => typeof r !== 'string' && r.reviewState === 'ACCEPTED').length === 1 && (await history(s2.objectiveId, B)).length === 1, 'RA15b: two accepts at once: one decides, the other is told so, and there is one history event', twice);
+  await acceptSuggestion(scopeB, s3, false, who);
+  const undo = await setReviewState(scopeB, racedId, s3.id, 'REJECTED', who);
+  assert(undo === null && (await stateOf(s3.id)) === 'ACCEPTED' && (await objective(s3.objectiveId, B))?.responsibility === s3.responsibility, 'RA15c: a reject after an accept changes nothing: still ACCEPTED, the label kept');
 
   console.log = origLog;
   console.error = origError;

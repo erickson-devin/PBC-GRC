@@ -11,7 +11,7 @@ const count = (s: string, re: RegExp): number => (s.match(re) ?? []).length;
 export async function diagnoseDocx(data: Uint8Array): Promise<Record<string, number>> {
   const zip = await JSZip.loadAsync(data);
   const xml = (await zip.file('word/document.xml')?.async('string')) ?? '';
-  const { text } = await extractWith({ kind: 'docx', data, maxPages: 0, maxChars: 50_000_000, maxZipEntries: 10_000 });
+  const { text } = await extractWith({ kind: 'docx', data, maxPages: 0, maxChars: 50_000_000, maxZipEntries: 10_000, maxInflatedBytes: 1_000_000_000 });
   const folded = foldForMatching(text);
 
   return {

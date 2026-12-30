@@ -51,12 +51,12 @@ Everything needed is in this repository: `docker-compose.yml`, `nginx.conf` for 
 for the settings, and the published image at `ghcr.io/erickson-devin/pbc-grc`.
 
 ```bash
-cp .env.example .env     # set POSTGRES_PASSWORD, APP_DB_PASSWORD, LOCAL_AUTH_SECRET, MFA_ENCRYPTION_KEY
+cp .env.example .env     # set POSTGRES_PASSWORD, APP_DB_PASSWORD, LOCAL_AUTH_SECRET, MFA_ENCRYPTION_KEY, SETUP_TOKEN (openssl rand -hex 32 for each)
 docker compose pull
 docker compose up -d
 ```
 
-Open the app, complete the first-time setup wizard (it creates the first administrator and tenant, with the frameworks it is licensed for, then locks itself),
+Open the app, complete the first-time setup wizard (it asks for your `SETUP_TOKEN`, creates the first administrator and tenant, with the frameworks it is licensed for, then locks itself),
 and put a TLS proxy in front of port 3000 before anyone else uses it. The full procedure, including the settings to check
 and the verification steps, is in [docs/GO_LIVE_CHECKLIST.md](docs/GO_LIVE_CHECKLIST.md); database, identity, paths,
 releases and upgrades are in [docs/ON_PREM_DATABASE.md](docs/ON_PREM_DATABASE.md).

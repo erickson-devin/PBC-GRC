@@ -777,15 +777,20 @@ export type ObjectiveLabelResult = 'written' | 'unchanged' | 'kept_existing';
  * the status, narrative, evidence links, control roll-up, score and POA&M items are never touched (a row that does not exist yet starts Not started).
  * An objective that already has a different Shared / Inherited label (or provider) is left alone unless `opts.replace`. A provider that is not in the
  * tenant's vendor register is stored as none with `opts.dropUnknownProvider`, otherwise the call fails with ObjectiveVendorError and nothing is written.
+ * `opts.finish` runs last, inside the same transaction, with the results (and the PostgreSQL connection, null in memory mode): a throw from it undoes the labels.
  */
 export async function writeObjectiveLabels(
   scope: ProgramScope,
   items: ObjectiveLabelInput[],
   who: ObjectiveActor,
-  opts: { replace: boolean; dropUnknownProvider: boolean }
+  opts: {
+    replace: boolean;
+    dropUnknownProvider: boolean;
+    finish?: (client: pg.PoolClient | null, results: { objectiveId: string; result: ObjectiveLabelResult }[]) => Promise<void>;
+  }
 ): Promise<{ objectiveId: string; result: ObjectiveLabelResult }[]> {
   if (items.length > MAX_OBJECTIVE_BULK) throw new Error(`At most ${MAX_OBJECTIVE_BULK} objectives per request`);
-  return transaction(scope, async (tx) => {
+  return transaction(scope, async (tx, client) => {
     const results: { objectiveId: string; result: ObjectiveLabelResult }[] = [];
     for (const item of items) {
       const before = await tx.find(item.objectiveId);
@@ -798,6 +803,7 @@ export async function writeObjectiveLabels(
       const r = await applyWrite(tx, scope, { objectiveId: item.objectiveId, controlId: item.controlId, responsibility: item.responsibility, providerVendorId }, who);
       results.push({ objectiveId: item.objectiveId, result: r.changed ? 'written' : 'unchanged' });
     }
+    await opts.finish?.(client, results);
     return results;
   });
 }

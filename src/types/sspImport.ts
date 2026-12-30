@@ -251,5 +251,6 @@ export interface StagedControlView extends StagedControl {
 export interface SspCommitOutcome {
   committed: string[];
   conflicts: string[];
+  skipped: string[];
   job: SspImportJob | null;
 }

@@ -242,7 +242,8 @@ console.log('--- RS routes and store: the file never reaches a log, a table or a
   const store = readSrc('server/responsibilityImport/store.ts');
   assert(!/console\.(log|error|warn)\([^;]*(\bcsv\b|body\.csv|vendor\.name|\.name\b)/.test(route), 'RS1: no log line in the route names the file text or a vendor name');
   assert(route.includes('errorMessage(err)') && !/\.message/.test(route), 'RS2: a failure is logged through errorMessage only');
-  assert(route.includes("source: 'human'") && route.includes('writeObjectiveLabels(') && route.includes('dropUnknownProvider: true'), 'RS3: accepting writes labels through the shared label writer as a person (source human)');
+  const accept = readSrc('server/responsibilityImport/accept.ts');
+  assert(route.includes('acceptSuggestion(') && accept.includes("source: 'human'") && accept.includes('writeObjectiveLabels(') && accept.includes('dropUnknownProvider: true'), 'RS3: accepting writes labels through the shared label writer as a person (source human)');
   assert(!/writeObjective\(|writeObjectivesBulk\(|status:/.test(route), 'RS4: the route never writes a status');
   assert(!/csv_text|file_name|vendor_name/i.test(store) && /csv_sha256/.test(store), 'RS5: the store keeps a digest, never the text, a file name or a vendor name');
   assert(route.includes('suggestion_already_decided') && route.includes('too_many_suggestions') && route.includes('label_conflict') && route.includes('csv_too_large'), 'RS6: the reason codes of the plan and of decision D2 are answered');

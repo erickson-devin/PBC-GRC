@@ -23,7 +23,7 @@ interface EditInvitationModalProps {
   onClose: () => void;
   invitation: TenantInvitation | null;
   tenants: Tenant[];
-  onSaved?: (updated: TenantInvitation) => void;
+  onSaved?: (updated: TenantInvitation, inviteUrl: string | null) => void;
 }
 
 export const EditInvitationModal: React.FC<EditInvitationModalProps> = ({
@@ -85,6 +85,7 @@ export const EditInvitationModal: React.FC<EditInvitationModalProps> = ({
 
     setIsSubmitting(true);
     setSubmitError(null);
+    let inviteUrl: string | null = null;
     try {
       const newExpiresAt = new Date(`${expiresDate}T23:59:59.999Z`).toISOString();
       const targetTenant = tenants.find(t => t.id === tenantId);
@@ -99,9 +100,9 @@ export const EditInvitationModal: React.FC<EditInvitationModalProps> = ({
         expiresAt: newExpiresAt,
       };
 
-      // Server-issued invitations: role and email are edited via PATCH. A later expiry is applied with "extend"
-      // (the link stays the same); shortening an expiry is not supported.
-      await updateInvitation(invitation.id, updates);
+      // Server-issued invitations: role and email are edited via PATCH; a new email also replaces the link. A later expiry is
+      // applied with "extend" (the link stays the same); shortening an expiry is not supported.
+      ({ inviteUrl } = await updateInvitation(invitation.id, updates));
       if (invitation.serverBacked) {
         const extraDays = Math.ceil((new Date(newExpiresAt).getTime() - new Date(invitation.expiresAt).getTime()) / 86400000);
         if (extraDays > 0 && extraDays <= 30) await extendInvitationExpiration(invitation.id, extraDays);
@@ -112,7 +113,7 @@ export const EditInvitationModal: React.FC<EditInvitationModalProps> = ({
         onSaved({
           ...invitation,
           ...updates,
-        } as TenantInvitation);
+        } as TenantInvitation, inviteUrl);
       }
 
       setTimeout(() => {
@@ -120,7 +121,9 @@ export const EditInvitationModal: React.FC<EditInvitationModalProps> = ({
         onClose();
       }, 700);
     } catch (err: unknown) {
-      setSubmitError(teamActionErrorMessage(err, null, 'invite', 'Could not update the invitation.'));
+      // The extend can fail after the edit already replaced the link: say so, or the old one would still be handed out
+      const replaced = inviteUrl ? ' The email was changed and the previous link no longer works: use Copy Link for the new one.' : '';
+      setSubmitError(teamActionErrorMessage(err, null, 'invite', 'Could not update the invitation.') + replaced);
       setIsSubmitting(false);
     }
   };
@@ -174,6 +177,9 @@ export const EditInvitationModal: React.FC<EditInvitationModalProps> = ({
                   className="w-full pl-9 pr-3 py-2.5 text-xs font-mono bg-slate-900/90 border border-slate-800 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 transition-all font-medium"
                 />
               </div>
+              {email.trim().toLowerCase() !== invitation.email.toLowerCase() && (
+                <p className="text-xs text-amber-300">Changing the email creates a new link. The current link stops working when you save.</p>
+              )}
             </div>
 
             {/* Target Enclave Boundary */}

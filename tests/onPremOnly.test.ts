@@ -563,8 +563,12 @@ assert(dockerCode.filter((l) => /^CMD\s/.test(l)).length === 1 && !dockerCode.so
   assert(!/docker pull|docker login|curl |wget /.test(load), 'the loader never reaches the network');
   const layerTemplate = "'{{range .RootFS.Layers}}{{println .}}{{end}}'";
   assert(build.includes(layerTemplate) && load.includes(layerTemplate) && build.includes('"$plain" "$id" "$layers" "$ref"'), 'the build records each image\'s layer fingerprint and the loader computes it the same way (the image ID differs between image stores)');
-  assert(['POSTGRES_PASSWORD', 'APP_DB_PASSWORD', 'LOCAL_AUTH_SECRET', 'MFA_ENCRYPTION_KEY'].every((k) => load.includes(k)) && load.includes('openssl rand -hex 32') && load.includes('fresh=1') && load.includes('elif [ "$fresh" = 1 ]'), 'the loader generates the secrets only for a .env it just created');
-  assert(!load.split('\n').some((l) => /^\s*(echo|printf)\b.*\$\{?(secret|current)\b/.test(l) && !/>>\s*\.env\s*$/.test(l)), 'the loader never prints a secret value (it only appends it to .env)');
+  assert(['POSTGRES_PASSWORD', 'APP_DB_PASSWORD', 'LOCAL_AUTH_SECRET', 'MFA_ENCRYPTION_KEY', 'SETUP_TOKEN'].every((k) => load.includes(k)) && load.includes('openssl rand -hex 32') && load.includes('cp .env.example .env.new') && !/cp \.env\.example \.env\s*$/m.test(load), 'the loader generates the secrets only for a .env it is creating, under another name');
+  const iRename = load.indexOf('mv .env.new .env');
+  assert(load.lastIndexOf('>> .env.new') > 0 && iRename > load.lastIndexOf('>> .env.new') && iRename < load.indexOf('done < offline.env') && iRename < load.indexOf('mkdir -p "$evidence"'), 'the new .env gets its name only when every secret is in it, before any later step can fail');
+  assert(!load.split('\n').some((l) => /^\s*(echo|printf)\b.*\$\{?(secret|current)\b/.test(l) && !/>>\s*\.env\.new\s*$/.test(l)), 'the loader never prints a secret value (it only appends it to .env.new)');
+  assert(load.includes("grep '^SETUP_TOKEN=' .env"), 'the loader says how to read SETUP_TOKEN without printing it');
+  assert(load.includes('$key is blank: second factors'), 'the loader reports a blank MFA_ENCRYPTION_KEY in an existing .env');
   assert(load.includes("grep -m1 '^EVIDENCE_DIR=' .env") && load.includes('${evidence:-./data/evidence}') && load.includes('chown -R 1000:1000 "$evidence"'), 'the loader creates the evidence folder for the app\'s uid 1000 (Docker would create it as root and the app would not start)');
   assert(guide.includes('docker compose up -d --pull never'), 'the guide starts compose with --pull never');
   assert(/^offline-bundle-\*\/$/m.test(lines('.gitignore')) && /^offline-bundle-\*$/m.test(lines('.dockerignore')), 'bundles stay out of git and out of the image build context');
@@ -625,6 +629,16 @@ const envExample = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
 assert(/^LOCAL_AUTH_SECRET=/m.test(envExample), '.env.example contains LOCAL_AUTH_SECRET=');
 assert(/^# SESSION_IDLE_MINUTES=/m.test(envExample), '.env.example documents SESSION_IDLE_MINUTES');
 assert(/^# ACCOUNT_DORMANT_DAYS=/m.test(envExample), '.env.example documents ACCOUNT_DORMANT_DAYS');
+{
+  // A comment after an empty value can be read as the value (#471)
+  const valueWithHash = (l: string) => /^[A-Z_][A-Z0-9_]*=/.test(l) && l.slice(l.indexOf('=') + 1).includes('#');
+  const emptyThenComment = (l: string) => /^#\s*[A-Z][A-Z0-9_]*=\s+#/.test(l);
+  const envLines = envExample.split(/\r?\n/);
+  assert(envLines.filter(valueWithHash).length === 0, '.env.example has no comment on the line of a setting', envLines.filter(valueWithHash));
+  assert(envLines.filter(emptyThenComment).length === 0, '.env.example has no comment after an empty commented setting', envLines.filter(emptyThenComment));
+  assert(valueWithHash('A=   # x') && emptyThenComment('# A=   # x'), 'the two rules catch a comment after an empty value');
+  assert(/^# SETUP_TOKEN=\s*$/m.test(envExample) && fs.readFileSync(path.join(root, 'README.md'), 'utf8').includes('SETUP_TOKEN'), '.env.example and README.md document SETUP_TOKEN');
+}
 assert(!/VITE_FIREBASE|VITE_GCP|VITE_GCS/i.test(envExample), '.env.example has no VITE_FIREBASE / VITE_GCP / VITE_GCS');
 assert(/^# MFA_REQUIRED=/m.test(envExample), '.env.example documents MFA_REQUIRED');
 assert(/^# MFA_ENCRYPTION_KEY=/m.test(envExample), '.env.example documents MFA_ENCRYPTION_KEY');

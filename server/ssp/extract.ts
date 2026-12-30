@@ -8,6 +8,7 @@ export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 export const MAX_PAGES = 500;
 export const MAX_TEXT_CHARS = 5_000_000;
 const MAX_ZIP_ENTRIES = 2000;
+const MAX_INFLATED_BYTES = 200 * 1024 * 1024; // what a .docx may unpack to, all entries together
 const EXTRACT_TIMEOUT_MS = 90_000;
 
 export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -56,12 +57,12 @@ export function classifyChildExit(code: number | null, signal: NodeJS.Signals | 
 export async function extractDocument(
   buffer: Buffer,
   kind: SspDocumentKind,
-  opts: { timeoutMs?: number; memoryMb?: number; onSpawn?: (child: ChildProcess) => void } = {}
+  opts: { timeoutMs?: number; memoryMb?: number; maxInflatedBytes?: number; onSpawn?: (child: ChildProcess) => void } = {}
 ): Promise<ExtractedDocument> {
   const testMode = process.env.NODE_ENV === 'test' ? process.env.SSP_EXTRACT_TEST_MODE : undefined;
   const outcome = await runInChild<{ ok: boolean; result?: ExtractedDocument; error?: string }>(
     CHILD_PATH,
-    { kind, data: new Uint8Array(buffer), maxPages: MAX_PAGES, maxChars: MAX_TEXT_CHARS, maxZipEntries: MAX_ZIP_ENTRIES, ...(testMode ? { testMode } : {}) },
+    { kind, data: new Uint8Array(buffer), maxPages: MAX_PAGES, maxChars: MAX_TEXT_CHARS, maxZipEntries: MAX_ZIP_ENTRIES, maxInflatedBytes: opts.maxInflatedBytes ?? MAX_INFLATED_BYTES, ...(testMode ? { testMode } : {}) },
     { timeoutMs: opts.timeoutMs ?? EXTRACT_TIMEOUT_MS, memoryMb: opts.memoryMb ?? CHILD_MEMORY_MB, onSpawn: opts.onSpawn }
   );
 
@@ -78,7 +79,7 @@ export async function extractDocument(
   const msg = outcome.message;
   if (!msg.ok || !msg.result) {
     const error = msg.error ?? 'unknown';
-    if (error.startsWith('too_many_pages') || error === 'too_much_text' || error === 'too_many_entries') {
+    if (error.startsWith('too_many_pages') || error === 'too_much_text' || error === 'too_many_entries' || error === 'too_much_inflated') {
       throw new ExtractionError('too_large', 'The document is too large to import (page, size or structure limit).');
     }
     if (error === 'uncaught') {

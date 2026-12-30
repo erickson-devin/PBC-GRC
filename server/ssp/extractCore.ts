@@ -9,7 +9,7 @@ import mammoth from 'mammoth';
 import JSZip from 'jszip';
 import type { ExtractedDocument, PageSpan } from './types';
 
-export type CoreInput = { kind: 'pdf' | 'docx'; data: Uint8Array; maxPages: number; maxChars: number; maxZipEntries: number };
+export type CoreInput = { kind: 'pdf' | 'docx'; data: Uint8Array; maxPages: number; maxChars: number; maxZipEntries: number; maxInflatedBytes: number };
 
 async function extractPdf(input: CoreInput): Promise<ExtractedDocument> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -56,10 +56,36 @@ function elementToText(element: any): string {
   return (element.children || []).map(elementToText).join('') + tail;
 }
 
+/** JSZip documents internalStream on an entry, but its type declarations leave it out. */
+type StreamableEntry = { internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array> };
+
+/** Inflates every entry as a stream, keeping nothing, and stops as soon as the real total passes the limit (declared sizes are not trusted). */
+export async function assertInflatedSize(zip: JSZip, maxBytes: number): Promise<void> {
+  let total = 0;
+  for (const entry of Object.values(zip.files)) {
+    if (entry.dir) continue;
+    await new Promise<void>((resolve, reject) => {
+      const stream = (entry as unknown as StreamableEntry).internalStream('uint8array');
+      stream
+        .on('data', (chunk) => {
+          total += chunk.length;
+          if (total <= maxBytes) return;
+          stream.pause(); // stops the inflation; a throw here would not reach the caller
+          reject(new Error('too_much_inflated'));
+        })
+        .on('error', () => resolve()) // a damaged entry is mammoth's to report, and only if it needs that entry
+        .on('end', () => resolve())
+        .resume();
+    });
+  }
+}
+
 async function extractDocx(input: CoreInput): Promise<ExtractedDocument> {
   // A .docx is a zip: refuse an archive with an absurd number of entries before handing it to the parser
   const zip = await JSZip.loadAsync(input.data);
   if (Object.keys(zip.files).length > input.maxZipEntries) throw new Error('too_many_entries');
+  // ... and one that unpacks to far more than a document: mammoth holds what it reads in memory, so the size is bounded first
+  await assertInflatedSize(zip, input.maxInflatedBytes);
   // Same as mammoth.extractRawText, except a line break (Shift+Enter, page break) becomes "\n" instead of vanishing: without
   // it "AC.L2-3.1.1<br>Title" would read "AC.L2-3.1.1Title". The document is emptied after reading, so no HTML or image work is done.
   let value = '';

@@ -24,7 +24,7 @@ import type { TenantRole } from '../../src/types/tenant';
  * requireWriteRole: every write is already limited to the write roles (Owner, Admin, MSP Admin), each one further limited to
  * invitations for roles the caller may manage (judged by the write itself, on the role the caller holds under the member lock: an Admin
  * cannot touch an Owner or Admin invitation), and reading the list is checked here.
- * The plaintext token is only ever returned by create and resend, once. An address listed in PLATFORM_ADMIN_EMAILS can only be
+ * The plaintext token is only ever returned by create, resend and an edit that changes the email, once. An address listed in PLATFORM_ADMIN_EMAILS can only be
  * invited (created or edited to) by a platform administrator; everyone else gets 403 platform_admin_email.
  */
 const router = Router({ mergeParams: true });
@@ -153,7 +153,7 @@ router.post('/:inviteId/extend', async (req: Request, res: Response): Promise<vo
   }
 });
 
-/** PATCH .../invites/:inviteId  { email?, role? }: edits an invitation that has not been used. */
+/** PATCH .../invites/:inviteId  { email?, role? }: edits an invitation that has not been used. A new email also returns a new `token`. */
 router.patch('/:inviteId', async (req: Request, res: Response): Promise<void> => {
   if (!ensureActiveTenant(req, res)) return;
   const { email, role } = req.body ?? {};
@@ -171,7 +171,8 @@ router.patch('/:inviteId', async (req: Request, res: Response): Promise<void> =>
   }
   if (email !== undefined && (await refusePlatformAdminEmail(req, res, email))) return;
   try {
-    res.json({ invitation: publicView(await updateInvitation(req.tenantId!, String(req.params.inviteId), { email, role }, callerOf(req))) });
+    const { invitation, token } = await updateInvitation(req.tenantId!, String(req.params.inviteId), { email, role }, callerOf(req));
+    res.json({ invitation: publicView(invitation), ...(token ? { token } : {}) });
   } catch (err: unknown) {
     sendInvitationError(res, err, 'Failed to update invitation');
   }

@@ -6,6 +6,7 @@ import { initDb, assertDbModeAllowed, getDbMode, pool } from './db';
 import { assertAuthConfig, authStartupWarnings, getAccountDormantDays } from './auth/localAuth';
 import { describeAccountDormancy } from './auth/accountDormancy';
 import { runtimeEnvWarnings } from './runtimeEnv';
+import { isSetupRequired, setupTokenWarnings } from './platformSetup';
 import { assertStorageConfig, assertStorageWritable, localStorageRoot } from './evidence/storage';
 import { errorMessage } from '../src/utils/errors';
 import { createForwardedForWarning, parseTrustProxy } from './trustProxy';
@@ -81,10 +82,12 @@ app.use((_req, res, next) => {
 });
 // REQUIRE_TLS=true: refuse plain-HTTP requests (see transportSecurity.ts). After the headers so its replies carry them, before the body parsers.
 app.use(createRequireTls());
+// Reachable without a session: a small body is enough, and it is refused before anything large is buffered (#474). Express matches these
+// prefixes like the routes themselves (any case, optional trailing slash). The largest legitimate body is the setup wizard's.
+app.use(['/api/v1/auth', '/api/v1/setup', '/api/v1/invites'], express.json({ limit: '100kb' }));
 // The ingest route hashes the exact request bytes, so it reads its own raw body
 const jsonParser = express.json({ limit: '15mb' });
 app.use((req, res, next) => (req.path.replace(/\/+$/, '').toLowerCase() === '/api/v1/vm/ingest' ? next() : jsonParser(req, res, next)));
-app.use(express.urlencoded({ extended: true }));
 
 // Mount API v1 Routes
 app.use('/api/v1', apiRouter);
@@ -132,6 +135,7 @@ export const server = app.listen(PORT, BIND_ADDRESS, async () => {
     assertStorageConfig();
     assertStorageWritable();
     await initDb();
+    for (const w of setupTokenWarnings(await isSetupRequired())) console.warn('[Startup] ' + w);
     console.log(`[Startup] Database mode: ${getDbMode()}`);
     console.log(`[Startup] Auth: local accounts | Storage: local (${localStorageRoot()})`);
     if (BIND_ADDRESS === '0.0.0.0' || BIND_ADDRESS === '::') {

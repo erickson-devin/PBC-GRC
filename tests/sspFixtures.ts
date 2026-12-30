@@ -31,7 +31,7 @@ export async function makeDocx(paragraphs: string[]): Promise<Buffer> {
 const xmlEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 /** A .docx whose body is the given raw WordprocessingML (see wp, wpRuns, wpNum, wtbl), optionally with numbering and styles parts. */
-export async function makeDocxBody(bodyXml: string, parts: { numberingXml?: string; stylesXml?: string } = {}): Promise<Buffer> {
+export async function makeDocxBody(bodyXml: string, parts: { numberingXml?: string; stylesXml?: string; compress?: boolean } = {}): Promise<Buffer> {
   const zip = new JSZip();
   const override = (name: string, type: string) => `<Override PartName="/word/${name}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`;
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${override('document', 'document.main')}${parts.numberingXml ? override('numbering', 'numbering') : ''}${parts.stylesXml ? override('styles', 'styles') : ''}</Types>`);
@@ -43,7 +43,7 @@ export async function makeDocxBody(bodyXml: string, parts: { numberingXml?: stri
   if (parts.numberingXml) zip.file('word/numbering.xml', parts.numberingXml);
   if (parts.stylesXml) zip.file('word/styles.xml', parts.stylesXml);
   zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${bodyXml}</w:body></w:document>`);
-  return zip.generateAsync({ type: 'nodebuffer' });
+  return zip.generateAsync({ type: 'nodebuffer', compression: parts.compress ? 'DEFLATE' : 'STORE' });
 }
 
 const wr = (text: string) => `<w:r><w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r>`;

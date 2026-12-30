@@ -23,7 +23,8 @@ export default defineConfig({
       // Must match the Express server's PORT (server/index.ts defaults to 3000).
       '/api': {
         target: 'http://localhost:3000',
-        changeOrigin: true,
+        // Keep the browser's Host: the API compares it with Origin when Sec-Fetch-Site is absent (server/auth/session.ts)
+        changeOrigin: false,
         secure: false,
       },
     },

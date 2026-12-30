@@ -205,24 +205,29 @@ export async function listLocalUsers(): Promise<ListedLocalUser[]> {
   return users.map((u) => ({ ...toPublicUser(u), mfaEnrolled: u.totpConfirmedAt !== null }));
 }
 
-/** Counts a failed attempt and locks the account for LOCKOUT_MINUTES after MAX_FAILED_ATTEMPTS in a row. */
-export async function registerFailedLogin(user: LocalUser): Promise<void> {
-  const attempts = user.failedAttempts + 1;
-  const lockedUntil = attempts >= MAX_FAILED_ATTEMPTS ? new Date(Date.now() + LOCKOUT_MINUTES * 60_000) : null;
-
+/**
+ * Counts a failed attempt and locks the account for LOCKOUT_MINUTES after MAX_FAILED_ATTEMPTS in a row. The count is taken from what is
+ * stored, in one write, never from the caller's earlier read: concurrent failures all count. An account already locked is left as it is.
+ */
+export async function registerFailedLogin(user: Pick<LocalUser, 'id'>): Promise<void> {
+  const now = new Date();
+  const lockUntil = new Date(now.getTime() + LOCKOUT_MINUTES * 60_000);
   if (getDbMode() === 'memory') {
-    const stored = memoryUsers.get(user.email);
-    if (stored) {
-      stored.failedAttempts = lockedUntil ? 0 : attempts;
-      stored.lockedUntil = lockedUntil;
-    }
+    const stored = memoryUserById(user.id);
+    if (!stored || (stored.lockedUntil && stored.lockedUntil > now)) return;
+    const attempts = stored.failedAttempts + 1;
+    const locks = attempts >= MAX_FAILED_ATTEMPTS;
+    stored.failedAttempts = locks ? 0 : attempts;
+    stored.lockedUntil = locks ? lockUntil : null;
     return;
   }
-  await pool.query('UPDATE local_users SET failed_attempts = $2, locked_until = $3 WHERE id = $1', [
-    user.id,
-    lockedUntil ? 0 : attempts,
-    lockedUntil,
-  ]);
+  await pool.query(
+    `UPDATE local_users
+        SET failed_attempts = CASE WHEN failed_attempts + 1 >= $2::int THEN 0 ELSE failed_attempts + 1 END,
+            locked_until = CASE WHEN failed_attempts + 1 >= $2::int THEN $3::timestamptz ELSE NULL END
+      WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $4::timestamptz)`,
+    [user.id, MAX_FAILED_ATTEMPTS, lockUntil, now]
+  );
 }
 
 export async function registerSuccessfulLogin(user: Pick<LocalUser, 'id' | 'email'>): Promise<void> {

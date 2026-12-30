@@ -2,6 +2,7 @@ import React, { useId, useMemo, useState } from 'react';
 import { Building2, CheckCircle2, Copy, KeyRound, Mail, ShieldCheck, Users } from 'lucide-react';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { useAuth } from '../context/AuthContext';
+import { buildInviteUrl } from '../context/TenantContext';
 import type { SetupResult } from '../services/apiClient';
 import { ApiError } from '../services/apiClient';
 import { SETUP_FRAMEWORKS, frameworkLabel } from '../data/tenantFrameworkPolicy';
@@ -72,7 +73,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ tokenRequired = false, onF
     if (password !== confirm) return 'The passwords do not match.';
     if (parsed.invalid.length) return `"${parsed.invalid[0]}" is not a valid email address in the team list.`;
     if (teammates.length > MAX_INVITES) return `Invite at most ${MAX_INVITES} teammates now; you can add more later.`;
-    if (tokenRequired && !setupToken.trim()) return 'Enter the setup token shown in the server log.';
+    if (tokenRequired && !setupToken.trim()) return "Enter the setup token (SETUP_TOKEN in the server's .env file).";
     return null;
   };
 
@@ -108,7 +109,6 @@ export const SetupPage: React.FC<SetupPageProps> = ({ tokenRequired = false, onF
     }
   };
 
-  const linkFor = (token: string) => `${window.location.origin}/invite?token=${encodeURIComponent(token)}`;
   const copy = async (key: string, text: string) => {
     if (await copyText(text)) {
       setCopied(key);
@@ -314,7 +314,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ tokenRequired = false, onF
                           <div className="flex items-center justify-between gap-3">
                             <span className="text-sm text-slate-200 truncate">{inv.email}</span>
                             {inv.token ? (
-                              <button type="button" onClick={() => copy(inv.email, linkFor(inv.token!))} className="btn-base btn-secondary px-3 py-1.5 text-xs shrink-0">
+                              <button type="button" onClick={() => copy(inv.email, buildInviteUrl(inv.token!))} className="btn-base btn-secondary px-3 py-1.5 text-xs shrink-0">
                                 <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                                 {copied === inv.email ? 'Copied' : 'Copy link'}
                               </button>
@@ -323,7 +323,7 @@ export const SetupPage: React.FC<SetupPageProps> = ({ tokenRequired = false, onF
                             )}
                           </div>
                           {inv.token && (
-                            <input readOnly aria-label={`Invitation link for ${inv.email}`} value={linkFor(inv.token)} onFocus={(e) => e.currentTarget.select()} className="mt-2 w-full px-2 py-1.5 text-xs font-mono bg-slate-950 border border-slate-800 rounded-lg text-slate-300" />
+                            <input readOnly aria-label={`Invitation link for ${inv.email}`} value={buildInviteUrl(inv.token)} onFocus={(e) => e.currentTarget.select()} className="mt-2 w-full px-2 py-1.5 text-xs font-mono bg-slate-950 border border-slate-800 rounded-lg text-slate-300" />
                           )}
                         </li>
                       ))}

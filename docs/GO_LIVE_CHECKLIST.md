@@ -50,7 +50,8 @@ Required:
       and never a hop count (the app refuses to start). Wrong value symptoms: the session cookie lacks `Secure`, scanner
       token creation answers 403 `vm_insecure_transport`, and the log shows a `[Proxy]` warning.
 - [ ] `SETUP_TOKEN` (or `PLATFORM_ADMIN_EMAILS`) **before the first start** if anyone else can reach the host: the
-      first-time setup wizard is otherwise claimable by the first person who opens the page.
+      first-time setup wizard is otherwise claimable by the first person who opens the page. Generate the token with
+      `openssl rand -hex 32` (`offline-load.sh` does it on a first install).
 
 Recommended:
 
@@ -92,8 +93,9 @@ Recommended:
       `[Startup] Database mode: postgres`, `[PostgreSQL] Database schema, control mappings, and RLS policies verified.`,
       the `Assessment history retention` line, and no `[FATAL]`. A misconfiguration exits with code 1 and
       `restart: unless-stopped` loops it: read the log before anything else. Understand every `[Startup]` warning, in
-      particular "Listening on all interfaces in production without TRUST_PROXY" and "OLLAMA_BASE_URL points at another
-      machine over plain HTTP": neither should appear on a finished install.
+      particular "Listening on all interfaces in production without TRUST_PROXY", "OLLAMA_BASE_URL points at another
+      machine over plain HTTP" and "First-time setup is open and SETUP_TOKEN is not set": none should appear on a finished
+      install.
 - [ ] `docker exec singularity-app npm run db:verify-rls` exits 0 and prints "neither SUPERUSER nor BYPASSRLS". Run it on
       the empty database, **before** the setup wizard (it writes and removes `rls_verify_*` rows). Never run
       `db:verify-vm` or `db:prove-control-serialization` against a production database: they are for a throwaway one.

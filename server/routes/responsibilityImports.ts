@@ -1,16 +1,17 @@
 import { Router, Request, Response } from 'express';
 import { createHash } from 'node:crypto';
 import type { ProgramScope } from '../db';
-import { readObjectives, writeObjectiveLabels, type ObjectiveActor } from '../controlObjectives';
+import { readObjectives } from '../controlObjectives';
 import { ensureObjectiveCatalogCurrent } from '../objectiveCatalogMigration';
 import { programCatalogIds } from '../programs';
 import { getVendor } from '../inventory/registerStore';
 import { createImport, deleteImport, getImport, getSuggestion, listImports, listSuggestions, setReviewState, type ImportActor } from '../responsibilityImport/store';
+import { acceptSuggestion } from '../responsibilityImport/accept';
 import { ensureControlInFrameworkPolicy, ensureFrameworkEnabled } from '../middleware/frameworkGuard';
 import { requireWriteRole } from '../middleware/roleGuard';
 import { parseResponsibilityMatrix } from '../../src/data/responsibilityImport/crmCsv';
 import { resolveCrmRow } from '../../src/data/responsibilityImport/resolveIds';
-import { isCrmImportFramework, MAX_CRM_CSV_BYTES, MAX_CRM_SUGGESTIONS, type ResponsibilitySuggestion, type ResponsibilitySuggestionView } from '../../src/types/responsibilityImport';
+import { isCrmImportFramework, MAX_CRM_CSV_BYTES, MAX_CRM_SUGGESTIONS, type ResponsibilitySuggestionView } from '../../src/types/responsibilityImport';
 import { errorMessage } from '../../src/utils/errors';
 
 const router = Router();
@@ -25,9 +26,6 @@ const nameOf = (req: Request): string => req.user?.name || req.user?.email || 'C
 
 /** The signed-in user, as recorded with a decision: never a name taken from the request body. */
 const importActorOf = (req: Request): ImportActor => ({ actor: nameOf(req), userId: req.user?.uid ?? null });
-
-/** An accepted label is recorded in the objective history as a person's change (source 'human', no new source value). */
-const objectiveActorOf = (req: Request): ObjectiveActor => ({ source: 'human', actor: nameOf(req), userId: req.user?.uid ?? null });
 
 function fail(res: Response, req: Request, what: string, err: unknown): void {
   // errorMessage only: a database error can carry the row's values, and nothing of the file may reach the log
@@ -166,23 +164,17 @@ router.post('/:id/suggestions/:sid/accept', async (req: Request, res: Response):
     }
     if (!(await ensureControlInFrameworkPolicy(req, res, s.controlId))) return;
     await catalogCurrent(req);
-    const [written] = await writeObjectiveLabels(
-      scope,
-      [{ objectiveId: s.objectiveId, controlId: s.controlId, responsibility: s.responsibility, providerVendorId: s.providerVendorId }],
-      objectiveActorOf(req),
-      { replace, dropUnknownProvider: true }
-    );
-    if (written?.result === 'kept_existing') {
+    const decided = await acceptSuggestion(scope, s, replace, importActorOf(req));
+    if (decided === 'label_conflict') {
       res.status(409).json({ error: 'The objective already has a different label', code: 'label_conflict' });
       return;
     }
-    const decided = await setReviewState(scope, importId, s.id, 'ACCEPTED', importActorOf(req));
-    if (!decided) {
+    if (decided === 'already_decided') {
       res.status(409).json({ error: 'This suggestion was already decided', code: 'suggestion_already_decided' });
       return;
     }
     console.log('[Responsibility Imports API] ' + req.user!.uid + ' accepted suggestion ' + s.id + ' of ' + importId + ' in ' + req.tenantId);
-    res.json({ suggestion: decided as ResponsibilitySuggestion });
+    res.json({ suggestion: decided });
   } catch (err: unknown) {
     fail(res, req, 'accepting the suggestion', err);
   }

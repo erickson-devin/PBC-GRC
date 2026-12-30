@@ -302,6 +302,8 @@ export const SspImportView: React.FC = () => {
       });
     } catch (err: unknown) {
       setError(errorMessage(err) || 'Could not save the decision.');
+      // Someone else decided or committed it meanwhile: show what it is now
+      if ((err as { status?: unknown } | null)?.status === 409) await loadDetail(detail.job.id);
     } finally {
       setBusyId(null);
     }
@@ -570,6 +572,7 @@ export const SspImportView: React.FC = () => {
                   <div role="status" className={`p-3 rounded-xl border text-sm ${outcome.conflicts.length ? 'bg-amber-500/10 border-amber-500/30 text-amber-200' : 'bg-emerald-950/40 border-emerald-800/50 text-emerald-200'}`}>
                     Committed {outcome.committed.length} control{outcome.committed.length === 1 ? '' : 's'}.
                     {outcome.conflicts.length > 0 && ` ${outcome.conflicts.length} not committed because the control changed after the suggestion was made (see Conflict): review it again against the current answer.`}
+                    {outcome.skipped.length > 0 && ` ${outcome.skipped.length} skipped because the decision changed during the commit.`}
                   </div>
                 )}
 
