@@ -12,7 +12,8 @@ const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
  *   - header absent: the tenant's organization default program (the tenant's legacy rows are adopted on first use); a tenant with no
  *     program gets 409 program_required (a program is never created implicitly);
  *   - header malformed: 400; unknown, or another tenant's program: 404 program_not_found (the two are indistinguishable);
- *   - archived program: reads (GET / HEAD / OPTIONS) go through, any other method is refused with 409 program_archived.
+ *   - archived program: reads (GET / HEAD / OPTIONS) go through, any other method is refused with 409 program_archived (the two named
+ *     exceptions below: programReadContext and programExportContext).
  * It is not mounted on /tenants/:tenantId/programs (the programs API works on archived programs and names them in the URL).
  */
 export async function programContext(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -32,6 +33,14 @@ export async function optionalProgramContext(req: Request, res: Response, next: 
  * URL or an access log): the archived-program refusal of non-GET methods is skipped. It must never be mounted on a route that writes.
  */
 export async function programReadContext(req: Request, res: Response, next: NextFunction): Promise<void> {
+  await resolveProgram(req, res, next, true, true);
+}
+
+/**
+ * Like programContext, only for recording that a program's document was exported (#423): an archived program can still be exported, so
+ * the refusal is skipped. The route adds one history row and changes nothing in the program; mount it on nothing else.
+ */
+export async function programExportContext(req: Request, res: Response, next: NextFunction): Promise<void> {
   await resolveProgram(req, res, next, true, true);
 }
 

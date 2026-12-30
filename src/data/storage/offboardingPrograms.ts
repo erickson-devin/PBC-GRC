@@ -55,6 +55,8 @@ export interface HandoverResult {
   packages: EnclaveHandoverPackage[];
   /** Set when every program was chosen: the one file that holds the packages. */
   bundle: EnclaveHandoverBundle | null;
+  /** The programs the handover covers, in package order: each one's history records the export (#423). */
+  programIds: string[];
 }
 
 /**
@@ -119,7 +121,8 @@ export async function buildProgramHandover(
     }
     packages.push(await generateEnclaveHandoverPackage(tenant.id, tenant, programAssets, states, evidence, { program, download: single, sspMetadata, objectives, ...(providerNames ? { providerNames } : {}), ...(sspProfile ? { sspProfile } : {}), ...(controlPoam ? { controlPoam } : {}) }));
   }
-  if (single) return { packages, bundle: null };
+  const programIds = chosen.map((p) => p.id);
+  if (single) return { packages, bundle: null, programIds };
 
   const now = new Date().toISOString();
   const raw = {
@@ -133,7 +136,7 @@ export async function buildProgramHandover(
   };
   const bundle: EnclaveHandoverBundle = { ...raw, integrityChecksum: await computeSha256(canonicalJson(raw)) };
   downloadHandoverBundle(bundle);
-  return { packages, bundle };
+  return { packages, bundle, programIds };
 }
 
 /** Downloads the bundle as one JSON file. */

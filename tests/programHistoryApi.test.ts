@@ -1,5 +1,6 @@
 import './testEnv';
 import { server } from '../server/index';
+import { documentExportLimiter } from '../server/routes/programHistory';
 import { __resetDeviceLifecycleForTests, __setLifecycleTableForTests } from '../server/deviceLifecycle';
 import { recordProgramInventoryEvent } from '../server/inventory/programInventoryStore';
 import { memoryPoamEvents } from '../server/vm/findingsStore';
@@ -11,7 +12,8 @@ import { PROGRAM_HISTORY_AREAS, type ProgramHistoryRow } from '../src/types/prog
  * GET /api/v1/program-history over HTTP (#373): the program's server-side change history as one merged, newest-first, paged timeline. Covers the total
  * against what each source's own route reports (never hard-coded), the order, the cursor paging (every page size gives the same ids), the area filter,
  * query validation, tenant and program isolation, the roles (every member reads; the tool cost is left out for readers who cannot write), archived
- * programs, that no marker text, digest or length reaches a response or the console, and that only GET exists. Runs against the in-memory store.
+ * programs, that no marker text, digest or length reaches a response or the console, that the timeline itself is GET only, and the recording of a
+ * document export (#423: every role, archived programs included, strict body, rate limit). Runs against the in-memory store.
  * Boots the server on port 8080: run it alone.
  */
 let passed = 0;
@@ -223,6 +225,42 @@ async function run() {
   const del = await call('DELETE', '/program-history', owner, T, undefined, A);
   assert(post.status === 404 && del.status === 404, 'PH12 only GET exists: POST and DELETE -> 404', [post.status, del.status]);
   assert([def, arch].every((r) => r.headers.get('cache-control') === 'no-store'), 'PH13 a 200 carries Cache-Control: no-store', def.headers.get('cache-control'));
+
+  console.log('--- Document exports (#423) ---');
+  documentExportLimiter.reset();
+  const exportDoc = (body: unknown, who: string | null = viewer, program: string = A, tenant: string = T) => call('POST', '/program-history/exports', who, tenant, body, program);
+  const exportsIn = async (program: string) => (await walk(100, owner, program, 'program_inventory')).rows.filter((r) => r.kind === 'document_exported');
+  const rec = await exportDoc({ kind: 'POAM', format: 'csv' });
+  const inA = await exportsIn(A);
+  assert(rec.status === 204 && rec.text === '', 'PH15 a VIEWER records an export -> 204 with an empty body', [rec.status, rec.text]);
+  assert(inA.length === 1 && JSON.stringify(inA[0].facts) === '{"docKind":"POAM","format":"csv"}' && inA[0].subjectId === null && (await exportsIn(B)).length === 0, 'PH15 one row in program A with the kind and the format only, none in program B', inA);
+  const recArch = await exportDoc({ kind: 'POAM', format: 'csv' }, viewer, ARCH);
+  const archPatch = await call('PATCH', `/control-poam/${CTRL}`, owner, T, { expectedUpdatedAt: null, scheduledCompletion: '2031-01-15' }, ARCH);
+  assert(recArch.status === 204 && (await exportsIn(ARCH)).length === 1, 'PH16 an archived program records its export and the row is readable', [recArch.status, recArch.body]);
+  assert(archPatch.status === 409 && archPatch.body?.code === 'program_archived', 'PH16 every other write to it is still refused (409 program_archived)', [archPatch.status, archPatch.body]);
+  const BAD_MARK = 'EXPORT-MARK-423';
+  const badBodies: [string, unknown][] = [
+    ['a missing key', { kind: 'POAM', note: BAD_MARK }],
+    ['an extra key', { kind: 'POAM', format: 'csv', fileName: BAD_MARK }],
+    ['an unknown value', { kind: BAD_MARK, format: 'csv' }],
+    ['an array', [BAD_MARK]],
+  ];
+  for (const [what, body] of badBodies) {
+    const r = await exportDoc(body);
+    assert(r.status === 400 && r.body?.code === 'invalid_export_record' && !r.text.includes(BAD_MARK), `PH17 ${what} -> 400 invalid_export_record, nothing echoed`, [r.status, r.body]);
+  }
+  assert(!captured.some((l) => l.includes(BAD_MARK)) && (await exportsIn(A)).length === 1, 'PH17 no refused text is logged and no row is written');
+  const exRivalT = await exportDoc({ kind: 'POAM', format: 'csv' }, rival, A, T);
+  const exRivalR = await exportDoc({ kind: 'POAM', format: 'csv' }, rival, A, R);
+  const exAnon = await exportDoc({ kind: 'POAM', format: 'csv' }, null);
+  assert(exRivalT.status === 403 && exRivalR.status === 404 && exAnon.status === 401, "PH18 another tenant's member -> 403 here and 404 for program A in its own tenant; no session -> 401", [exRivalT.status, exRivalR.status, exAnon.status]);
+  documentExportLimiter.reset();
+  const statuses: number[] = [];
+  for (let i = 0; i < 121; i++) statuses.push((await exportDoc({ kind: 'POAM', format: 'csv' }, viewer, B)).status);
+  assert(statuses.slice(0, 120).every((s) => s === 204) && statuses[120] === 429, 'PH19 the 121st record within the window -> 429', [statuses.filter((s) => s === 204).length, statuses[120]]);
+  documentExportLimiter.reset();
+  const getExports = await call('GET', '/program-history/exports', owner, T, undefined, A);
+  assert(getExports.status === 404, 'PH20 GET /program-history/exports -> 404', getExports.status);
 
   console.log = origLog;
   console.error = origError;

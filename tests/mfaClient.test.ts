@@ -190,6 +190,14 @@ const headerOf = (c: Call, name: string): string | undefined => (c.init.headers 
     try { await ApiClient.disableUser('lu_1', '123456'); } catch (e) { err = e; }
     assert(err instanceof ApiError && err.status === 409 && err.reason === 'self', 'acting on your own account is a 409 with reason self');
 
+    // #454: the count of organizations left without an Owner: a non-negative integer, or null for anything else
+    const counted: unknown[] = [];
+    for (const value of [2, undefined, 'x', -1]) {
+      stub(200, { user: users[0], organizationsWithoutOwner: value });
+      counted.push((await ApiClient.disableUser('lu_2', '123456')).organizationsWithoutOwner);
+    }
+    assert(JSON.stringify(counted) === '[2,null,null,null]', 'disableUser keeps a count of organizations without an Owner; a missing, text or negative value is null', counted);
+
     stub(200, { recoveryCodes: ['AAAAA-BBBBB'], recoveryCodesRemaining: 1 });
     const regen = await ApiClient.regenerateRecoveryCodes('123456');
     assert(calls[0].url.endsWith('/auth/mfa/recovery-codes') && regen.recoveryCodes.length === 1 && regen.recoveryCodesRemaining === 1, 'regenerateRecoveryCodes posts the code and returns the new set');

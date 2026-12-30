@@ -161,6 +161,15 @@ export function restoreSuccessText(email: string): string {
   return `${email} can sign in again.`;
 }
 
+/** The notice after an administrator disables an account. `organizationsWithoutOwner` as the server counted it (#454); null: it could not. */
+export function accountDisabledText(email: string, organizationsWithoutOwner: number | null): string {
+  const done = `${email} is disabled and cannot sign in. Their sessions were signed out and their two-step verification was removed.`;
+  if (organizationsWithoutOwner === null) return `${done} The server could not check whether an organization is left without a Tenant Owner who can sign in.`;
+  if (organizationsWithoutOwner === 0) return done;
+  const [left, each] = organizationsWithoutOwner === 1 ? ['1 organization now has', 'that organization'] : [`${organizationsWithoutOwner} organizations now have`, 'each organization'];
+  return `${done} ${left} no Tenant Owner who can sign in. Enable this account again, or ask an MSP Admin of ${each} to make another member a Tenant Owner.`;
+}
+
 /** Maps the server's refusal (ApiError.reason / status) to one sentence; never the server's own message. */
 export function restoreErrorMessage(err: unknown): string {
   const e = (err && typeof err === 'object' ? err : {}) as { reason?: unknown; status?: unknown };

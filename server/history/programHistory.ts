@@ -4,6 +4,7 @@ import type { ControlPoamEvent } from '../../src/types/controlPoam';
 import type { InventoryEvent, ProgramInventoryEvent } from '../../src/types/inventory';
 import type { DeviceLifecycleEvent } from '../../src/types/osLifecycle';
 import type { VmPoamItemEvent } from '../../src/types/vm';
+import { DOCUMENT_EXPORT_FORMATS, DOCUMENT_EXPORT_KINDS, type DocumentExportFormat, type DocumentExportKind } from '../../src/types/documentExport';
 import { listDeviceLifecycleEvents } from '../deviceLifecycle';
 import { listProgramInventoryEvents } from '../inventory/programInventoryStore';
 import { listControlPoamEvents } from '../controlPoam';
@@ -68,7 +69,7 @@ const pick = (raw: RawFacts, keys: readonly string[]): RawFacts => Object.fromEn
 
 const COUNT_PAIR = ['addedCount', 'removedCount'] as const;
 
-/** program_inventory_events: the detail objects of programInventoryStore, programDocumentsStore, assignmentsStore, programs and the evidence route. */
+/** program_inventory_events: the detail objects of programInventoryStore, programDocumentsStore, assignmentsStore, programs, the evidence route and the export record. */
 const PROGRAM_INVENTORY_KINDS: Record<string, KindSpec> = {
   tools_changed: { subject: null, facts: (d) => pick(d, [...COUNT_PAIR, 'forced', 'linksRemoved', 'cuiLinksRemoved']) },
   controls_changed: { subject: 'tool', facts: (d) => pick(d, [...COUNT_PAIR, 'evidenceSourceChangedCount']) },
@@ -101,6 +102,7 @@ const PROGRAM_INVENTORY_KINDS: Record<string, KindSpec> = {
   ssp_report_options_changed: { subject: null, facts: (d) => ({ offBefore: listLength(d.old), offAfter: listLength(d.new) }) },
   evidence_hash_mismatch: { subject: 'control', facts: () => ({}) },
   evidence_file_checked: { subject: 'control', facts: (d) => pick(d, ['result']) },
+  document_exported: { subject: null, facts: (d) => pick(d, ['docKind', 'format']) },
 };
 
 const DEVICE_LIFECYCLE_KINDS: Record<string, KindSpec> = {
@@ -252,4 +254,12 @@ export function parseProgramHistoryQuery(query: Record<string, unknown>): { ok: 
   if (area !== undefined && !isArea(area as string)) return { ok: false };
   if (before !== undefined && parseHistoryCursor(before as string) === null) return { ok: false };
   return { ok: true, value: { limit: n, area: (area as ProgramHistoryArea | undefined) ?? null, before: (before as string | undefined) ?? null } };
+}
+
+/** The body of POST /program-history/exports (#423): exactly a known `kind` and a known `format`, so nothing else can reach the history. */
+export function parseDocumentExport(body: unknown): { kind: DocumentExportKind; format: DocumentExportFormat } | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const { kind, format } = body as Record<string, unknown>;
+  if (Object.keys(body).length !== 2 || !(DOCUMENT_EXPORT_KINDS as readonly unknown[]).includes(kind) || !(DOCUMENT_EXPORT_FORMATS as readonly unknown[]).includes(format)) return null;
+  return { kind: kind as DocumentExportKind, format: format as DocumentExportFormat };
 }

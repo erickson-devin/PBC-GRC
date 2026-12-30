@@ -17,11 +17,11 @@ import assignmentsRouter from './assignments';
 import frameworkCopyRouter from './frameworkCopy';
 import programSummaryRouter from './programSummary';
 import reviewQueueRouter from './reviewQueue';
-import programHistoryRouter from './programHistory';
+import programHistoryRouter, { documentExportLimiter, recordDocumentExportHandler } from './programHistory';
 import searchRouter, { searchRateLimiter } from './search';
 import tenantsRouter, { createTenantHandler, listMyTenantsHandler } from './tenants';
 import { authMiddleware, authOnlyMiddleware } from '../middleware/authMiddleware';
-import { programContext, programReadContext } from '../middleware/programContext';
+import { programContext, programExportContext, programReadContext } from '../middleware/programContext';
 import { ProgramError } from '../programs';
 import { errorMessage } from '../../src/utils/errors';
 import { getUserDefaultProgramId, resolveLandingProgramId, setUserDefaultProgram } from '../userProgramDefaults';
@@ -168,6 +168,8 @@ router.use('/framework-copy', authMiddleware, programContext, frameworkCopyRoute
 router.use('/program-summary', authMiddleware, programContext, programSummaryRouter);
 // What waits for a person to confirm, per source (#365): counts only, readable by every role (the SSP import source answers by role)
 router.use('/review-queue', authMiddleware, programContext, reviewQueueRouter);
+// Records that a program's document was exported (#423): every role, archived programs included (the one write they take), per-user rate limit
+router.post('/program-history/exports', authMiddleware, documentExportLimiter, programExportContext, recordDocumentExportHandler);
 // The open program's server-side change history as one merged, paged timeline (#373): ids, counts, flags and dates only, readable by every role
 router.use('/program-history', authMiddleware, programContext, programHistoryRouter);
 // Global search of the open program (#254): a POST so the query stays out of URLs and logs, so it is mounted behind the read-only program context (every role,

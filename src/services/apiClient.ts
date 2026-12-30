@@ -1,6 +1,7 @@
 import { ControlState, EvidenceItem } from '../types/cmmc';
 import { EVIDENCE_FILE_CHECK_RESULTS, type EvidenceFileCheck } from '../data/evidenceRecordView';
 import type { SspMetadataFields, SspMetadataRecord } from '../types/sspMetadata';
+import type { DocumentExportFormat, DocumentExportKind } from '../types/documentExport';
 import type { ControlPoamEvent, ControlPoamPatch, ControlPoamRecord } from '../types/controlPoam';
 import type { DeviceLifecycleResponse, OsLifecycleDraftView, UnmanagedDeviceCount } from '../types/osLifecycle';
 import type { SspProfile, SspProfileRecord, SspReviewsResponse, SspSectionReview, SspSectionReviewState } from '../types/sspProfile';
@@ -904,6 +905,11 @@ export const ApiClient = {
     if (!Array.isArray(data?.events) || (data.nextBefore !== null && typeof data.nextBefore !== 'string')) throw new ApiError(502, 'The server returned an unexpected response.');
     const events = (data.events as ProgramHistoryRow[]).filter((e) => e && typeof e.id === 'string' && typeof e.at === 'string' && (PROGRAM_HISTORY_AREAS as readonly string[]).includes(e.area));
     return { events, nextBefore: data.nextBefore };
+  },
+
+  /** POST /api/v1/program-history/exports (#423, any member): records in the program's history that a document was exported: its kind and format only. */
+  async recordDocumentExport(tenantId: string, kind: DocumentExportKind, format: DocumentExportFormat, programId?: string | null): Promise<void> {
+    await authedJson('POST', '/program-history/exports', { tenantId, programId, body: { kind, format } });
   },
 
   /** GET /api/v1/assignments (any member): every assignment of the program. */
@@ -2159,10 +2165,11 @@ export const ApiClient = {
     return parseAccount(data?.user);
   },
 
-  /** POST /api/v1/platform/users/:id/disable */
-  async disableUser(userId: string, code: string): Promise<LocalAccount> {
-    const data = await accountJson<{ user?: unknown }>('POST', `/platform/users/${encodeURIComponent(userId)}/disable`, { body: { code } });
-    return parseAccount(data?.user);
+  /** POST /api/v1/platform/users/:id/disable. `organizationsWithoutOwner`: how many organizations are left with no Tenant Owner who can sign in (#454), null when the server could not say. */
+  async disableUser(userId: string, code: string): Promise<{ user: LocalAccount; organizationsWithoutOwner: number | null }> {
+    const data = await accountJson<{ user?: unknown; organizationsWithoutOwner?: unknown }>('POST', `/platform/users/${encodeURIComponent(userId)}/disable`, { body: { code } });
+    const n = data?.organizationsWithoutOwner;
+    return { user: parseAccount(data?.user), organizationsWithoutOwner: typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : null };
   },
 
   /** POST /api/v1/platform/users/:id/enable */

@@ -1,6 +1,7 @@
 import './testEnv';
 import { compareHistoryDesc, historyBoundSql, historyOrderSql, inHistoryBound } from '../server/history/historyPage';
-import { boundFor, historyCursorOf, parseHistoryCursor, parseProgramHistoryQuery, readProgramHistory, reduceHistoryEvent } from '../server/history/programHistory';
+import { boundFor, historyCursorOf, parseDocumentExport, parseHistoryCursor, parseProgramHistoryQuery, readProgramHistory, reduceHistoryEvent } from '../server/history/programHistory';
+import { DOCUMENT_EXPORT_FORMATS, DOCUMENT_EXPORT_KINDS } from '../src/types/documentExport';
 import { __pushProgramInventoryEventForMemory } from '../server/inventory/programInventoryStore';
 import { pushMemoryInventoryEvent } from '../server/inventory/events';
 import { writeControlPoam } from '../server/controlPoam';
@@ -136,6 +137,15 @@ async function run() {
   assert(mismatch.subjectType === 'control' && mismatch.subjectId === 'AC.L1-3.1.1' && JSON.stringify(mismatch.facts) === '{}', 'HR6 an upload hash mismatch names its control and keeps no fact', mismatch);
   const fileCheck = reduceHistoryEvent('program_inventory', { ...base, action: 'evidence_file_checked', entityId: 'AC.L1-3.1.1', detail: { result: 'mismatch', fileName: MARK, hash: 'a'.repeat(64) } } as never, true);
   assert(fileCheck.subjectType === 'control' && fileCheck.subjectId === 'AC.L1-3.1.1' && JSON.stringify(fileCheck.facts) === '{"result":"mismatch"}', 'HR7 an evidence file check names its control and keeps the result only', fileCheck);
+
+  const exported = reduceHistoryEvent('program_inventory', { ...base, action: 'document_exported', entityId: null, detail: { docKind: 'POAM', format: 'csv', fileName: 'report.csv' } } as never, true);
+  assert(exported.subjectType === null && JSON.stringify(exported.facts) === '{"docKind":"POAM","format":"csv"}' && !JSON.stringify(exported).includes('report'), 'HR8 a document export keeps the kind and the format only, never a file name', exported);
+
+  console.log('--- The body of an export record (#423) ---');
+  const pairs = DOCUMENT_EXPORT_KINDS.flatMap((kind) => DOCUMENT_EXPORT_FORMATS.map((format) => ({ kind, format })));
+  assert(pairs.length === DOCUMENT_EXPORT_KINDS.length * DOCUMENT_EXPORT_FORMATS.length && pairs.every((p) => JSON.stringify(parseDocumentExport({ ...p })) === JSON.stringify(p)), 'DE1 every kind with every format is accepted');
+  const refused: unknown[] = [{ kind: 'POAM' }, { format: 'csv' }, { kind: 'POAM', format: 'csv', fileName: 'x' }, { kind: 'NOPE', format: 'csv' }, { kind: 'POAM', format: 'exe' }, ['POAM', 'csv'], null, 'POAM', { kind: 'poam', format: 'csv' }];
+  assert(refused.every((b) => parseDocumentExport(b) === null), 'DE2 a missing or extra key, an unknown or lowercase value, an array, null and a string are refused', refused.filter((b) => parseDocumentExport(b) !== null));
 
   console.log('--- Memory store: merge and paging ---');
   const T = 'tenant_hist_unit';

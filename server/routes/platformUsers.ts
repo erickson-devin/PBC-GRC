@@ -13,6 +13,8 @@ import {
 } from '../auth/localUsers';
 import { isPlatformAdminUser } from '../auth/platformAdmin';
 import { requireAdminStepUp } from './auth';
+import { countTenantsWithoutWorkingOwner } from '../ownerCoverage';
+import { logDetail } from '../ssp/logDetail';
 import { errorMessage } from '../../src/utils/errors';
 
 /**
@@ -147,7 +149,10 @@ router.post('/:userId/reset-mfa', async (req: Request, res: Response): Promise<v
   }
 });
 
-/** POST /api/v1/platform/users/:userId/disable: blocks sign-in, ends their sessions and removes the factor. */
+/**
+ * POST /api/v1/platform/users/:userId/disable: blocks sign-in, ends their sessions and removes the factor. Never refused for leaving an
+ * organization without an Owner: `organizationsWithoutOwner` says how many are left without one who can sign in (#454), null if unknown.
+ */
 router.post('/:userId/disable', async (req: Request, res: Response): Promise<void> => {
   try {
     const target = await resolveTarget(req, res);
@@ -155,7 +160,14 @@ router.post('/:userId/disable', async (req: Request, res: Response): Promise<voi
     if (!(await requireAdminStepUp(req, res, 'disable'))) return;
     await setLocalUserDisabled(target.id, true, adminEvent(req, target, 'account_disabled'));
     console.log(`[PlatformUsers] ${accountLogRef(req.user!.email ?? '')} disabled ${accountLogRef(target.email)}`);
-    res.json({ user: summarizeStored((await findLocalUserById(target.id)) ?? target) });
+    // The disable has happened: a failure to count is reported as null, never as a failed request
+    let organizationsWithoutOwner: number | null = null;
+    try {
+      organizationsWithoutOwner = await countTenantsWithoutWorkingOwner([target.id]);
+    } catch (err: unknown) {
+      console.error('[PlatformUsers] Owner coverage check failed: ' + logDetail(err, { codeOnly: true }));
+    }
+    res.json({ user: summarizeStored((await findLocalUserById(target.id)) ?? target), organizationsWithoutOwner });
   } catch (err: unknown) {
     failed(res, err, 'Disabling the account');
   }

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import fs from 'fs';
 import path from 'path';
 import {
+  DOCUMENT_EXPORT_LABEL,
   NO_SUBJECT_NAMES,
   PROGRAM_HISTORY_AREA_ORDER,
   PROGRAM_HISTORY_COPY,
@@ -21,6 +22,7 @@ import { controlPoamEventView } from '../src/data/reports/controlPoamForm';
 import { cmmcDisplayId } from '../src/data/cmmcGuide/displayId';
 import { pageHelpView } from '../src/data/pageHelp';
 import { formatUtcDateTime, inUtcDayRange, utcDayRange } from '../src/utils/utcDates';
+import { DOCUMENT_EXPORT_KINDS } from '../src/types/documentExport';
 import type { ProgramHistoryArea, ProgramHistoryFact, ProgramHistoryRow } from '../src/types/programHistory';
 
 /** The program history view (#373): row texts, labels, the panel markup and the source pins. No server. */
@@ -69,6 +71,7 @@ const KINDS: ProgramHistoryRow[] = [
   mk('program_inventory', 'ssp_report_options_changed', { offBefore: 0, offAfter: 2 }),
   mk('program_inventory', 'evidence_hash_mismatch', {}, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
   mk('program_inventory', 'evidence_file_checked', { result: 'match' }, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
+  mk('program_inventory', 'document_exported', { docKind: 'POAM', format: 'csv' }),
   mk('control_poam', 'entry_changed', { controlStatus: 'PARTIALLY_IMPLEMENTED', ownerChanged: true, milestonesChanged: true, milestoneCount: 2, milestonesCompleted: 1 }, { subjectType: 'control', subjectId: 'AC.L2-3.1.1' }),
   mk('vm_poam', 'item_changed', { source: 'human', oldStatus: 'OPEN', newStatus: 'IN_PROGRESS', ownerChanged: true }, { subjectType: 'poam_item', subjectId: 'i1' }),
   mk('register', 'created', {}, { subjectType: 'tool', subjectId: 't1' }),
@@ -114,6 +117,11 @@ assert(
   'V1l evidence_file_checked text per result, an unknown result says it was not recorded',
   checkTexts
 );
+
+assert(byKind('program_inventory', 'document_exported').what === 'Document exported: Plan of Action & Milestones (csv)', 'V1m document_exported text', byKind('program_inventory', 'document_exported').what);
+assert(DOCUMENT_EXPORT_KINDS.every((k) => Boolean(DOCUMENT_EXPORT_LABEL[k]) && view(mk('program_inventory', 'document_exported', { docKind: k, format: 'json' })).what === `Document exported: ${DOCUMENT_EXPORT_LABEL[k]} (json)`), 'V1n every export kind has a label');
+const oddExports = [{ docKind: 'NOPE', format: 'csv' }, { docKind: 'toString', format: 'csv' }, { docKind: 'POAM', format: 'exe' }].map((facts) => view(mk('program_inventory', 'document_exported', facts)).what);
+assert(oddExports.every((w) => w === 'Document exported'), 'V1o an unknown export kind or format reads as Document exported', oddExports);
 
 const odd = [
   view(mk('nope', 'zzz', {})),

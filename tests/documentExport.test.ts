@@ -4,8 +4,9 @@ import { recordDocumentExport } from '../src/data/audit/documentExport';
 import { auditTrailIntro } from '../src/data/audit/auditTrailCopy';
 import { loadLedger, recordAuditEvent, saveLedger, verifyAuditChain } from '../src/data/audit/auditLogger';
 import { DOCUMENT_EXPORT_FORMATS, DOCUMENT_EXPORT_KINDS } from '../src/types/documentExport';
+import { ApiClient } from '../src/services/apiClient';
 
-/** Document exports in the audit ledger (#419): the one recorder, every download site that must call it and the wording. No server. */
+/** Document exports in the audit ledger (#419) and the program's server history (#423): the one recorder, every download site that must call it and the wording. No server. */
 let passed = 0;
 let total = 0;
 function assert(condition: boolean, name: string, detail?: unknown) {
@@ -105,6 +106,30 @@ async function behaviour() {
     console.warn = warn;
   }
   assert(!failed, 'EX6 a storage that throws does not fail the download');
+
+  // EX-H (#423): the server history of each program the document came from
+  const realRecord = ApiClient.recordDocumentExport;
+  try {
+    const sent: unknown[][] = [];
+    ApiClient.recordDocumentExport = async (...args) => { sent.push(args); };
+    await recordDocumentExport({ tenantId: 't-ex', programId: null, user, serverPrograms: ['p1', 'p2'] }, 'OFFBOARDING_BUNDLE', 'json');
+    assert(JSON.stringify(sent) === JSON.stringify([['t-ex', 'OFFBOARDING_BUNDLE', 'json', 'p1'], ['t-ex', 'OFFBOARDING_BUNDLE', 'json', 'p2']]), 'EX-H1 one server record per program', sent);
+    sent.length = 0;
+    await recordDocumentExport({ tenantId: 't-ex', programId: 'p1', user }, 'POAM', 'csv');
+    await recordDocumentExport({ tenantId: 't-ex', programId: 'p1', user, serverPrograms: [] }, 'POAM', 'csv');
+    assert(sent.length === 0, 'EX-H2 without server programs nothing is sent', sent);
+    saveLedger('t-ex', []);
+    ApiClient.recordDocumentExport = () => Promise.reject(new Error('refused'));
+    let refusedUp = false;
+    await recordDocumentExport({ tenantId: 't-ex', programId: 'p1', user, serverPrograms: ['p1'] }, 'POAM', 'csv').catch(() => { refusedUp = true; });
+    assert(!refusedUp && loadLedger('t-ex').length === 1, 'EX-H3 a refused server record resolves and the ledger entry is written', loadLedger('t-ex').length);
+    saveLedger('t-ex', []);
+    ApiClient.recordDocumentExport = () => new Promise<void>(() => {});
+    await recordDocumentExport({ tenantId: 't-ex', programId: 'p1', user, serverPrograms: ['p1'] }, 'POAM', 'csv');
+    assert(loadLedger('t-ex').length === 1, 'EX-H4 the recorder does not wait for the server');
+  } finally {
+    ApiClient.recordDocumentExport = realRecord;
+  }
 
   // EX7
   const unique = (list: readonly string[]) => new Set(list).size === list.length;
@@ -240,6 +265,10 @@ function sourcePins() {
   );
   const recorder = read('src/data/audit/documentExport.ts');
   assert(['console.', 'fileName', 'systemName', 'formData'].every((s) => !recorder.includes(s)), 'EX-S6 the recorder logs nothing and takes no name');
+
+  const hook = read('src/hooks/useRecordExport.ts');
+  assert(hook.includes('serverPrograms: serverBacked && programId ? [programId] : []') && hook.includes('[tenantId, programId, serverBacked, currentUser]'), 'EX-S8 the hook records in the server history only for a server-backed program');
+  assert(exportRun.includes('serverPrograms: handover?.programIds') && exportRun.includes('handover = await buildProgramHandover('), 'EX-S8 the console records a server handover in each program it covers');
 
   // EX-S7
   const worded = ['src/components/audit/AuditTrailViewer.tsx', 'src/components/layout/Sidebar.tsx', 'src/data/pageHelp.ts', 'src/data/audit/auditTrailCopy.ts'];

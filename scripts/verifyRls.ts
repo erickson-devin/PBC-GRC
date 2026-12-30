@@ -959,6 +959,15 @@ async function verifyMembershipProfile() {
     const whileDisabled = reasonOf(await demoteO3());
     check(whileDisabled === 'last_owner', '4b-O1: with the other Owner disabled, the working one cannot be demoted', whileDisabled);
 
+    // #454: the count of organizations an account's Owners leave without anyone who can sign in (discovery policy, then one tenant at a time)
+    const { countTenantsWithoutWorkingOwner } = await import('../server/ownerCoverage');
+    const covered = await countTenantsWithoutWorkingOwner([O4]);
+    check(covered === 0, '4b-C1: with one Owner disabled and the other working, no organization is left without one', String(covered));
+    await pool.query("UPDATE local_users SET disabled = TRUE, disabled_reason = 'admin' WHERE id = $1", [O3]);
+    const uncovered = await countTenantsWithoutWorkingOwner([O3]);
+    check(uncovered === 1, '4b-C2: with both Owners disabled, their organization is counted', String(uncovered));
+    await pool.query('UPDATE local_users SET disabled = FALSE, disabled_reason = NULL WHERE id = $1', [O3]);
+
     await pool.query(
       "UPDATE local_users SET disabled = FALSE, disabled_reason = NULL, last_login_at = NOW() - INTERVAL '4000 days', created_at = NOW() - INTERVAL '4000 days', dormancy_reset_at = NOW() - INTERVAL '4000 days' WHERE id = $1",
       [O4]
@@ -2970,6 +2979,17 @@ async function verifyProgramIsolation() {
       check(
         fcOwn.rows.length === 1 && fcOwn.rows[0].entity_id === 'AC.L1-3.1.1' && JSON.stringify(fcOwn.rows[0].detail) === '{"result":"mismatch"}' && fcOtherProgram.rows.length === 0 && fcOtherTenant.rows.length === 0,
         '8ar. program_inventory_events: an evidence_file_checked event is stored with its control id and result and read only in its own program scope', JSON.stringify([fcOwn.rows, fcOtherProgram.rows.length, fcOtherTenant.rows.length])
+      );
+      // a recorded document export (#423): the same table and scope, the kind and the format as its only facts
+      await recordProgramInventoryEvent({ tenantId: TENANT_X, programId: roProgram.id }, 'document_exported', null, { actor: 'rls_verify_actor', userId: null }, { docKind: 'POAM', format: 'csv' });
+      const deSelect = "SELECT detail FROM program_inventory_events WHERE tenant_id = $1 AND program_id = $2 AND action = 'document_exported'";
+      const deOwn = await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, deSelect, [TENANT_X, roProgram.id]);
+      const deOtherProgram = await queryWithProgram(scopeA, deSelect, [TENANT_X, roProgram.id]);
+      const deOtherTenant = await queryWithProgram({ tenantId: TENANT_Y, programId: roProgram.id }, deSelect, [TENANT_X, roProgram.id]);
+      const deDetail = (deOwn.rows[0]?.detail ?? {}) as Record<string, unknown>;
+      check(
+        deOwn.rows.length === 1 && Object.keys(deDetail).length === 2 && deDetail.docKind === 'POAM' && deDetail.format === 'csv' && deOtherProgram.rows.length === 0 && deOtherTenant.rows.length === 0,
+        '8ar. program_inventory_events: a document_exported event is stored with its kind and format and read only in its own program scope', JSON.stringify([deOwn.rows, deOtherProgram.rows.length, deOtherTenant.rows.length])
       );
       await queryWithProgram({ tenantId: TENANT_X, programId: roProgram.id }, "DELETE FROM program_inventory_events WHERE actor LIKE 'rls_verify%'", []).catch(() => undefined);
 
