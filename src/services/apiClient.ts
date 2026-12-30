@@ -1888,9 +1888,11 @@ export const ApiClient = {
     return this.singleInvitation(await authedJson('POST', `/tenants/${encodeURIComponent(tenantId)}/invites/${encodeURIComponent(invitationId)}/extend`, { sessionRef, tenantId, body: { days } }));
   },
 
-  /** PATCH .../invites/:id: edits the email or role of an unused invitation. */
-  async updateInvite(tenantId: string, invitationId: string, patch: { email?: string; role?: TenantRole }, sessionRef?: string): Promise<ServerInvitation> {
-    return this.singleInvitation(await authedJson('PATCH', `/tenants/${encodeURIComponent(tenantId)}/invites/${encodeURIComponent(invitationId)}`, { sessionRef, tenantId, body: patch }));
+  /** PATCH .../invites/:id: edits the email or role of an unused invitation. `token` is set when the email changed (the old link stops working). */
+  async updateInvite(tenantId: string, invitationId: string, patch: { email?: string; role?: TenantRole }, sessionRef?: string): Promise<{ invitation: ServerInvitation; token: string | null }> {
+    const data = await authedJson('PATCH', `/tenants/${encodeURIComponent(tenantId)}/invites/${encodeURIComponent(invitationId)}`, { sessionRef, tenantId, body: patch });
+    const token = (data as { token?: unknown } | null)?.token;
+    return { invitation: this.singleInvitation(data), token: typeof token === 'string' && token ? token : null };
   },
 
   /** DELETE .../invites/:id: revokes. */

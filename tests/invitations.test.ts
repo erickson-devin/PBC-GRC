@@ -1,7 +1,7 @@
 import './testEnv';
 import { server } from '../server/index';
 import { firstProgram } from './programFixture';
-import { __expireInvitationForTests, hashInviteToken } from '../server/invitations';
+import { __expireInvitationForTests, hashInviteToken, redeemInvitation } from '../server/invitations';
 import { inviteRateLimiter } from '../server/routes/invites';
 import { getMfaRequirement } from '../server/auth/localAuth';
 
@@ -242,8 +242,29 @@ async function run() {
   const ed = await inv(owner, { email: 'edit@example.mil', role: 'VIEWER' });
   const patched = await call('PATCH', `/tenants/${tenantId}/invites/${ed.body?.invitation.id}`, owner, tenantId, { role: 'ASSESSOR', email: 'edited@example.mil' });
   assert(patched.status === 200 && patched.body?.invitation?.role === 'ASSESSOR' && patched.body?.invitation?.email === 'edited@example.mil', 'role and email can be edited before use');
-  assert((await accept(person('u_inv_ed_old', 'edit@example.mil'), ed.body?.token)).status === 403, 'the OLD email can no longer use it (403)');
-  assert((await accept(person('u_inv_ed', 'edited@example.mil'), ed.body?.token)).body?.role === 'ASSESSOR', 'the new email gets the edited role');
+  const newToken = patched.body?.token as string;
+  assert(/^inv_[A-Za-z0-9_-]{40,}$/.test(newToken) && newToken !== ed.body?.token && !('token' in (patched.body?.invitation ?? {})), 'a new email comes with a new token (#469), outside the invitation object', patched.body);
+  assert((await preview(ed.body?.token)).status === 404, 'the old link stops working at once');
+  assert((await accept(person('u_inv_ed', 'edited@example.mil'), ed.body?.token)).status === 404, 'the new email cannot use the OLD token (404)');
+  const oldEmail = await accept(person('u_inv_ed_old', 'edit@example.mil'), newToken);
+  assert(oldEmail.status === 403 && oldEmail.body?.reason === 'email_mismatch', 'the old email cannot use the NEW token (403)', oldEmail);
+  const newEmail = await accept(person('u_inv_ed', 'edited@example.mil'), newToken);
+  assert(newEmail.status === 200 && newEmail.body?.role === 'ASSESSOR', 'the new email gets the edited role with the new token', newEmail);
+
+  const keep = await inv(owner, { email: 'keep@example.mil', role: 'VIEWER' });
+  const patchKeep = (body: unknown) => call('PATCH', `/tenants/${tenantId}/invites/${keep.body?.invitation.id}`, owner, tenantId, body);
+  const roleOnly = await patchKeep({ role: 'ASSESSOR' });
+  const afterRole = await preview(keep.body?.token);
+  assert(roleOnly.status === 200 && !('token' in roleOnly.body!) && afterRole.status === 200 && afterRole.body?.invitation?.role === 'ASSESSOR', 'a role-only edit keeps the link', roleOnly.body);
+  const caseOnly = await patchKeep({ email: ' KEEP@Example.mil ' });
+  assert(caseOnly.status === 200 && !('token' in caseOnly.body!) && (await preview(keep.body?.token)).status === 200, 'a case or spacing change of the email keeps the link', caseOnly.body);
+  const moved = await patchKeep({ email: 'kept@example.mil' });
+  assert(moved.body?.invitation?.expiresAt === keep.body?.invitation.expiresAt, 'a new email does not restart the expiry', moved.body);
+
+  const raced = await inv(owner, { email: 'race@example.mil', role: 'VIEWER' });
+  const both = await Promise.all(['u_inv_race_a', 'u_inv_race_b'].map((uid) => redeemInvitation(raced.body?.token, { uid, email: 'race@example.mil' })));
+  assert(both.filter((r) => r.ok).length === 1 && both.some((r) => !r.ok && r.reason === 'used'), 'two accepts of one token at once: exactly one wins (#469)', both);
+
   assert((await call('PATCH', `/tenants/${tenantId}/invites/${ed.body?.invitation.id}`, owner, tenantId, { role: 'VIEWER' })).status === 409, 'an accepted invitation cannot be edited (409)');
   assert((await call('PATCH', `/tenants/${tenantId}/invites/${ed.body?.invitation.id}`, owner, tenantId, {})).status === 400, 'an empty edit -> 400');
   const mspInvite = await inv(msp, { email: 'mspinv@example.mil', role: 'MSP_ADMIN' });

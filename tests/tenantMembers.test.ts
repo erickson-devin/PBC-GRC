@@ -404,6 +404,8 @@ async function run() {
   assert(iLock > 0 && iLock < accept.indexOf('SELECT role FROM tenant_users'), 'O7 accepting an invitation takes the member lock before it reads the role');
   const iConsume = accept.indexOf('SET accepted_at = NOW(), accepted_by_user_id');
   assert(iLock > 0 && iLock < iConsume, 'O7 and before it consumes the invitation: the member lock first, then the invitation row');
+  const consume = accept.slice(iConsume, accept.indexOf('RETURNING role', iConsume));
+  assert(consume.includes('token_hash = $3') && consume.includes('email = $4') && !accept.includes('maxRole(previousRole, rec.role)'), 'O7 consuming re-checks the token and the address, and the role is the one on the row it consumed (#469)');
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);

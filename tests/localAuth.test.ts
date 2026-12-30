@@ -17,7 +17,7 @@ import {
   verifyLocalToken,
   verifyPassword,
 } from '../server/auth/localAuth';
-import { MAX_FAILED_ATTEMPTS, countPasswordHistory, createLocalUser, findLocalUserByEmail } from '../server/auth/localUsers';
+import { LOCKOUT_MINUTES, MAX_FAILED_ATTEMPTS, countPasswordHistory, createLocalUser, findLocalUserByEmail, registerFailedLogin, registerSuccessfulLogin } from '../server/auth/localUsers';
 import { accountLogRef, loginAccountKey } from '../server/auth/loginThrottle';
 import { __resetLoginThrottleForTests } from '../server/routes/auth';
 import { rawSetCookie, sessionCookieFrom } from './sessionCookieJar';
@@ -177,6 +177,31 @@ async function run() {
   assert(locked.status === 429 && Number(locked.headers.get('retry-after')) > 0, `${MAX_FAILED_ATTEMPTS} failures lock the account: even the right password gets 429 + Retry-After`, locked.status);
   assert((await login('ann@enclave.mil', PASSWORD)).status === 200, 'other accounts are unaffected');
 
+  console.log('\n--- Failed attempts are counted on the stored account (#470) ---');
+  const staleEmail = 'stale470@enclave.mil';
+  await createLocalUser({ email: staleEmail, name: 'Stale Read', password: PASSWORD });
+  const fresh = async () => ({ ...(await findLocalUserByEmail(staleEmail))! });
+  const snap = await fresh(); // a copy: in memory mode the store hands out the live object
+  await Promise.all(Array.from({ length: MAX_FAILED_ATTEMPTS - 1 }, () => registerFailedLogin(snap)));
+  const counted = await fresh();
+  assert(counted.failedAttempts === MAX_FAILED_ATTEMPTS - 1 && counted.lockedUntil === null, 'concurrent failures with one stale read all count', counted.failedAttempts);
+  await registerFailedLogin(snap);
+  const tripped = await fresh();
+  const lockDrift = Math.abs((tripped.lockedUntil?.getTime() ?? 0) - (Date.now() + LOCKOUT_MINUTES * 60_000));
+  assert(tripped.failedAttempts === 0 && lockDrift < 5000, `the next one locks the account for ${LOCKOUT_MINUTES} minutes`, { attempts: tripped.failedAttempts, lockDrift });
+  await registerFailedLogin(snap);
+  const whileLocked = await fresh();
+  assert(whileLocked.failedAttempts === 0 && whileLocked.lockedUntil?.getTime() === tripped.lockedUntil?.getTime(), 'a failure while locked neither extends the lock nor counts');
+  (await findLocalUserByEmail(staleEmail))!.lockedUntil = new Date(Date.now() - 1000);
+  await registerFailedLogin(snap);
+  const afterLock = await fresh();
+  assert(afterLock.failedAttempts === 1 && afterLock.lockedUntil === null, 'after the lock ends the count starts again at one', afterLock.failedAttempts);
+  await registerSuccessfulLogin(snap);
+  const cleared = await fresh();
+  assert(cleared.failedAttempts === 0 && cleared.lockedUntil === null, 'a successful sign-in clears the count');
+  const localUsersSrc = fs.readFileSync(new URL('../server/auth/localUsers.ts', import.meta.url), 'utf8');
+  assert(localUsersSrc.includes('failed_attempts + 1 >= $2') && !localUsersSrc.includes('user.failedAttempts + 1'), 'the database count is incremented in the UPDATE, not from the earlier read');
+
   console.log('\n--- Lockout also covers emails with no account (#41) ---');
   const ghostFails: number[] = [];
   for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) ghostFails.push((await login('ghost.lock@enclave.mil', 'bad password ' + i)).status);
@@ -323,6 +348,13 @@ async function run() {
   await call('DELETE', `/tenants/${tenantId}/invites/${deadInvite.id}`, { token: annToken, tenant: tenantId });
   assert((await register(dead.body?.token, PASSWORD)).status === 410, 'a revoked invitation cannot register (410)');
   assert((await login('revoked.hire@enclave.mil', PASSWORD)).status === 401, 'and no account was left behind');
+  __resetLoginThrottleForTests();
+  const typo = await invite('typo.hire@enclave.mil');
+  const typoInvite = (await call('GET', `/tenants/${tenantId}/invites`, { token: annToken, tenant: tenantId })).body?.invitations.find((i: any) => i.email === 'typo.hire@enclave.mil');
+  const fixed = await call('PATCH', `/tenants/${tenantId}/invites/${typoInvite.id}`, { token: annToken, tenant: tenantId, body: { email: 'right.hire@enclave.mil' } });
+  assert((await register(typo.body?.token, PASSWORD)).status === 404 && (await findLocalUserByEmail('right.hire@enclave.mil')) === null, 'after the email is corrected the old link cannot create the account (#469)', fixed.body);
+  const rightReg = await register(fixed.body?.token, PASSWORD);
+  assert(rightReg.status === 201 && rightReg.body?.user?.email === 'right.hire@enclave.mil', 'and the new link registers the corrected address', rightReg.body);
   const noAuthMode = process.env.AUTH_MODE;
   delete process.env.AUTH_MODE;
   assert((await register(hireToken, PASSWORD)).status === 409, 'with AUTH_MODE unset the endpoint still exists: a used token -> 409, never 404');

@@ -264,7 +264,7 @@ interface TenantContextType {
   ) => Promise<{ invitation: TenantInvitation; inviteUrl: string }>;
   revokeInvitation: (invitationId: string) => Promise<void>;
   resendInvitation: (invitationId: string) => Promise<{ inviteUrl: string }>;
-  updateInvitation: (invitationId: string, updates: Partial<TenantInvitation>) => Promise<void>;
+  updateInvitation: (invitationId: string, updates: Partial<TenantInvitation>) => Promise<{ inviteUrl: string | null }>;
   updateMemberRole: (tenantId: string, memberId: string, newRole: TenantRole) => Promise<void>;
   removeMember: (tenantId: string, memberId: string) => Promise<void>;
   /** Restores a member blocked for inactivity (#257) with the caller's own authenticator code, then reloads the team. The server allows MSP Admins and Tenant Owners. */
@@ -2173,15 +2173,16 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   /**
    * Update details of an existing pending or active invitation
    */
-  const updateInvitation = useCallback(async (invitationId: string, updates: Partial<TenantInvitation>): Promise<void> => {
+  const updateInvitation = useCallback(async (invitationId: string, updates: Partial<TenantInvitation>): Promise<{ inviteUrl: string | null }> => {
     const serverInvite = invitations.find(i => i.id === invitationId && i.serverBacked);
     if (serverInvite) {
       if (updates.tenantId && updates.tenantId !== serverInvite.tenantId) {
         throw new ApiError(400, 'An invitation cannot be moved to another tenant. Revoke it and issue a new one there.');
       }
-      await ApiClient.updateInvite(serverInvite.tenantId, invitationId, { email: updates.email, role: updates.role });
+      const { token } = await ApiClient.updateInvite(serverInvite.tenantId, invitationId, { email: updates.email, role: updates.role });
+      if (token) inviteTokensRef.current[invitationId] = token; // a new email comes with a new link
       await refreshTeam(serverInvite.tenantId);
-      return;
+      return { inviteUrl: token ? buildInviteUrl(token) : null };
     }
 
     throw new ApiError(404, 'That invitation no longer exists. Refresh the team list and try again.');

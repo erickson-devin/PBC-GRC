@@ -329,6 +329,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   const hasAccess = isSuperAdmin;
 
+  /** A replaced link (resend, or an edited email): copy it and say the previous one no longer works. */
+  const announceNewInviteLink = async (inviteUrl: string, invitationId: string): Promise<void> => {
+    const copied = await handleCopy(inviteUrl, invitationId, 'token');
+    setNotificationToast(copied
+      ? { type: 'success', message: `New invitation link created and copied. The previous link no longer works.` }
+      : { type: 'error', message: 'A new invitation link was created but could not be copied. Use Copy Link to copy it. The previous link no longer works.' });
+  };
+
   const handleCopy = async (text: string, id: string, type: 'token' | 'enclave'): Promise<boolean> => {
     if (await copyText(text)) {
       if (type === 'token') {
@@ -1372,10 +1380,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                                 onClick={async () => {
                                   try {
                                     const res = await resendInvitation(inv.id);
-                                    const copied = await handleCopy(res.inviteUrl, inv.id, 'token');
-                                    setNotificationToast(copied
-                                      ? { type: 'success', message: `New invitation link created and copied. The previous link no longer works.` }
-                                      : { type: 'error', message: 'A new invitation link was created but could not be copied. Use Copy Link to copy it. The previous link no longer works.' });
+                                    await announceNewInviteLink(res.inviteUrl, inv.id);
                                   } catch (err: unknown) {
                                     setNotificationToast({ type: 'error', message: errorMessage(err) || 'Could not resend the invitation.' });
                                   }
@@ -1566,7 +1571,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         }}
         invitation={selectedInvitationForEdit}
         tenants={tenants}
-        onSaved={() => {
+        onSaved={(updated, inviteUrl) => {
+          if (inviteUrl) {
+            void announceNewInviteLink(inviteUrl, updated.id);
+            return;
+          }
           setNotificationToast({
             type: 'success',
             message: 'Invitation details updated successfully.',

@@ -322,8 +322,11 @@ export async function extendInvitation(tenantId: string, id: string, days: numbe
   });
 }
 
-/** Changes the email or role of an invitation that has not been used yet. */
-export async function updateInvitation(tenantId: string, id: string, patch: { email?: string; role?: TenantRole }, caller?: MemberCaller): Promise<InvitationRecord> {
+/**
+ * Changes the email or role of an invitation that has not been used yet. Changing the email issues a new token, returned once, and the
+ * old link stops working: it was handed to the old address. Otherwise the link stays the same and the token is null.
+ */
+export async function updateInvitation(tenantId: string, id: string, patch: { email?: string; role?: TenantRole }, caller?: MemberCaller): Promise<{ invitation: InvitationRecord; token: string | null }> {
   return change(tenantId, caller, async (run, may) => {
     const current = isMemory() ? memoryOwned(tenantId, id) : await storedOwned(run, tenantId, id);
     if (current) may(current.role);
@@ -332,19 +335,22 @@ export async function updateInvitation(tenantId: string, id: string, patch: { em
     assertMutable(current);
     const email = patch.email ? normEmail(patch.email) : current.email;
     const role = patch.role ?? current.role;
+    const token = email !== current.email ? generateInviteToken() : null;
+    const tokenHash = token ? hashInviteToken(token) : null;
 
     if (isMemory()) {
       const m = memoryInvitations.get(id)!;
       m.email = email;
       m.role = role;
-      return withStatus(m);
+      if (tokenHash) m.tokenHash = tokenHash;
+      return { invitation: withStatus(m), token };
     }
     const res = await run(
-      'UPDATE tenant_invitations SET email = $3, role = $4 WHERE id = $1 AND tenant_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING *',
-      [id, tenantId, email, role]
+      'UPDATE tenant_invitations SET email = $3, role = $4, token_hash = COALESCE($5, token_hash) WHERE id = $1 AND tenant_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING *',
+      [id, tenantId, email, role, tokenHash]
     );
     if (res.rows.length === 0) throw new InvitationError('accepted', 'This invitation can no longer be changed');
-    return rowToRecord(res.rows[0]);
+    return { invitation: rowToRecord(res.rows[0]), token };
   });
 }
 
@@ -432,6 +438,8 @@ export async function redeemInvitation(token: string, user: { uid: string; email
 
     // Memory mode takes no member lock (PostgreSQL does, below): the development store is not serialized against member management.
     const previousRole = await getTenantRole(user.uid, m.tenantId);
+    // The same re-check as the consuming UPDATE below: the invitation may have changed while the role was read.
+    if (m.tokenHash !== tokenHash || checkRedeemable(withStatus(m), user.email)) return { ok: false, reason: 'used' };
     const role = maxRole(previousRole, m.role);
     m.acceptedAt = new Date().toISOString(); // consumed first: nothing below can run twice
     m.acceptedByUserId = user.uid;
@@ -463,17 +471,18 @@ export async function redeemInvitation(token: string, user: { uid: string; email
     await lockTenantMembers(client, rec.tenantId);
     const consumed = await client.query(
       `UPDATE tenant_invitations SET accepted_at = NOW(), accepted_by_user_id = $2
-        WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW() RETURNING id`,
-      [rec.id, user.uid]
+        WHERE id = $1 AND token_hash = $3 AND email = $4
+          AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW() RETURNING role`,
+      [rec.id, user.uid, tokenHash, rec.email]
     );
     if (consumed.rows.length === 0) {
-      await client.query('ROLLBACK'); // lost a race with another accept / revoke
+      await client.query('ROLLBACK'); // lost a race with another accept / revoke / edit / resend
       return { ok: false, reason: 'used' };
     }
 
     const existing = await client.query('SELECT role FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [rec.tenantId, user.uid]);
     const previousRole = existing.rows[0] && isTenantRole(existing.rows[0].role) ? (existing.rows[0].role as TenantRole) : null;
-    const role = maxRole(previousRole, rec.role);
+    const role = maxRole(previousRole, consumed.rows[0].role as TenantRole);
     await client.query(
       `INSERT INTO tenant_users (user_id, user_email, user_name, tenant_id, role) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (user_id, tenant_id) DO UPDATE

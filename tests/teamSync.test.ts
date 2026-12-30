@@ -134,7 +134,11 @@ async function contractTests() {
   assert((await ApiClient.previewInvite('inv_' + 'q'.repeat(43))) === null, 'an unknown token previews as null (not an error)');
 
   const edited = await ApiClient.updateInvite(t, issued.invitation.id, { role: 'VIEWER' }, owner);
-  assert(edited.role === 'VIEWER', 'updateInvite changes the role');
+  assert(edited.invitation.role === 'VIEWER' && edited.token === null, 'updateInvite changes the role and keeps the link');
+  const typo = await ApiClient.createInvite(t, { email: 'mvoed@example.mil', role: 'VIEWER' }, owner);
+  const moved = await ApiClient.updateInvite(t, typo.invitation.id, { email: 'moved@example.mil' }, owner);
+  assert(typeof moved.token === 'string' && moved.token !== typo.token && (await ApiClient.previewInvite(typo.token)) === null, 'updateInvite with a new email returns a NEW token and kills the old one');
+  await ApiClient.revokeInvite(t, typo.invitation.id, owner); // the team checked below has no pending row
   const extended = await ApiClient.extendInvite(t, issued.invitation.id, 7, owner);
   assert(new Date(extended.expiresAt).getTime() > new Date(issued.invitation.expiresAt).getTime(), 'extendInvite pushes the expiry out');
   const resent = await ApiClient.resendInvite(t, issued.invitation.id, undefined, owner);
