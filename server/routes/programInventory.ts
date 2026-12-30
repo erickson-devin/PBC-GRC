@@ -45,7 +45,7 @@ const router = Router();
 router.use(requireWriteRole);
 
 const scopeOf = (req: Request): ProgramScope => ({ tenantId: req.tenantId!, programId: req.programId! });
-const actorOf = (req: Request): InventoryActor => ({
+export const actorOf = (req: Request): InventoryActor => ({
   actor: req.user?.name || req.user?.email || req.user?.uid || 'Compliance Assessor',
   userId: req.user?.uid ?? null,
 });

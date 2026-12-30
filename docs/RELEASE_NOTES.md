@@ -80,10 +80,15 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 - A control can no longer end up as Met when an objective is changed to not met at the same moment.
 - Two member changes made at the same moment can no longer leave an organization without an Owner.
 - An Owner whose account is disabled or dormant no longer counts as the organization's remaining Owner: the last Owner
-  who can sign in cannot be removed or demoted. If every Owner is disabled or dormant, promote another member or have
-  an administrator restore one first.
+  who can sign in cannot be removed or demoted. If every Owner is disabled or dormant, have a platform administrator
+  enable one again, or ask an MSP Admin of that organization to make another member a Tenant Owner.
+- When a platform administrator disables an account, the console now says how many organizations are left with no Tenant
+  Owner who can sign in. The account is disabled either way. The daily check for dormant accounts writes the same
+  number to the server log.
 - A member change is decided on the role the person holds when it is written. Someone whose role was lowered or removed
   a moment earlier is refused (403).
+- Creating, sending again, extending, changing and revoking an invitation are decided the same way: on the role the person
+  holds when the invitation is written, not the role held when the request arrived.
 - New members join only by accepting an invitation. A request that adds an account directly by its id is refused (403
   `invitation_required`). Changing the role of an existing member works as before.
 - An Owner or MSP Admin can restore a dormant account only if the person was already a member when the account went
@@ -106,11 +111,22 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   upload to the server did not finish. Upload them before a person's access ends or is removed.
 - The audit trail and those files do not come back if the person is added again later.
 - Organizations that exist only in a browser are never removed this way.
+- A browser-only organization from old browser data that still carries the first-run placeholder id is no longer mistaken
+  for an unfinished draft. Before, the first sync with the server, or a sign-in with another email domain, dropped it
+  and the next page load deleted its implementation notes.
 - **Signing out no longer loses a browser-only organization.** In earlier releases signing out, or a session ended by
   the server, took such an organization out of the list, and the next page load deleted its implementation notes. It
   is now kept in that browser, hidden while nobody is signed in, and shown again with the same role when the same
   account signs in. Another account on that browser does not see it. Notes lost this way before the upgrade do not
   come back.
+- **Organizations left in a browser can be recovered by a platform administrator.** The platform console lists, for the
+  browser it is opened in, organizations kept at sign-out that nobody can open (the account is gone, or none was
+  stored) and data that an earlier release left behind at sign-out. Each is shown by a short reference, the date last
+  saved and the number of evidence files, never by name. The administrator can take one over as a browser-only
+  organization or remove it from that browser, and either is written to the audit trail. The server must be reachable,
+  because it confirms the administrator and rules out data of organizations it holds. Data of an organization from a
+  server that was since reinstalled can appear in this list. **Do not discard an "orphan" asset list of an organization
+  you may want to recover.**
 - On a browser shared by several accounts, the copy stays while another account on that browser still belongs to the
   organization.
 - **Before you restore or replace the server's database**, have every user upload their "Only in this browser" files.
@@ -126,6 +142,10 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 - The audit trail is kept in the browser that made the entries. It is tamper-evident: a changed or removed entry breaks
   the chain and "Verify Chain" reports it. It is not immutable: clearing the browser's data deletes it, and another
   browser does not see it. The page and the sidebar now say "Audit Trail" and state this.
+- An export from a program stored on the server is now also written to that program's history, where every member can
+  see it: the kind of document, the format and who exported. Archived programs are included, and the all-programs
+  handover package adds one entry to each program. The entry is reported by the browser that made the export, so a
+  missing entry does not prove that nothing was exported.
 - Two entries written at the same moment could previously lose one of them without any error. Entries are now written
   one after another.
 

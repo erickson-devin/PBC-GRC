@@ -294,7 +294,8 @@ async function runTests() {
     const all = await buildProgramHandover(progTenant, { kind: 'all' }, undefined, deps);
     assert(
       all.packages.length === 2 && all.packages[0].program?.id === 'p-a' && all.packages[1].program?.archived === true
-        && controlCalls.join() === 'p-a,p-b' && all.bundle?.integrityChecksum.length === 64 && all.bundle.programCount === 2,
+        && controlCalls.join() === 'p-a,p-b' && all.bundle?.integrityChecksum.length === 64 && all.bundle.programCount === 2
+        && all.programIds.join() === [...programs].sort((a, b) => Number(b.isDefault) - Number(a.isDefault)).map((p) => p.id).join(),
       'OB-P6: "all programs" builds one package per program (default first, archived flagged) and one bundle',
       controlCalls.join()
     );
@@ -303,7 +304,7 @@ async function runTests() {
     evidenceCalls.length = 0;
     const one = await buildProgramHandover(progTenant, { kind: 'program', programId: 'p-b' }, undefined, deps);
     assert(
-      one.packages.length === 1 && one.bundle === null && controlCalls.join() === 'p-b' && one.packages[0].evidenceIndex[0]?.id === 'ev-p-b' && evidenceCalls.join() === 'p-b',
+      one.packages.length === 1 && one.bundle === null && one.programIds.join() === 'p-b' && controlCalls.join() === 'p-b' && one.packages[0].evidenceIndex[0]?.id === 'ev-p-b' && evidenceCalls.join() === 'p-b',
       'OB-P7: one program fetches only its own controls and evidence'
     );
 

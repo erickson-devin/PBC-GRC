@@ -482,6 +482,56 @@ async function run() {
   assert(l13.status === 200 && typeof l13.body?.token === 'string' && l13.body?.mfa === undefined && l13.body?.mfaEnrolled === false, 'mode off: login gives a session with no MFA step');
   assert((await call('GET', '/auth/me', { token: s13 })).status === 401, 'and the session from before the disable stays dead after enabling');
 
+  console.log('\n--- M13b: a disable says how many organizations it leaves without a working Owner (#454) ---');
+  const orgFor = (id: string, o: Acct) =>
+    createTenantWithOwner(
+      { id, name: `Covered Org ${id}`, systemName: 'Enclave', systemOwner: 'Owner', enabledFrameworks: ['CMMC_L1'], primaryFramework: 'CMMC_L1' },
+      { userId: o.id, email: o.email, name: 'Owner' }
+    );
+  const joinAs = (tenant: string, userId: string, role: 'TENANT_OWNER' | 'ASSESSOR') => upsertTenantMember(tenant, { userId, email: `${userId}@mfa.mil`, name: 'Member', role });
+  const covBodies: string[] = [];
+  const disableCount = async (a: Acct) => {
+    const r = await adminAct(adm, admTok, `/platform/users/${a.id}/disable`);
+    covBodies.push(r.text);
+    return r.status === 200 ? r.body?.organizationsWithoutOwner : `status ${r.status}`;
+  };
+  const [sole, nobody, first, second, both, assessor, ghosted] = await Promise.all(['sole', 'nobody', 'first', 'second', 'both', 'assessor', 'ghosted'].map((n) => mk(`cov-${n}@mfa.mil`)));
+  await orgFor('tenant-cov-sole', sole);
+  assert((await disableCount(sole)) === 1, 'the only Owner of one organization -> organizationsWithoutOwner 1');
+  assert((await disableCount(nobody)) === 0, 'no membership -> 0');
+  await orgFor('tenant-cov-two', first);
+  await joinAs('tenant-cov-two', second.id, 'TENANT_OWNER');
+  assert((await disableCount(first)) === 0, 'a second working Owner exists -> 0');
+  assert((await disableCount(second)) === 1, 'the other Owner is already disabled -> 1');
+  await orgFor('tenant-cov-both-a', both);
+  await orgFor('tenant-cov-both-b', both);
+  assert((await disableCount(both)) === 2, 'the only Owner of two organizations -> 2');
+  await joinAs('tenant-cov-sole', assessor.id, 'ASSESSOR');
+  assert((await disableCount(assessor)) === 0, 'an Assessor only, even of an organization with no working Owner -> 0');
+  await orgFor('tenant-cov-ghost', ghosted);
+  await joinAs('tenant-cov-ghost', 'u_cov_no_account', 'TENANT_OWNER');
+  assert((await disableCount(ghosted)) === 0, 'the other Owner has no local account (counts as working) -> 0');
+  assert(covBodies.length === 7 && covBodies.every((t) => !/tenant-cov|Covered Org/.test(t)), 'no disable response names an organization or holds its id', covBodies.filter((t) => /tenant-cov|Covered Org/.test(t)));
+  const enSole = await adminAct(adm, admTok, `/platform/users/${sole.id}/enable`);
+  assert(enSole.status === 200 && JSON.stringify(Object.keys(enSole.body ?? {})) === '["user"]', 'the enable response is still exactly { user }', enSole.body);
+  // the count cannot be made (an unreadable dormancy setting): the disable still succeeds and says it does not know
+  const unknown = await mk('cov-unknown@mfa.mil');
+  await orgFor('tenant-cov-unknown', unknown);
+  const savedDormantDays = process.env.ACCOUNT_DORMANT_DAYS;
+  const realError = console.error;
+  const covErrors: string[] = [];
+  let unknownCount: unknown;
+  process.env.ACCOUNT_DORMANT_DAYS = 'x';
+  console.error = (...args: unknown[]) => void covErrors.push(util.format(...args));
+  try {
+    unknownCount = await disableCount(unknown);
+  } finally {
+    console.error = realError;
+    if (savedDormantDays === undefined) delete process.env.ACCOUNT_DORMANT_DAYS;
+    else process.env.ACCOUNT_DORMANT_DAYS = savedDormantDays;
+  }
+  assert(unknownCount === null && covErrors.join('\n') === '[PlatformUsers] Owner coverage check failed: LocalAuthConfigError', 'a failed count -> 200 with null and one fixed log line', [unknownCount, covErrors]);
+
   console.log('\n--- M17: a disabled account cannot complete either step ---');
   const a17 = await mk('disable17@mfa.mil');
   await enrol(a17);

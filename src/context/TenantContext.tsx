@@ -21,6 +21,7 @@ import {
   provisionalRoleForTenant,
   planStackProfileUpload,
   isTenantSuspended,
+  isUnfinishedDraft,
   serverTenantToTenant,
   toServerPatch,
   ServerTenantPatch,
@@ -74,7 +75,7 @@ import {
 } from '../types/framework';
 
 /** Every evidence copy of one organization in this browser, older keys without an organization included. Rejects on failure. */
-const clearOrganizationEvidence = async (id: string): Promise<void> => {
+export const clearOrganizationEvidence = async (id: string): Promise<void> => {
   let unread = false; // the listing skips what it cannot read: the removal must then fail, so the next sync retries
   const note = (err: unknown): never => { unread = true; throw err; };
   const copies = await listLocalEvidenceCopies({ keys: () => idbKeys().then(undefined, note), get: k => idbGet(k).then(undefined, note) }, id, new Set());
@@ -227,6 +228,10 @@ export const DEFAULT_BLANK_TENANT: Tenant = {
   enabledFrameworks: ['CMMC_L1'],
 };
 
+/** The draft's id when a configured organization of this browser already holds the placeholder id (#450). */
+const SPARE_DRAFT_ID = `${DEFAULT_BLANK_TENANT.id}-draft`;
+const isFirstRunDraft = (t: Tenant) => (t.id === DEFAULT_BLANK_TENANT.id || t.id === SPARE_DRAFT_ID) && isUnfinishedDraft(t);
+
 export interface TenantSyncState {
   status: 'idle' | 'syncing' | 'synced' | 'error';
   lastSyncedAt: string | null;
@@ -348,6 +353,8 @@ interface TenantContextType {
   migrateLocalTenantToServer: (tenantId: string) => Promise<{ tenantId: string; evidenceFilesMoved: number; evidenceFailed: number; controlsFailed: number; objectivesFailed: number; assetsMoved: number; assetsFailed: number; registryFieldsFailed: number; controlsLowered: number }>;
 
   initializeBlankTenant: (email: string, domain?: string, orgName?: string) => Tenant;
+  /** Platform administrators only (#448, #449): adds an organization whose data only this browser holds, after `record` succeeds. */
+  attachBrowserOrganization: (tenant: Tenant, record: () => Promise<unknown>) => Promise<'attached' | 'duplicate' | 'refused'>;
   completeTenantOnboarding: (tenantId: string, data: {
     organizationName: string;
     cageCode?: string;
@@ -685,10 +692,10 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setMyAccessExpiry(Object.fromEntries(server.filter(s => s.source === 'membership').map(s => [s.id, s.accessExpiresOn ?? null])));
 
         const cachedTenants = liveTenantsRef.current; // as they were before this sync's merge
-        const result = mergeServerTenants(cachedTenants, server, new Date(), { placeholderIds: [DEFAULT_BLANK_TENANT.id] });
+        const result = mergeServerTenants(cachedTenants, server, new Date());
         setLiveTenants(result.tenants);
         setCurrentUser((prev) => ({ ...prev, roles: applyRoleSync(prev.roles ?? {}, result) }));
-        setLiveActiveTenantId((prev) => pickActiveTenantId(prev, result.tenants, result.serverTenantIds, [DEFAULT_BLANK_TENANT.id]));
+        setLiveActiveTenantId((prev) => pickActiveTenantId(prev, result.tenants, result.serverTenantIds, [DEFAULT_BLANK_TENANT.id, SPARE_DRAFT_ID]));
         // A user who already has tenants on the server does not need the first-run wizard
         if (server.length > 0 || expired.length > 0) setIsOnboardingModalOpen(false);
         setTenantSync({ status: 'synced', lastSyncedAt: new Date().toISOString(), error: null, outcome: 'verified' });
@@ -772,7 +779,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const record = parseServerTenants({ tenants: [{ ...created.tenant, role: 'TENANT_OWNER', source: 'membership' }] })[0];
       const built = serverTenantToTenant(record, undefined, new Date().toISOString());
       tenant = built;
-      setLiveTenants((prev) => (prev.some((t) => t.id === createdId) ? prev : [...prev.filter((t) => t.id !== DEFAULT_BLANK_TENANT.id), built]));
+      setLiveTenants((prev) => (prev.some((t) => t.id === createdId) ? prev : [...prev.filter((t) => !isFirstRunDraft(t)), built]));
       setCurrentUser((prev) => ({ ...prev, roles: { ...prev.roles, [createdId]: 'TENANT_OWNER' } }));
     }
 
@@ -1677,8 +1684,10 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // 2. First sign-in with no tenant anywhere: show the setup wizard for a DRAFT. The draft has no generated id of
     //    its own (it reuses the fixed placeholder id) and is never stored as a real tenant: completing the wizard
     //    creates the tenant on the server (see completeTenantOnboarding).
+    const draftId = liveTenants.some(t => t.id === DEFAULT_BLANK_TENANT.id && !isUnfinishedDraft(t)) ? SPARE_DRAFT_ID : DEFAULT_BLANK_TENANT.id;
     const draft: Tenant = {
       ...DEFAULT_BLANK_TENANT,
+      id: draftId,
       name: formattedTitle,
       cageCode: '',
       samStatus: 'NOT_REGISTERED',
@@ -1691,12 +1700,12 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       updatedAt: new Date().toISOString(),
     };
 
-    setLiveTenants(prev => [draft, ...prev.filter(t => t.id !== DEFAULT_BLANK_TENANT.id)]);
-    setLiveActiveTenantId(DEFAULT_BLANK_TENANT.id);
+    setLiveTenants(prev => [draft, ...prev.filter(t => !isFirstRunDraft(t))]);
+    setLiveActiveTenantId(draftId);
     // Local-only role so the wizard is usable; the server assigns the real role when the tenant is created.
     setCurrentUser(prevUser => ({
       ...prevUser,
-      roles: { ...prevUser.roles, [DEFAULT_BLANK_TENANT.id]: 'TENANT_OWNER' },
+      roles: { ...prevUser.roles, [draftId]: 'TENANT_OWNER' },
     }));
 
     setIsOnboardingModalOpen(true);
@@ -1932,6 +1941,41 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [liveTenants, liveActiveTenantId]);
 
+  /**
+   * Adds an organization whose data only this browser holds (#448, #449): platform administrators only, confirmed with the
+   * server now. `record` writes the ledger entry first; when it rejects, nothing is added.
+   */
+  const attachBrowserOrganization = useCallback(async (tenant: Tenant, record: () => Promise<unknown>): Promise<'attached' | 'duplicate' | 'refused'> => {
+    const epoch = teamEpoch.current;
+    const sessionHolds = () => isSuperAdminUser(currentUserRef.current) && tabOwnsStoredSession() && teamEpoch.current === epoch;
+    const conflict = (): 'duplicate' | 'refused' | null => {
+      const others = liveTenantsRef.current.filter(t => !isFirstRunDraft(t));
+      if (others.some(t => t.id === tenant.id)) return 'refused';
+      return deduplicateTenants([...others, tenant]).length !== deduplicateTenants(others).length + 1 ? 'duplicate' : null;
+    };
+    if (!sessionHolds() || (await ApiClient.getPlatformStatus())?.isPlatformAdmin !== true) return 'refused';
+    const before = conflict();
+    if (before) return before;
+    try {
+      await record();
+    } catch {
+      return 'refused';
+    }
+    if (!sessionHolds()) return 'refused';
+    const after = conflict();
+    if (after) return after;
+
+    const active = liveTenantsRef.current.find(t => t.id === currentTenantIdRef.current);
+    setCurrentUser(prev => ({ ...prev, roles: { ...prev.roles, [tenant.id]: 'TENANT_OWNER' } }));
+    setLiveTenants(prev => [...prev.filter(t => !isFirstRunDraft(t)), { ...tenant, serverBacked: false, parkedFor: undefined }]);
+    // As when a sign-in restores a parked organization: it takes the first-run draft's place
+    if (active && isFirstRunDraft(active)) {
+      setLiveActiveTenantId(tenant.id);
+      setIsOnboardingModalOpen(false);
+    }
+    return 'attached';
+  }, []);
+
   const switchUserRole = useCallback((role: TenantRole) => {
     setCurrentUser(prev => ({
       ...prev,
@@ -2033,11 +2077,12 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     // What this account's sign-out parked comes back in place of the first-run draft (#435)
     if (restored.tenants.length > 0) {
-      setLiveTenants(prev => [...restored.tenants, ...prev.filter(t => t.id !== DEFAULT_BLANK_TENANT.id && !restored.tenants.some(r => r.id === t.id))]);
+      setLiveTenants(prev => [...restored.tenants, ...prev.filter(t => !isFirstRunDraft(t) && !restored.tenants.some(r => r.id === t.id))]);
       setIsOnboardingModalOpen(false);
     }
     // The draft is gone then, so nothing may be asked of the server for its id
-    const target = preferredTenantId === DEFAULT_BLANK_TENANT.id ? restored.tenants[0]?.id ?? preferredTenantId : preferredTenantId;
+    const kept = [...restored.tenants, ...liveTenants.filter(t => !isFirstRunDraft(t))].some(t => t.id === preferredTenantId);
+    const target = kept ? preferredTenantId : restored.tenants[0]?.id ?? preferredTenantId;
 
     // Reconcile tenants and roles with the server, then load live data for the active tenant
     if (!options.skipServerSync && (user.idToken || ApiClient.getSessionRef())) {
@@ -2357,6 +2402,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     getTenantMembers,
     initializeBlankTenant,
     completeTenantOnboarding,
+    attachBrowserOrganization,
     updateTenant,
     suspendTenant,
     updateTenantOwner,
@@ -2457,6 +2503,7 @@ export const TenantProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     getTenantMembers,
     initializeBlankTenant,
     completeTenantOnboarding,
+    attachBrowserOrganization,
     updateTenant,
     suspendTenant,
     updateTenantOwner,

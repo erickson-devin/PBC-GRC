@@ -8,9 +8,11 @@ export function useRecordExport(): (kind: DocumentExportKind, format: DocumentEx
   const { currentTenant, activeProgram, currentUser } = useTenant();
   const tenantId = currentTenant.id;
   const programId = activeProgram?.id ?? null;
+  const serverBacked = currentTenant.serverBacked;
 
   return useCallback(
-    (kind: DocumentExportKind, format: DocumentExportFormat) => recordDocumentExport({ tenantId, programId, user: currentUser }, kind, format),
-    [tenantId, programId, currentUser]
+    (kind: DocumentExportKind, format: DocumentExportFormat) =>
+      recordDocumentExport({ tenantId, programId, user: currentUser, serverPrograms: serverBacked && programId ? [programId] : [] }, kind, format),
+    [tenantId, programId, serverBacked, currentUser]
   );
 }

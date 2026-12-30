@@ -4,6 +4,7 @@ import { platformAdminEmails } from './platformAdmin';
 import { accountLogRef } from './loginThrottle';
 import { listStoredPlatformAdminEmails } from '../platformSetup';
 import type { AccountEventInput } from './accountEvents';
+import { countTenantsWithoutWorkingOwner } from '../ownerCoverage';
 
 /**
  * Dormant accounts (NIST SP 800-171 3.5.6, CMMC IA.L2-3.5.6, issue #257): an enabled account whose latest completed sign-in (or creation,
@@ -59,6 +60,7 @@ export async function disableDormantAccounts(opts: { now?: Date; days?: number }
     const cutoff = new Date(now.getTime() - days * DAY_MS);
     const candidates = await listDormantCandidates(cutoff);
     const adminIds = await enabledPlatformAdminIds();
+    const disabledIds: string[] = [];
     for (const user of candidates) {
       try {
         if (adminIds.has(user.id) && adminIds.size <= 1) {
@@ -75,6 +77,7 @@ export async function disableDormantAccounts(opts: { now?: Date; days?: number }
         };
         if (await disableDormantLocalUser(user.id, cutoff, event)) {
           result.disabled += 1;
+          disabledIds.push(user.id);
           adminIds.delete(user.id);
         }
       } catch (err: unknown) {
@@ -83,6 +86,14 @@ export async function disableDormantAccounts(opts: { now?: Date; days?: number }
       }
     }
     if (result.disabled > 0 || result.errors > 0) console.log(`[Dormancy] sweep: disabled ${result.disabled} dormant account(s), ${result.errors} error(s)`);
+    if (disabledIds.length > 0) {
+      try {
+        const uncovered = await countTenantsWithoutWorkingOwner(disabledIds);
+        if (uncovered > 0) console.warn(`[Dormancy] ${uncovered} organization(s) have no Tenant Owner who can sign in`);
+      } catch (err: unknown) {
+        console.error(`[Dormancy] could not check for organizations without a Tenant Owner (code ${sqlState(err)})`);
+      }
+    }
     return result;
   } catch (err: unknown) {
     result.errors += 1;

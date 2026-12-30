@@ -176,6 +176,9 @@ export function serverTenantToTenant(server: ServerTenant, existing: Tenant | un
 /** The server refuses members of this organization (#416). A browser-only tenant has no server access to suspend. */
 export const isTenantSuspended = (t: Pick<Tenant, 'serverBacked' | 'isSuspended'>): boolean => t.serverBacked === true && t.isSuspended === true;
 
+/** A first-run draft nobody has completed. A configured organization is real data, whatever its id (#450). */
+export const isUnfinishedDraft = (t: Pick<Tenant, 'serverBacked' | 'isConfigured'>): boolean => t.serverBacked !== true && t.isConfigured === false;
+
 /**
  * Merges the server's tenant list into the cached one.
  *  - Every server tenant is created/updated and marked `serverBacked`; its role is the SERVER's role.
@@ -184,19 +187,17 @@ export const isTenantSuspended = (t: Pick<Tenant, 'serverBacked' | 'isSuspended'
  *  - Tenants that never came from the server (legacy, created only in this browser) are left alone, EXCEPT unfinished
  *    drafts: once the server lists real tenants, an unconfigured browser-only draft (the first-login placeholder, or a
  *    blank tenant from an older version) is dropped, because it would only be noise next to the user's real tenants.
+ *    A configured one is kept, under the placeholder id too.
  */
 export function mergeServerTenants(
   localTenants: readonly Tenant[],
   serverTenants: readonly ServerTenant[],
-  now: Date = new Date(),
-  options: { placeholderIds?: readonly string[] } = {}
+  now: Date = new Date()
 ): TenantSyncResult {
   const nowIso = now.toISOString();
   const serverIds = new Set(serverTenants.map((s) => s.id));
   const localById = new Map(localTenants.map((t) => [t.id, t]));
 
-  const placeholders = new Set(options.placeholderIds ?? []);
-  const isUnfinishedDraft = (t: Tenant) => !t.serverBacked && (placeholders.has(t.id) || t.isConfigured === false);
   const removedTenantIds = localTenants
     .filter((t) => (t.serverBacked && !serverIds.has(t.id)) || (serverTenants.length > 0 && isUnfinishedDraft(t)))
     .map((t) => t.id);
@@ -229,8 +230,8 @@ export function applyRoleSync(roles: Record<string, TenantRole>, result: Pick<Te
 }
 
 /**
- * Which tenant should be active after a sync: keep the current one if it still exists and is not the empty
- * placeholder; otherwise the first tenant the server lists; otherwise the first remaining tenant.
+ * Which tenant should be active after a sync: keep the current one if it still exists and is not the unfinished draft
+ * under a placeholder id; otherwise the first tenant the server lists; otherwise the first remaining tenant.
  */
 export function pickActiveTenantId(
   currentActiveId: string,
@@ -238,8 +239,8 @@ export function pickActiveTenantId(
   serverTenantIds: readonly string[],
   placeholderIds: readonly string[] = []
 ): string {
-  const stillThere = tenants.some((t) => t.id === currentActiveId);
-  if (stillThere && !placeholderIds.includes(currentActiveId)) return currentActiveId;
+  const current = tenants.find((t) => t.id === currentActiveId);
+  if (current && !(placeholderIds.includes(current.id) && isUnfinishedDraft(current))) return currentActiveId;
   return serverTenantIds.find((id) => tenants.some((t) => t.id === id)) ?? tenants[0]?.id ?? currentActiveId;
 }
 

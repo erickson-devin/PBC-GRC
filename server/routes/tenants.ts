@@ -5,7 +5,6 @@ import {
   MemberProfile,
   MemberProfilePatch,
   MembershipUnavailableError,
-  type MemberCaller,
   PrimaryContactConflictError,
   TenantExistsError,
   createTenantWithOwner,
@@ -28,7 +27,7 @@ import { invalidateMfaRequirement } from '../auth/mfaEnforcement';
 import { getAccountDormantDays } from '../auth/localAuth';
 import { findLocalUserById, getLocalUserAccountSummaries, setLocalUserDisabled, wentDormantAt, type LocalUserAccountSummary } from '../auth/localUsers';
 import { requireAdminStepUp } from './auth';
-import { ensureActiveTenant, ensureOwnerRole, roleNotGrantableBody } from './tenantGuards';
+import { callerOf, ensureActiveTenant, ensureOwnerRole, roleNotGrantableBody } from './tenantGuards';
 import tenantInvitesRouter from './tenantInvites';
 import tenantAssetsRouter from './assets';
 import tenantSoftwareRouter from './software';
@@ -337,9 +336,6 @@ function membershipUnavailable(res: Response, err: unknown): boolean {
   res.status(503).json({ error: 'Membership could not be checked or saved. Reload and try again.', code: 'membership_unavailable' });
   return true;
 }
-
-/** The caller as a member change re-checks them under the member lock. */
-const callerOf = (req: Request): MemberCaller => ({ userId: req.user!.uid, role: req.tenantRole!, fromMembership: req.tenantRoleFromMembership === true });
 
 /** 403 body for a direct add: new members come through an invitation, which the person accepts (#440). */
 const INVITATION_REQUIRED = { error: 'This person is not a member of this organization. Send them an invitation: they join when they accept it.', code: 'invitation_required' } as const;

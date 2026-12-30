@@ -42,13 +42,14 @@ import { recordDocumentExport } from '../../data/audit/documentExport';
 import { ApiClient, ApiError, type AccountEventFilter, type LocalAccount, type PlatformTenantList } from '../../services/apiClient';
 import { PLATFORM_LIST_TEXT, enclaveCounts, enclaveNames, filterOtherEnclaves, otherEnclaves, platformListSummary, type EnclaveStatusFilter } from '../../data/platformTenantsView';
 import { EnclaveStatusBadge, OtherEnclaveRows } from './OtherEnclaveRows';
-import { DORMANCY_TEXT, NEVER_SIGNED_IN, disabledDetail, dormancyPolicyText, formatLastSignIn, restoreSuccessText } from '../../data/dormancyView';
+import { DORMANCY_TEXT, NEVER_SIGNED_IN, accountDisabledText, disabledDetail, dormancyPolicyText, formatLastSignIn, restoreSuccessText } from '../../data/dormancyView';
 import { ErrorNotice } from '../common/ErrorNotice';
 import { RoleBadge } from '../common/RoleBadge';
 import { NewTenantModal } from './NewTenantModal';
 import { AccountEventsPanel } from './AccountEventsPanel';
 import { SystemUseNoticeSection } from './SystemUseNoticeSection';
 import { AnnouncementsSection } from './AnnouncementsSection';
+import { LeftoverOrganizationsPanel } from './LeftoverOrganizationsPanel';
 import { EditEnclaveModal } from './EditEnclaveModal';
 import { EditInvitationModal } from './EditInvitationModal';
 import { FinanceProvisioningLog } from './FinanceProvisioningLog';
@@ -60,7 +61,7 @@ import {
 } from '../../data/storage/offboardingEngine';
 import { readBrowserOverlayFilters } from '../../data/browserOverlays';
 import { CertificateOfDestruction } from '../../types/audit';
-import { buildProgramHandover, type HandoverSelection } from '../../data/storage/offboardingPrograms';
+import { buildProgramHandover, type HandoverResult, type HandoverSelection } from '../../data/storage/offboardingPrograms';
 import { OffboardingProgramDialog, NOT_MEMBER_MESSAGE } from './OffboardingProgramDialog';
 import { errorMessage } from '../../utils/errors';
 import { NOT_RECORDED } from '../../data/reports/documentDefaults';
@@ -236,8 +237,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           await ApiClient.adminResetMfa(user.id, stepUpCode);
           setAccountNotice(`${user.email}: two-step verification was removed and their sessions were signed out.`);
         } else if (kind === 'disable') {
-          await ApiClient.disableUser(user.id, stepUpCode);
-          setAccountNotice(`${user.email} is disabled and cannot sign in. Their sessions were signed out and their two-step verification was removed.`);
+          const { organizationsWithoutOwner } = await ApiClient.disableUser(user.id, stepUpCode);
+          setAccountNotice(accountDisabledText(user.email, organizationsWithoutOwner));
         } else {
           await ApiClient.enableUser(user.id, stepUpCode);
           setAccountNotice(user.disabledReason === 'dormant' ? restoreSuccessText(user.email) : `${user.email} can sign in again. They will need to set up two-step verification again if it is required.`);
@@ -394,10 +395,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     try {
       // The CMMC scope in the SSP comes from the asset inventory. If it cannot be read, the SSP simply states no counts.
       const assets = await getAssetBackend(tenant.id, assetBackendMode({ serverBacked: tenant.serverBacked })).list().catch(() => undefined);
+      let handover: HandoverResult | undefined;
       if (tenant.serverBacked && selection) {
         // A live tenant's notes and evidence live on the server; the browser cache may be empty or stale. Never hand over a package with missing notes.
         try {
-          await buildProgramHandover(tenant, selection, assets, {
+          handover = await buildProgramHandover(tenant, selection, assets, {
             listPrograms: (t, o) => ApiClient.listPrograms(t, o),
             getControls: (t, p) => ApiClient.getControls(t, undefined, p),
             getEvidence: (t, p) => ApiClient.getEvidence(t, p),
@@ -422,9 +424,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       } else {
         await generateEnclaveHandoverPackage(tenant.id, tenant, assets, undefined, undefined, { overlays: readBrowserOverlayFilters(tenant.id) });
       }
-      // #419: recorded by kind and format only, under the exported enclave (which may not be the active one)
+      // #419: recorded by kind and format only, under the exported enclave (which may not be the active one), and in each exported program's server history (#423)
       void recordDocumentExport(
-        { tenantId: tenant.id, programId: selection?.kind === 'program' ? selection.programId : null, user: currentUser },
+        { tenantId: tenant.id, programId: selection?.kind === 'program' ? selection.programId : null, user: currentUser, serverPrograms: handover?.programIds },
         selection?.kind === 'all' ? 'OFFBOARDING_BUNDLE' : 'OFFBOARDING_PACKAGE', 'json');
       setNotificationToast({
         type: 'success',
@@ -1223,6 +1225,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
         {/* Section 2e: Announcements shown in every person's What's new panel (#260) */}
         <AnnouncementsSection />
+
+        {/* Section 2f: Data of organizations nobody can open from this browser (#448, #449) */}
+        <LeftoverOrganizationsPanel />
 
         {/* Section 3: Pending & Recent Onboarding Invitations */}
         <div className="stitch-card p-6 space-y-4">

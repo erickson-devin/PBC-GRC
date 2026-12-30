@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  DORMANCY_TEXT, NEVER_SIGNED_IN, RESTORE_ERROR_TEXT, blockedMemberRows, canRestoreMember, disabledDetail, dormancyPolicyText, formatDateTime, formatLastSignIn,
+  accountDisabledText, DORMANCY_TEXT, NEVER_SIGNED_IN, RESTORE_ERROR_TEXT, blockedMemberRows, canRestoreMember, disabledDetail, dormancyPolicyText, formatDateTime, formatLastSignIn,
   isDormancyBlocked, memberAccountBadge, memberSignInText, parseDisabledReason, parseDormantDays, restoreCodeReady, restoreErrorMessage, restoreRefreshesTeam,
   restoreSuccessText, showLastSignInColumn, teamDormancyPolicyText, type DormancyMember,
 } from '../src/data/dormancyView';
@@ -92,6 +92,13 @@ function main() {
   assert(Object.values(RESTORE_ERROR_TEXT).every((t) => !t.includes('_')), 'D11 no text shows a code');
   assert(RESTORE_ERROR_TEXT.mfa_not_enrolled.includes('two-step verification') && RESTORE_ERROR_TEXT.mfa_not_enrolled.includes('platform administrator'), 'D11 a missing two-step setup names the way out');
   assert(restoreRefreshesTeam({ reason: 'not_dormant' }) && restoreRefreshesTeam({ status: 404 }) && !restoreRefreshesTeam({ reason: 'invalid_code' }) && !restoreRefreshesTeam({ reason: 'joined_after_dormancy', status: 409 }) &&!restoreRefreshesTeam(null), 'D11 the team reloads when the member is gone or already restored');
+
+  console.log('\n--- the notice after a disable (#454) ---');
+  const done = 'a@b.mil is disabled and cannot sign in. Their sessions were signed out and their two-step verification was removed.';
+  assert(accountDisabledText('a@b.mil', 0) === done, 'no organization left without an Owner adds nothing');
+  assert(accountDisabledText('a@b.mil', 1) === `${done} 1 organization now has no Tenant Owner who can sign in. Enable this account again, or ask an MSP Admin of that organization to make another member a Tenant Owner.`, 'one organization', accountDisabledText('a@b.mil', 1));
+  assert(accountDisabledText('a@b.mil', 2) === `${done} 2 organizations now have no Tenant Owner who can sign in. Enable this account again, or ask an MSP Admin of each organization to make another member a Tenant Owner.`, 'two organizations', accountDisabledText('a@b.mil', 2));
+  assert(accountDisabledText('a@b.mil', null) === `${done} The server could not check whether an organization is left without a Tenant Owner who can sign in.`, 'an unknown count says it was not checked', accountDisabledText('a@b.mil', null));
 
   console.log('\n--- D12 team screen source ---');
   const modal = read('src/components/settings/TeamSettingsModal.tsx');

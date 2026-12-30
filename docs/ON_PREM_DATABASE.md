@@ -643,6 +643,8 @@ the sections above as well. What people will notice on screen is in [RELEASE_NOT
   * `programs.ssp_report_options` (issue #363): the report options a program's SSP export starts from, six switches, never CUI.
     Empty means the full plan. Each change is recorded in `program_inventory_events` (action `ssp_report_options_changed`, the
     option keys that are off before and after, never text).
+  * No change for issue #423: `program_inventory_events` also records action `document_exported` (the kind of document and the
+    format, never a file name) when a member exports a document of a program.
   * `program_assignments.due_on` (issue #364): an optional due date. Assignments can now also name the reviewer of a register and
     the owner of a tool (target kinds `register` and `tool`). The history of an assignment adds `detail.due { from, to }` (dates
     only) when the date changes, and deleting a tool removes its owner assignments in every program of the organization.

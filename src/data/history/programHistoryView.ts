@@ -4,6 +4,7 @@ import { PROGRAM_HISTORY_AREAS, PROGRAM_HISTORY_AREA_SCOPE, type ProgramHistoryA
 import type { ControlPoamEvent } from '../../types/controlPoam';
 import type { VmPoamItemEvent, VmPoamStatus } from '../../types/vm';
 import type { VendorDocumentKind } from '../../types/inventory';
+import { DOCUMENT_EXPORT_FORMATS, type DocumentExportKind } from '../../types/documentExport';
 import { formatUtcDateTime } from '../../utils/utcDates';
 import { cmmcDisplayId } from '../cmmcGuide/displayId';
 import { controlPoamEventView } from '../reports/controlPoamForm';
@@ -39,7 +40,7 @@ export const PROGRAM_HISTORY_COPY = {
   errorNotFound: 'This program could not be found. It may have been deleted: choose another program from the program menu in the header.',
   noProgram: 'No program is open, so there is no program history to show. Open or create a program from the program menu in the header.',
   browserOnly: 'Program history is kept on the server, so it needs a server-backed organization. This organization is stored only in this browser.',
-  emptyHelp: 'Saved changes to boundary tools, the data inventory, program documents, evidence hash mismatches and file checks, assignments, the device lifecycle, POA&M entries and the registers appear here.',
+  emptyHelp: 'Saved changes to boundary tools, the data inventory, program documents, evidence hash mismatches and file checks, document exports, assignments, the device lifecycle, POA&M entries and the registers appear here.',
   cols: ['When (UTC)', 'Who', 'Area', 'What', 'Subject'],
   noSubjectProgram: 'Whole program',
   noSubjectOrg: 'Whole organization',
@@ -202,6 +203,22 @@ function assignmentWhat(f: Facts): string {
   return `${duty}${target ? ` of ${target}` : ''}: ${to}${flag(f, 'dueChanged') ? ', due date changed' : ''}`;
 }
 
+export const DOCUMENT_EXPORT_LABEL: Readonly<Record<DocumentExportKind, string>> = {
+  NIST_SP_800_18_SSP: 'NIST SP 800-18 / 171 SSP', POAM: 'Plan of Action & Milestones', SOC_2_SYSTEM_DESCRIPTION: 'SOC 2 Type II System Description',
+  HIPAA_SECURITY_ASSESSMENT: 'HIPAA Security Assessment', HARDWARE_INVENTORY: 'Hardware Inventory', SOFTWARE_INVENTORY: 'Software Inventory',
+  CONTROL_MATRIX_CSV: 'Control matrix', SPRS_SUMMARY: 'SPRS summary', COMPLIANCE_PACKAGE: 'Compliance package', ASSESSMENT_BACKUP: 'Assessment backup', AUDIT_LEDGER: 'Audit ledger',
+  OFFBOARDING_PACKAGE: 'Offboarding package', OFFBOARDING_BUNDLE: 'Offboarding bundle (all programs)', TOOL_REGISTER: 'Tool register', VENDOR_REGISTER: 'Vendor register',
+  DOCUMENT_REGISTER: 'Document register', EXPECTED_DOCUMENTS: 'Expected documents', FAMILY_POLICY: 'Family policy', GENERATED_DRAFT: 'Generated draft',
+  STIG_CHECKLIST: 'STIG checklist', STIG_SCRIPT: 'STIG script',
+};
+
+function documentExportWhat(f: Facts): string {
+  const kind = str(f, 'docKind');
+  const format = str(f, 'format');
+  const known = kind !== null && Object.prototype.hasOwnProperty.call(DOCUMENT_EXPORT_LABEL, kind) && (DOCUMENT_EXPORT_FORMATS as readonly (string | null)[]).includes(format);
+  return known ? `Document exported: ${DOCUMENT_EXPORT_LABEL[kind as DocumentExportKind]} (${format})` : 'Document exported';
+}
+
 function programInventoryWhat(kind: string, f: Facts): string | null {
   switch (kind) {
     case 'tools_changed': {
@@ -230,6 +247,7 @@ function programInventoryWhat(kind: string, f: Facts): string | null {
     case 'ssp_report_options_changed': return 'SSP report options changed';
     case 'evidence_hash_mismatch': return "Evidence upload: the server's SHA-256 differed from the browser's. The server's value is recorded.";
     case 'evidence_file_checked': return FILE_CHECK_WHAT[str(f, 'result') ?? ''] ?? 'Evidence file check: the result was not recorded.';
+    case 'document_exported': return documentExportWhat(f);
     default: return null;
   }
 }

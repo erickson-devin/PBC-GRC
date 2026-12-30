@@ -14,6 +14,7 @@ import {
   planStackProfileUpload,
   isPasswordChangeRequired,
   isTenantSuspended,
+  isUnfinishedDraft,
   pickActiveTenantId,
   provisionalRoleForTenant,
   serverTenantToTenant,
@@ -162,13 +163,38 @@ function pureTests() {
   const placeholder = local({ id: 'tenant-live-default-01', isConfigured: false });
   const legacyBlank = local({ id: 'tenant-old-blank-x1y2', isConfigured: false });
   const legacyDone = local({ id: 'tenant-old-done', isConfigured: true });
-  const withServer = mergeServerTenants([placeholder, legacyBlank, legacyDone], [srv({ id: 'real', role: 'TENANT_OWNER' })], NOW, { placeholderIds: ['tenant-live-default-01'] });
+  const withServer = mergeServerTenants([placeholder, legacyBlank, legacyDone], [srv({ id: 'real', role: 'TENANT_OWNER' })], NOW);
   assert(!withServer.tenants.some((t) => t.id === placeholder.id), 'once the server lists real tenants, the first-run placeholder is dropped');
   assert(!withServer.tenants.some((t) => t.id === legacyBlank.id) && withServer.removedTenantIds.includes(legacyBlank.id), 'so is an unconfigured blank tenant left by an older version');
   assert(withServer.tenants.some((t) => t.id === legacyDone.id), 'but a configured browser-only tenant (real user data) is kept');
   assert(withServer.removedTenantIds.includes(placeholder.id) && applyRoleSync({ [placeholder.id]: 'TENANT_OWNER' }, withServer)[placeholder.id] === undefined, "and the draft's local role is removed with it");
-  const noServer = mergeServerTenants([placeholder], [], NOW, { placeholderIds: ['tenant-live-default-01'] });
+  const noServer = mergeServerTenants([placeholder], [], NOW);
   assert(noServer.tenants.length === 1 && noServer.tenants[0].id === placeholder.id, 'with no server tenants the draft stays: the wizard needs it to create the first tenant');
+
+  console.log('\n--- Only an unfinished draft is a draft (#450) ---');
+  for (const [name, isConfigured] of [['PD1', true], ['PD2', undefined]] as const) {
+    const held = local({ id: 'tenant-live-default-01', isConfigured });
+    const pd = mergeServerTenants([held], [srv({ id: 'real', role: 'TENANT_OWNER' })], NOW);
+    assert(
+      pd.tenants.some((t) => t.id === held.id) && pd.removedTenantIds.length === 0 && applyRoleSync({ [held.id]: 'TENANT_OWNER' }, pd)[held.id] === 'TENANT_OWNER',
+      `${name} an organization under the placeholder id with isConfigured ${isConfigured} is kept, its role too`,
+      pd.removedTenantIds
+    );
+  }
+  assert(!isUnfinishedDraft({ serverBacked: true, isConfigured: false }), 'PD3 a server tenant is never an unfinished draft');
+  assert(pickActiveTenantId('p', [local({ id: 'p' }), local({ id: 'a' })], ['a'], ['p']) === 'p', 'PD4 a configured organization under a placeholder id stays active');
+  const draftCtx = fs.readFileSync(path.join(process.cwd(), 'src/context/TenantContext.tsx'), 'utf8').replace(/\r?\n/g, '\n');
+  const draftBody = (head: string) => {
+    const start = draftCtx.indexOf(head);
+    const end = draftCtx.indexOf('\n  }, [', start);
+    return start >= 0 && end > start ? draftCtx.slice(start, end) : '';
+  };
+  assert(
+    !draftCtx.includes('t.id !== DEFAULT_BLANK_TENANT.id') &&
+      ['const createTenantOnServer = useCallback', 'const initializeBlankTenant = useCallback', 'const syncAuthUser = useCallback'].every((h) => draftBody(h).includes('isFirstRunDraft(')) &&
+      draftBody('const initializeBlankTenant = useCallback').includes('SPARE_DRAFT_ID'),
+    'PD5 the context drops only the unfinished draft, and gives a new one the spare id when the placeholder id is taken'
+  );
 
   console.log('\n--- Licence tier stays browser-owned (the server does not manage it yet) ---');
   const programmed = mergeServerTenants([local({ id: 't', primaryFramework: 'CMMC_L1', enabledFrameworks: ['CMMC_L1'], serverBacked: true })], [srv({ id: 't', primaryFramework: 'CMMC_L2', enabledFrameworks: ['CMMC_L2', 'NIST_800_53_REV5'] })], NOW).tenants[0];
@@ -219,7 +245,7 @@ function pureTests() {
   assert(isTenantSuspended({ isSuspended: true }) === false && isTenantSuspended({ serverBacked: true, isSuspended: true }) === true && isTenantSuspended({ serverBacked: true }) === false, 'SU3 only a server-backed organization can be suspended');
 
   console.log('\n--- pickActiveTenantId ---');
-  const list = [local({ id: 'placeholder' }), local({ id: 'a' }), local({ id: 'b' })];
+  const list = [local({ id: 'placeholder', isConfigured: false }), local({ id: 'a' }), local({ id: 'b' })];
   assert(pickActiveTenantId('b', list, ['a'], ['placeholder']) === 'b', 'keeps the active tenant while it still exists');
   assert(pickActiveTenantId('placeholder', list, ['a', 'b'], ['placeholder']) === 'a', 'leaves the empty placeholder for the first server tenant');
   assert(pickActiveTenantId('gone', list, ['b'], ['placeholder']) === 'b', 'falls back to a server tenant when the active one was removed');

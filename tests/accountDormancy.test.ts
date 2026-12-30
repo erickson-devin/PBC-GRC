@@ -456,6 +456,26 @@ async function run() {
   assert(wentAt(day(95), 0) === 95 * DAY, 'D17f: days 0 -> when it was disabled', wentAt(day(95), 0));
   assert(wentAt(null, 0) === null, 'D17g: never disabled and days 0 -> null');
 
+  // ------------------------------------------------------------------------------------------------ D18
+  console.log('\n--- D18: a sweep that leaves an organization without a working Owner says how many (#454) ---');
+  const sole18 = await mk('soleowner57');
+  accounts.push(sole18);
+  await createTenantWithOwner(
+    { id: 'tenant-dorm-18', name: 'Org 18', systemName: 'Enclave 18', systemOwner: 'Owner', enabledFrameworks: ['CMMC_L1'], primaryFramework: 'CMMC_L1' },
+    { userId: sole18.id, email: sole18.email, name: sole18.name }
+  );
+  age(sole18, 100);
+  const warned: string[] = [];
+  console.warn = (...args: unknown[]) => void warned.push(util.format(...args));
+  let run18;
+  try {
+    run18 = await disableDormantAccounts({ days: 90 });
+  } finally {
+    console.warn = out.warn;
+  }
+  assert(run18.disabled === 1 && JSON.stringify(Object.keys(run18).sort()) === '["disabled","errors","keptLastAdmin","skipped"]', 'D18: the sweep disables the sole Owner and its result keeps the same fields', run18);
+  assert(JSON.stringify(warned) === JSON.stringify(['[Dormancy] 1 organization(s) have no Tenant Owner who can sign in']), 'D18: one warning with the number only (no id, email or name)', warned);
+
   // ------------------------------------------------------------------------------------------------ D14, D15
   console.log('\n--- D14: the log ---');
   const needles = accounts.flatMap((a) => [a.email, a.name]);
