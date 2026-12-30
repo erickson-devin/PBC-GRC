@@ -252,7 +252,7 @@
     "clsx": "^2.1.1",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
-    "file-type": "^22.1.1",
+    "file-type": "^22.4.0",
     "framer-motion": "^13.4.0",
     "idb-keyval": "^6.2.1",
     "jszip": "^3.10.2",
