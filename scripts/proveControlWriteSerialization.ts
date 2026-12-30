@@ -16,6 +16,8 @@
  * (issue #439): a second member change waits on the tenant's advisory lock and cannot remove the last Tenant Owner.
  * Phases 6 and 7 (issue #445): a member change and a profile change read the caller's role again after that wait. Phase 8 (issue #444):
  * an owner account disabled during the wait no longer counts.
+ * Phase 9 (issue #455): an invitation write reads the caller's role again after that wait. Phase 10: accepting an invitation takes the
+ * member lock before the invitation row, so a revocation holding that lock does not deadlock with it.
  * Uses one scratch tenant ("serial_proof_...", plus local_users rows with that prefix) and removes it afterwards. Prints only ids, counts, milliseconds and SQLSTATE
  * codes, never notes text. Exit code 0 = all checks passed.
  */
@@ -33,6 +35,7 @@ const { canChangeMemberRole, canManageRole } = await import('../src/utils/roles'
 const { lockProgramAnswers, ObjectivesNotMetError, writeMetControl, writeObjective, writeObjectivesBulk } = await import('../server/controlObjectives');
 const { cmmcNumberOf, guideObjectives } = await import('../src/data/cmmcGuide/guide');
 const { writeControlAssessment, readControlAssessments, listControlAssessmentEvents, checkExpectedUpdatedAt, notesDigest } = await import('../server/controlAssessments');
+const { createInvitation, listInvitations, redeemInvitation, revokeInvitation, InvitationRefusedError } = await import('../server/invitations');
 const { createProgram, listPrograms } = await import('../server/programs');
 type ControlAssessment = import('../server/controlAssessments').ControlAssessment;
 type PoolClient = import('pg').PoolClient;
@@ -341,8 +344,60 @@ try {
   const lastResult = await bLast;
   check(!lastResult.ok && lastResult.reason === 'last_owner', 'B is refused with last_owner: the other Owner was disabled during the wait');
 
+  // ---- Phase 9: an invitation write reads the caller's role again under the member lock (#455) ----
+  console.log('\nPhase 9: an invitation write waits and then judges the caller on their committed role');
+  const newInvitation = (email: string) => ({ email, role: 'VIEWER' as const, createdBy: 'serial-proof', createdByUserId: null });
+  for (const change of ['demote', 'remove'] as const) {
+    const expected = change === 'demote' ? 'VIEWER' : null;
+    const { invitation: existing } = await createInvitation(TENANT, newInvitation(`${change}-existing@example.invalid`));
+    for (const write of ['create', 'revoke'] as const) {
+      await seatOwners('owner_a', 'owner_b');
+      await holdMemberLock(cA);
+      if (change === 'demote') await demoteA(cA);
+      else await cA.query('DELETE FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [TENANT, 'owner_a']);
+      let writeDone = false;
+      const bInvite: Promise<unknown> = (
+        write === 'create'
+          ? createInvitation(TENANT, newInvitation(`${change}-new@example.invalid`), callerA)
+          : revokeInvitation(TENANT, existing.id, callerA)
+      ).then(
+        () => null,
+        (err: unknown) => err
+      ).finally(() => {
+        writeDone = true;
+      });
+      check(await waitsOnAdvisoryLock(), `B (${write}, caller ${change}d) waits for the member lock`);
+      check(!writeDone, `B (${write}, caller ${change}d) has not decided yet`);
+      await cA.query('COMMIT');
+      const outcome = await bInvite;
+      check(outcome instanceof InvitationRefusedError && outcome.callerRole === expected, `B (${write}) is refused: the caller was ${change}d`);
+      const rows = await listInvitations(TENANT);
+      if (write === 'create') check(!rows.some((i) => i.email === `${change}-new@example.invalid`), `no invitation was created (caller ${change}d)`);
+      else check(rows.find((i) => i.id === existing.id)?.status === 'PENDING', `the invitation is still PENDING (caller ${change}d)`);
+    }
+  }
+
+  // ---- Phase 10: accepting takes the member lock before the invitation row (#455) ----
+  console.log('\nPhase 10: an accept waits for the member lock without holding the invitation row');
+  const invitee = { uid: 'invitee_455', email: 'invitee455@example.invalid', name: 'serial_proof' };
+  const accepted = await createInvitation(TENANT, newInvitation(invitee.email));
+  await holdMemberLock(cA);
+  let redeemDone = false;
+  const bRedeem = redeemInvitation(accepted.token, invitee).finally(() => {
+    redeemDone = true;
+  });
+  bRedeem.catch(() => undefined);
+  check(await waitsOnAdvisoryLock(), 'B waits for the member lock');
+  check(!redeemDone, 'B has not decided yet');
+  // with the invitation row already locked by B this UPDATE would deadlock
+  await cA.query('UPDATE tenant_invitations SET revoked_at = NOW() WHERE tenant_id = $1 AND id = $2', [TENANT, accepted.invitation.id]);
+  await cA.query('COMMIT');
+  const redeemed = await bRedeem;
+  check(!redeemed.ok && redeemed.reason === 'used', 'B is refused: the invitation was revoked while it waited');
+  check(!(await listTenantMembers(TENANT)).some((m) => m.userId === invitee.uid), 'no member was added');
+
   if (failures === 0) {
-    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks, and a member change reads the caller's role and the owner accounts after that wait.`);
+    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks, a member change reads the caller's role and the owner accounts after that wait, an invitation write reads the caller's role after it, and an accept takes the member lock before the invitation row (phases 1 to 10).`);
   }
 } catch (err) {
   const e = err as { name?: string; code?: string };
@@ -362,6 +417,7 @@ try {
     await queryWithProgram(s, 'DELETE FROM control_objectives WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM tenant_users WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM programs WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
+    await queryWithTenant(TENANT, 'DELETE FROM tenant_invitations WHERE tenant_id = $1', [TENANT]).catch(() => undefined);
     await queryWithTenant(TENANT, 'DELETE FROM tenants WHERE id = $1', [TENANT]).catch(() => undefined);
   }
   await pool.query('DELETE FROM local_users WHERE id = ANY($1::text[])', [[`${TENANT}_a`, `${TENANT}_b`]]).catch(() => undefined);

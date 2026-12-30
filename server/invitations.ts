@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type pg from 'pg';
-import { getDbMode, getMemoryTenantName, getMemoryTenantFrameworkPolicy, getTenantRole, lockTenantMembers, pool, upsertTenantMember } from './db';
-import { isTenantRole, maxRole } from '../src/utils/roles';
+import { getDbMode, getMemoryTenantName, getMemoryTenantFrameworkPolicy, getTenantRole, lockTenantMembers, pool, upsertTenantMember, withMemberCaller, type MemberCaller, type MembersRun } from './db';
+import { canManageRole, isTenantRole, maxRole } from '../src/utils/roles';
 import type { TenantRole } from '../src/types/tenant';
 
 /**
@@ -13,6 +13,7 @@ import type { TenantRole } from '../src/types/tenant';
  *  - An invitation is single-use: it is consumed with a conditional UPDATE inside the same transaction that adds the
  *    member, so two simultaneous accepts cannot both succeed, and a failure part-way leaves it unconsumed.
  *  - It is bound to an email address, expires, and can be revoked. Accepting never lowers an existing role.
+ *  - Every write takes the tenant's member lock, then the invitation row, and judges the caller on the role they hold under that lock.
  *  - Redemption works before the user belongs to any tenant through RLS policies keyed on the hash of the presented
  *    token (see DISCOVERY_POLICIES in schema.ts); a request without the token can see none of these rows.
  */
@@ -42,6 +43,18 @@ export class InvitationError extends Error {
     super(message);
     this.name = 'InvitationError';
     this.code = code;
+  }
+}
+
+/** A write refused on the role the caller holds at that moment. `callerRole` null: they are no longer a member of the tenant. */
+export class InvitationRefusedError extends Error {
+  readonly callerRole: TenantRole | null;
+  readonly role: TenantRole;
+  constructor(callerRole: TenantRole | null, role: TenantRole) {
+    super('The caller may not manage an invitation for this role');
+    this.name = 'InvitationRefusedError';
+    this.callerRole = callerRole;
+    this.role = role;
   }
 }
 
@@ -137,40 +150,66 @@ export interface NewInvitation {
 }
 
 /**
- * Creates an invitation and returns it together with the one-time plaintext token. Any earlier PENDING invitation
- * for the same email in this tenant is revoked, so only the newest link works.
+ * Runs one invitation write under the tenant's member lock, so the caller's role and what `fn` reads still hold when it writes. `may`
+ * refuses a role the caller cannot manage; without a `caller` (first-time setup, tests) it allows every role. In memory mode `fn` must
+ * not await between its checks and its write.
  */
-export async function createInvitation(tenantId: string, input: NewInvitation): Promise<{ invitation: InvitationRecord; token: string }> {
+function change<T>(tenantId: string, caller: MemberCaller | undefined, fn: (run: MembersRun, may: (role: TenantRole) => void) => Promise<T>): Promise<T> {
+  return withMemberCaller(
+    tenantId,
+    caller,
+    (callerRole, run) => {
+      if (caller && !callerRole) throw new InvitationRefusedError(null, caller.role);
+      return fn(run, (role) => {
+        if (caller && !canManageRole(callerRole, role)) throw new InvitationRefusedError(callerRole, role);
+      });
+    },
+    (err) => err instanceof InvitationError || err instanceof InvitationRefusedError
+  );
+}
+
+/**
+ * Creates an invitation and returns it together with the one-time plaintext token. Any earlier PENDING invitation
+ * for the same email in this tenant is revoked, so only the newest link works: the `caller` must be able to manage that one too.
+ */
+export async function createInvitation(tenantId: string, input: NewInvitation, caller?: MemberCaller): Promise<{ invitation: InvitationRecord; token: string }> {
   const token = generateInviteToken();
   const tokenHash = hashInviteToken(token);
   const email = normEmail(input.email);
   const expiresAt = new Date(Date.now() + clampDays(input.expiresInDays) * DAY_MS).toISOString();
 
-  if (isMemory()) {
-    const pending = [...memoryInvitations.values()].filter((m) => m.tenantId === tenantId && statusOf(m) === 'PENDING');
-    if (pending.length >= MAX_PENDING_PER_TENANT) throw new InvitationError('limit', 'Too many pending invitations for this tenant');
-    const now = new Date().toISOString();
-    for (const m of pending) if (m.email === email) m.revokedAt = now;
-    const record: MemoryInvitation = {
-      id: `inv_${crypto.randomBytes(8).toString('hex')}`,
-      tenantId, email, role: input.role, createdBy: input.createdBy, createdByUserId: input.createdByUserId,
-      createdAt: now, expiresAt, acceptedAt: null, acceptedByUserId: null, revokedAt: null, tokenHash,
-    };
-    memoryInvitations.set(record.id, record);
-    return { invitation: withStatus(record), token };
-  }
+  const invitation = await change(tenantId, caller, async (run, may) => {
+    may(input.role);
+    if (isMemory()) {
+      const pending = [...memoryInvitations.values()].filter((m) => m.tenantId === tenantId && statusOf(m) === 'PENDING');
+      for (const m of pending) if (m.email === email) may(m.role);
+      if (pending.length >= MAX_PENDING_PER_TENANT) throw new InvitationError('limit', 'Too many pending invitations for this tenant');
+      const now = new Date().toISOString();
+      for (const m of pending) if (m.email === email) m.revokedAt = now;
+      const record: MemoryInvitation = {
+        id: `inv_${crypto.randomBytes(8).toString('hex')}`,
+        tenantId, email, role: input.role, createdBy: input.createdBy, createdByUserId: input.createdByUserId,
+        createdAt: now, expiresAt, acceptedAt: null, acceptedByUserId: null, revokedAt: null, tokenHash,
+      };
+      memoryInvitations.set(record.id, record);
+      return withStatus(record);
+    }
 
-  const invitation = await inTenantTx(tenantId, async (client) => {
-    const pending = await client.query(
+    const replaced = await run(
+      'SELECT role FROM tenant_invitations WHERE tenant_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()',
+      [tenantId, email]
+    );
+    for (const row of replaced.rows) may(row.role as TenantRole);
+    const pending = await run(
       'SELECT count(*)::int AS n FROM tenant_invitations WHERE tenant_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()',
       [tenantId]
     );
     if (pending.rows[0].n >= MAX_PENDING_PER_TENANT) throw new InvitationError('limit', 'Too many pending invitations for this tenant');
-    await client.query(
+    await run(
       'UPDATE tenant_invitations SET revoked_at = NOW() WHERE tenant_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL',
       [tenantId, email]
     );
-    const res = await client.query(
+    const res = await run(
       `INSERT INTO tenant_invitations (tenant_id, token_hash, email, role, created_by, created_by_user_id, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
       [tenantId, tokenHash, email, input.role, input.createdBy, input.createdByUserId, expiresAt]
@@ -193,15 +232,14 @@ export async function listInvitations(tenantId: string): Promise<InvitationRecor
   });
 }
 
-async function getOwned(tenantId: string, id: string): Promise<InvitationRecord | null> {
-  if (isMemory()) {
-    const m = memoryInvitations.get(id);
-    return m && m.tenantId === tenantId ? withStatus(m) : null;
-  }
-  return inTenantTx(tenantId, async (client) => {
-    const res = await client.query('SELECT * FROM tenant_invitations WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
-    return res.rows[0] ? rowToRecord(res.rows[0]) : null;
-  });
+const memoryOwned = (tenantId: string, id: string): InvitationRecord | null => {
+  const m = memoryInvitations.get(id);
+  return m && m.tenantId === tenantId ? withStatus(m) : null;
+};
+
+async function storedOwned(run: MembersRun, tenantId: string, id: string): Promise<InvitationRecord | null> {
+  const res = await run('SELECT * FROM tenant_invitations WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
+  return res.rows[0] ? rowToRecord(res.rows[0]) : null;
 }
 
 /** An invitation that is already accepted or revoked can no longer be changed. */
@@ -210,19 +248,20 @@ function assertMutable(r: InvitationRecord): void {
   if (r.status === 'REVOKED') throw new InvitationError('revoked', 'This invitation has been revoked');
 }
 
-export async function revokeInvitation(tenantId: string, id: string): Promise<InvitationRecord> {
-  const current = await getOwned(tenantId, id);
-  if (!current) throw new InvitationError('not_found', 'Invitation not found');
-  if (current.status === 'ACCEPTED') throw new InvitationError('accepted', 'An accepted invitation cannot be revoked; remove the member instead');
-  if (current.status === 'REVOKED') return current;
+export async function revokeInvitation(tenantId: string, id: string, caller?: MemberCaller): Promise<InvitationRecord> {
+  return change(tenantId, caller, async (run, may) => {
+    const current = isMemory() ? memoryOwned(tenantId, id) : await storedOwned(run, tenantId, id);
+    if (!current) throw new InvitationError('not_found', 'Invitation not found');
+    may(current.role);
+    if (current.status === 'ACCEPTED') throw new InvitationError('accepted', 'An accepted invitation cannot be revoked; remove the member instead');
+    if (current.status === 'REVOKED') return current;
 
-  if (isMemory()) {
-    const m = memoryInvitations.get(id)!;
-    m.revokedAt = new Date().toISOString();
-    return withStatus(m);
-  }
-  return inTenantTx(tenantId, async (client) => {
-    const res = await client.query(
+    if (isMemory()) {
+      const m = memoryInvitations.get(id)!;
+      m.revokedAt = new Date().toISOString();
+      return withStatus(m);
+    }
+    const res = await run(
       'UPDATE tenant_invitations SET revoked_at = NOW() WHERE id = $1 AND tenant_id = $2 AND accepted_at IS NULL RETURNING *',
       [id, tenantId]
     );
@@ -232,23 +271,24 @@ export async function revokeInvitation(tenantId: string, id: string): Promise<In
 }
 
 /** Issues a NEW token (the old one stops working) and restarts the expiry clock. Used by "resend". */
-export async function rotateInvitation(tenantId: string, id: string, expiresInDays?: number): Promise<{ invitation: InvitationRecord; token: string }> {
-  const current = await getOwned(tenantId, id);
-  if (!current) throw new InvitationError('not_found', 'Invitation not found');
-  assertMutable(current);
-
+export async function rotateInvitation(tenantId: string, id: string, expiresInDays?: number, caller?: MemberCaller): Promise<{ invitation: InvitationRecord; token: string }> {
   const token = generateInviteToken();
   const tokenHash = hashInviteToken(token);
   const expiresAt = new Date(Date.now() + clampDays(expiresInDays) * DAY_MS).toISOString();
 
-  if (isMemory()) {
-    const m = memoryInvitations.get(id)!;
-    m.tokenHash = tokenHash;
-    m.expiresAt = expiresAt;
-    return { invitation: withStatus(m), token };
-  }
-  const invitation = await inTenantTx(tenantId, async (client) => {
-    const res = await client.query(
+  const invitation = await change(tenantId, caller, async (run, may) => {
+    const current = isMemory() ? memoryOwned(tenantId, id) : await storedOwned(run, tenantId, id);
+    if (!current) throw new InvitationError('not_found', 'Invitation not found');
+    may(current.role);
+    assertMutable(current);
+
+    if (isMemory()) {
+      const m = memoryInvitations.get(id)!;
+      m.tokenHash = tokenHash;
+      m.expiresAt = expiresAt;
+      return withStatus(m);
+    }
+    const res = await run(
       'UPDATE tenant_invitations SET token_hash = $3, expires_at = $4 WHERE id = $1 AND tenant_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING *',
       [id, tenantId, tokenHash, expiresAt]
     );
@@ -259,20 +299,21 @@ export async function rotateInvitation(tenantId: string, id: string, expiresInDa
 }
 
 /** Pushes the expiry out by `days` from the later of now and the current expiry. The token stays the same. */
-export async function extendInvitation(tenantId: string, id: string, days: number): Promise<InvitationRecord> {
-  const current = await getOwned(tenantId, id);
-  if (!current) throw new InvitationError('not_found', 'Invitation not found');
-  assertMutable(current);
-  const base = Math.max(Date.now(), new Date(current.expiresAt).getTime());
-  const expiresAt = new Date(base + clampDays(days) * DAY_MS).toISOString();
+export async function extendInvitation(tenantId: string, id: string, days: number, caller?: MemberCaller): Promise<InvitationRecord> {
+  return change(tenantId, caller, async (run, may) => {
+    const current = isMemory() ? memoryOwned(tenantId, id) : await storedOwned(run, tenantId, id);
+    if (!current) throw new InvitationError('not_found', 'Invitation not found');
+    may(current.role);
+    assertMutable(current);
+    const base = Math.max(Date.now(), new Date(current.expiresAt).getTime());
+    const expiresAt = new Date(base + clampDays(days) * DAY_MS).toISOString();
 
-  if (isMemory()) {
-    const m = memoryInvitations.get(id)!;
-    m.expiresAt = expiresAt;
-    return withStatus(m);
-  }
-  return inTenantTx(tenantId, async (client) => {
-    const res = await client.query(
+    if (isMemory()) {
+      const m = memoryInvitations.get(id)!;
+      m.expiresAt = expiresAt;
+      return withStatus(m);
+    }
+    const res = await run(
       'UPDATE tenant_invitations SET expires_at = $3 WHERE id = $1 AND tenant_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING *',
       [id, tenantId, expiresAt]
     );
@@ -282,21 +323,23 @@ export async function extendInvitation(tenantId: string, id: string, days: numbe
 }
 
 /** Changes the email or role of an invitation that has not been used yet. */
-export async function updateInvitation(tenantId: string, id: string, patch: { email?: string; role?: TenantRole }): Promise<InvitationRecord> {
-  const current = await getOwned(tenantId, id);
-  if (!current) throw new InvitationError('not_found', 'Invitation not found');
-  assertMutable(current);
-  const email = patch.email ? normEmail(patch.email) : current.email;
-  const role = patch.role ?? current.role;
+export async function updateInvitation(tenantId: string, id: string, patch: { email?: string; role?: TenantRole }, caller?: MemberCaller): Promise<InvitationRecord> {
+  return change(tenantId, caller, async (run, may) => {
+    const current = isMemory() ? memoryOwned(tenantId, id) : await storedOwned(run, tenantId, id);
+    if (current) may(current.role);
+    if (patch.role) may(patch.role);
+    if (!current) throw new InvitationError('not_found', 'Invitation not found');
+    assertMutable(current);
+    const email = patch.email ? normEmail(patch.email) : current.email;
+    const role = patch.role ?? current.role;
 
-  if (isMemory()) {
-    const m = memoryInvitations.get(id)!;
-    m.email = email;
-    m.role = role;
-    return withStatus(m);
-  }
-  return inTenantTx(tenantId, async (client) => {
-    const res = await client.query(
+    if (isMemory()) {
+      const m = memoryInvitations.get(id)!;
+      m.email = email;
+      m.role = role;
+      return withStatus(m);
+    }
+    const res = await run(
       'UPDATE tenant_invitations SET email = $3, role = $4 WHERE id = $1 AND tenant_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING *',
       [id, tenantId, email, role]
     );
@@ -414,6 +457,10 @@ export async function redeemInvitation(token: string, user: { uid: string; email
 
     // From here on act as the tenant: the member row and the consumption are tenant-scoped writes.
     await client.query('SELECT set_config($1, $2, true)', ['app.current_tenant_id', rec.tenantId]);
+    // The member lock first, then the invitation row, everywhere: the invitation writes above take them in that order, so the other order
+    // here would deadlock with them. Member changes are also held off until this commits, so a promotion made meanwhile is never overwritten
+    // by the role read below.
+    await lockTenantMembers(client, rec.tenantId);
     const consumed = await client.query(
       `UPDATE tenant_invitations SET accepted_at = NOW(), accepted_by_user_id = $2
         WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW() RETURNING id`,
@@ -424,8 +471,6 @@ export async function redeemInvitation(token: string, user: { uid: string; email
       return { ok: false, reason: 'used' };
     }
 
-    // member changes are held off until this commits, so a promotion made meanwhile is never overwritten by the role read here
-    await lockTenantMembers(client, rec.tenantId);
     const existing = await client.query('SELECT role FROM tenant_users WHERE tenant_id = $1 AND user_id = $2', [rec.tenantId, user.uid]);
     const previousRole = existing.rows[0] && isTenantRole(existing.rows[0].role) ? (existing.rows[0].role as TenantRole) : null;
     const role = maxRole(previousRole, rec.role);

@@ -1,6 +1,10 @@
 import { Request, Response } from 'express';
+import type { MemberCaller } from '../db';
 import { canRoleWrite, isOwnerLevel, isTenantRole, ROLE_LABELS } from '../../src/utils/roles';
 import type { TenantRole } from '../../src/types/tenant';
+
+/** The caller as a member change or an invitation write re-checks them under the member lock. */
+export const callerOf = (req: Request): MemberCaller => ({ userId: req.user!.uid, role: req.tenantRole!, fromMembership: req.tenantRoleFromMembership === true });
 
 /** The tenant in the URL must be the tenant the caller authenticated against (x-tenant-id / token claims). */
 export function ensureActiveTenant(req: Request, res: Response): boolean {

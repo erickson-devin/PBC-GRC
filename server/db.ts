@@ -898,7 +898,7 @@ const UPSERT_MEMBER = `INSERT INTO tenant_users (user_id, user_email, user_name,
 export const lockTenantMembers = (c: pg.PoolClient, tenantId: string): Promise<pg.QueryResult> =>
   c.query('SELECT pg_advisory_xact_lock(hashtext($1::text), hashtext($2::text))', ['tenant_members', tenantId]);
 
-type MembersRun = (text: string, params: SqlParam[]) => Promise<pg.QueryResult>;
+export type MembersRun = (text: string, params: SqlParam[]) => Promise<pg.QueryResult>;
 const memoryMemberQueues = new Map<string, Promise<unknown>>(); // by tenant id
 
 /** Who asks for a member change. `role` is the request's role; with `fromMembership` it is read again under the member lock. */
@@ -910,9 +910,11 @@ const callerRoleNow = (caller: MemberCaller, stored: unknown): TenantRole | null
 
 /**
  * Runs `fn` as the only member change of the tenant, so what it reads still holds when it writes: one PostgreSQL transaction under the
- * tenant's advisory lock, or a per-tenant queue in memory mode. Any failure is a MembershipUnavailableError, and nothing is committed.
+ * tenant's advisory lock, or a per-tenant queue in memory mode. Any failure is a MembershipUnavailableError, and nothing is committed;
+ * an error `passThrough` accepts (a refusal `fn` throws on purpose) reaches the caller as it is.
  */
-async function membersTransaction<T>(tenantId: string, fn: (run: MembersRun) => Promise<T>): Promise<T> {
+async function membersTransaction<T>(tenantId: string, fn: (run: MembersRun) => Promise<T>, passThrough?: (err: unknown) => boolean): Promise<T> {
+  const failure = (err: unknown) => (err instanceof MembershipUnavailableError || passThrough?.(err) ? err : new MembershipUnavailableError(err));
   if (isMemoryMode()) {
     const step = async (): Promise<T> => {
       if (membershipReadsFail) throw new MembershipUnavailableError();
@@ -921,7 +923,7 @@ async function membersTransaction<T>(tenantId: string, fn: (run: MembersRun) => 
     const next = (memoryMemberQueues.get(tenantId) ?? Promise.resolve()).then(step, step);
     memoryMemberQueues.set(tenantId, next.catch(() => undefined));
     return next.catch((err: unknown) => {
-      throw err instanceof MembershipUnavailableError ? err : new MembershipUnavailableError(err);
+      throw failure(err);
     });
   }
   let client: pg.PoolClient | null = null;
@@ -936,10 +938,31 @@ async function membersTransaction<T>(tenantId: string, fn: (run: MembersRun) => 
     return result;
   } catch (err: unknown) {
     await client?.query('ROLLBACK').catch(() => undefined);
-    throw new MembershipUnavailableError(err);
+    throw failure(err);
   } finally {
     client?.release();
   }
+}
+
+/**
+ * Runs `fn` under the tenant's member lock with the `caller`'s role read again there (null without a `caller`, or when their membership
+ * is gone), for writes outside tenant_users that a member change must not overtake. `run` is in the tenant's context; errors as in
+ * membersTransaction.
+ */
+export function withMemberCaller<T>(
+  tenantId: string,
+  caller: MemberCaller | undefined,
+  fn: (callerRole: TenantRole | null, run: MembersRun) => Promise<T>,
+  passThrough?: (err: unknown) => boolean
+): Promise<T> {
+  return membersTransaction(
+    tenantId,
+    async (run) => {
+      const own = caller?.fromMembership ? await run('SELECT role FROM tenant_users WHERE user_id = $1 AND tenant_id = $2', [caller.userId, tenantId]) : null;
+      return fn(caller ? callerRoleNow(caller, own?.rows[0]?.role) : null, run);
+    },
+    passThrough
+  );
 }
 
 /**

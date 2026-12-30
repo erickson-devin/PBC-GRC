@@ -5,6 +5,7 @@ import { __failMembershipReadsForTests, __setMembershipClockForTests, listTenant
 import { __setLocalUserTimesForTests, createLocalUser, setLocalUserDisabled } from '../server/auth/localUsers';
 import { NOT_A_MEMBER } from '../server/middleware/authMiddleware';
 import { addPlatformAdmin } from '../server/platformSetup';
+import { createInvitation, listInvitations } from '../server/invitations';
 import type { TenantRole } from '../src/types/tenant';
 import { canChangeMemberRole } from '../src/utils/roles';
 import { firstProgram } from './programFixture';
@@ -317,6 +318,51 @@ async function run() {
   const o22 = await call('DELETE', `/tenants/${T_D}/members/u_d3`, jwt({ sub: 'u_platform', email: 'platform@example.mil', roles: { tenant_elsewhere: 'VIEWER' } }), T_D);
   assert(o22.status === 403 && JSON.stringify(o22.body) === JSON.stringify(NOT_A_MEMBER) && (await roleIn('u_d3')) === 'TENANT_OWNER','O22 a platform administrator with no claim and no row cannot remove a member (403)', o22);
 
+  console.log('\n--- Invitation writes judge the caller on the role they hold at the write (#455) ---');
+  const invitesD = `/tenants/${T_D}/invites`;
+  const invited = async () => JSON.stringify(await listInvitations(T_D));
+  const seedInvite = async (email: string, role: TenantRole) => (await createInvitation(T_D, { email, role, createdBy: 'seed', createdByUserId: null })).invitation.id;
+  const target = await seedInvite('pending455@example.mil', 'VIEWER');
+  const invite = (email: string, role: TenantRole, token = first) => () => call('POST', invitesD, token, T_D, { email, role });
+  const writes = [
+    ['POST', invite('new455@example.mil', 'VIEWER')],
+    ['resend', () => call('POST', `${invitesD}/${target}/resend`, first, T_D, {})],
+    ['extend', () => call('POST', `${invitesD}/${target}/extend`, first, T_D, { days: 3 })],
+    ['PATCH', () => call('PATCH', `${invitesD}/${target}`, first, T_D, { email: 'other455@example.mil' })],
+    ['DELETE', () => call('DELETE', `${invitesD}/${target}`, first, T_D)],
+  ] as const;
+  for (const [name, request] of writes) {
+    await seat(...threeOwners);
+    const before = await invited();
+    const r = await midFlight(makeFirst('VIEWER'), request);
+    assert(r.status === 403 && r.body?.code === 'role_not_grantable' && r.body?.role === 'VIEWER' && (await invited()) === before, `O26 ${name} invitation by an Owner demoted to Viewer mid-request -> 403, invitations unchanged`, r);
+  }
+  for (const [name, request] of writes) {
+    await seat(...threeOwners);
+    const before = await invited();
+    const r = await midFlight(() => removeD('u_d1'), request);
+    assert(r.status === 403 && JSON.stringify(r.body) === JSON.stringify(NOT_A_MEMBER) && (await invited()) === before && (await roleIn('u_d1')) === undefined, `O27 ${name} invitation by an Owner removed mid-request -> 403, invitations unchanged`, r);
+  }
+
+  await seat(...threeOwners);
+  const before28 = await invited();
+  const o28 = await midFlight(makeFirst('TENANT_ADMIN'), invite('owner455@example.mil', 'TENANT_OWNER'));
+  assert(o28.status === 403 && o28.body?.code === 'role_not_grantable' && o28.body?.role === 'TENANT_ADMIN' && (await invited()) === before28, 'O28 an Owner lowered to Admin mid-request cannot invite an Owner', o28);
+  await seat(...threeOwners);
+  const o29 = await midFlight(makeFirst('TENANT_ADMIN'), invite('viewer455@example.mil', 'VIEWER'));
+  assert(o29.status === 201, 'O29 an Owner lowered to Admin mid-request can still invite a Viewer -> 201', o29);
+  await seat(...threeOwners);
+  const ownerInvite = await seedInvite('pendingowner455@example.mil', 'TENANT_OWNER');
+  const before30 = await invited();
+  const o30 = await midFlight(makeFirst('TENANT_ADMIN'), invite('pendingowner455@example.mil', 'VIEWER'));
+  const still = (await listInvitations(T_D)).find((i) => i.id === ownerInvite)?.status;
+  assert(o30.status === 403 && o30.body?.role === 'TENANT_ADMIN' && still === 'PENDING' && (await invited()) === before30, 'O30 lowered to Admin mid-request, a Viewer invitation cannot replace a pending Owner invitation', { o30, still });
+
+  const o31 = await invite('msp455@example.mil', 'TENANT_OWNER', mspD)();
+  assert(o31.status === 201 && (await roleIn('u_msp_d')) === undefined, 'O31 an MSP Admin by token claim, with no row, invites an Owner -> 201', o31);
+  const o32 = await seedInvite('nocaller455@example.mil', 'MSP_ADMIN');
+  assert((await listInvitations(T_D)).some((i) => i.id === o32 && i.status === 'PENDING'), 'O32 createInvitation without a caller still creates');
+
   console.log('\n--- A role change keeps the stored email and name (#458) ---');
   await seat(['u_d1', 'TENANT_OWNER'], ['u_d2', 'VIEWER']);
   const stored = async () => (await listTenantMembers(T_D)).find((m) => m.userId === 'u_d2');
@@ -356,6 +402,8 @@ async function run() {
   const accept = readFileSync(new URL('../server/invitations.ts', import.meta.url), 'utf8');
   const iLock = accept.indexOf('lockTenantMembers(client');
   assert(iLock > 0 && iLock < accept.indexOf('SELECT role FROM tenant_users'), 'O7 accepting an invitation takes the member lock before it reads the role');
+  const iConsume = accept.indexOf('SET accepted_at = NOW(), accepted_by_user_id');
+  assert(iLock > 0 && iLock < iConsume, 'O7 and before it consumes the invitation: the member lock first, then the invitation row');
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);
