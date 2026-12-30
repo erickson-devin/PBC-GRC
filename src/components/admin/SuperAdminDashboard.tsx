@@ -49,6 +49,7 @@ import { NewTenantModal } from './NewTenantModal';
 import { AccountEventsPanel } from './AccountEventsPanel';
 import { SystemUseNoticeSection } from './SystemUseNoticeSection';
 import { AnnouncementsSection } from './AnnouncementsSection';
+import { LeftoverOrganizationsPanel } from './LeftoverOrganizationsPanel';
 import { EditEnclaveModal } from './EditEnclaveModal';
 import { EditInvitationModal } from './EditInvitationModal';
 import { FinanceProvisioningLog } from './FinanceProvisioningLog';
@@ -1224,6 +1225,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
         {/* Section 2e: Announcements shown in every person's What's new panel (#260) */}
         <AnnouncementsSection />
+
+        {/* Section 2f: Data of organizations nobody can open from this browser (#448, #449) */}
+        <LeftoverOrganizationsPanel />
 
         {/* Section 3: Pending & Recent Onboarding Invitations */}
         <div className="stitch-card p-6 space-y-4">

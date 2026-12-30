@@ -52,6 +52,7 @@
             "While an organization is suspended its members cannot open its data. They can still sign in and use their other organizations. Nothing is deleted.",
             "When a person is removed or their access ends, the copy of that organization's data in their browser is deleted, normally at their next sign-in.",
             "An organization that exists only in one browser is kept when you sign out, and comes back when the same account signs in on that browser. Before, signing out could lose its notes.",
+            "A platform administrator can recover organization data that was left in a browser and that nobody can open, from the platform console.",
             "Remove from This Browser replaces Sanitize and Destroy. Earlier certificates of destruction for an organization stored on the server did not remove any server data."
           ]
         },
@@ -59,6 +60,7 @@
           "heading": "Exports and audit trail",
           "items": [
             "Each download or print of a generated document is recorded in the audit trail of the browser that made it.",
+            "For a program stored on the server, the export is also added to the history of the program, where every member can see it.",
             "Three columns of the control matrix CSV are renamed or new. Check spreadsheets and scripts that read it."
           ]
         },

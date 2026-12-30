@@ -314,6 +314,8 @@ export const AuditTrailViewer: React.FC = () => {
               <option value="DOCUMENT_EXPORTED">Document Exported</option>
               <option value="SPRS_CALCULATED">SPRS Calculated</option>
               <option value="DATA_RETENTION_APPLIED">Data Retention Applied</option>
+              <option value="BROWSER_ORGANIZATION_ATTACHED">Browser Organization Attached</option>
+              <option value="BROWSER_ORGANIZATION_REMOVED">Browser Organization Removed</option>
             </select>
           </div>
 

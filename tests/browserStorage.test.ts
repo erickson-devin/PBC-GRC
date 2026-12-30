@@ -25,13 +25,19 @@ import {
 } from '../src/services/browserStorageScrub';
 import { StorageService } from '../src/services/storageService';
 import {
+  listParkedOrganizations,
   parkBrowserOnlyOrganizations,
+  parkedOrganization,
   parkedOrganizationsOf,
   reconcileOrganizationCaches,
   removeDroppedOrganizations,
   removeOrganizationCache,
+  removeParkedOrganization,
   withParkedOrganizations,
 } from '../src/services/organizationCache';
+import { findLeftoverOrganizations, leftoverTenant } from '../src/services/leftoverOrganizations';
+import { mergeServerTenants, parseServerTenants } from '../src/data/tenantSync';
+import { getFrameworkControls } from '../src/data/frameworks';
 import { redactLedgerNotesExcerpts, recordAuditEvent, verifyAuditChain, loadLedger, describeNotesForLedger, describeAddressForLedger } from '../src/data/audit/auditLogger';
 import { ingestAccretionDiscoveryPayload } from '../src/data/telemetry/assetRegistry';
 import type { AssessmentState } from '../src/types/cmmc';
@@ -1046,6 +1052,144 @@ async function main() {
       parkedOrganizationsOf(bo11, '').tenants.length === 0,
     'BO11 parking without a user keeps what is already parked, and parks the rest for nobody so that no sign-in receives it', bo11Reg,
   );
+
+  console.log('\n--- A configured organization under the placeholder id is not a draft (#450) ---');
+  const listed = parseServerTenants({ tenants: [{ id: 'real', role: 'TENANT_OWNER' }] });
+  const placeholderRun = async (isConfigured: boolean) => {
+    const store = new MemoryStorage();
+    const held: Tenant = { ...makeTenant(draft.id, false), isConfigured };
+    store.setItem(REG, JSON.stringify([held]));
+    store.setItem(ASSESSMENT_KEY_PREFIX + held.id, JSON.stringify(makeState(held.id, `n ${MARKER}`)));
+    store.setItem(REG, JSON.stringify(withParkedOrganizations(store, mergeServerTenants([held], listed).tenants)));
+    const result = await runBrowserStorageScrub(store, () => undefined);
+    return { held: registry(store).some((t) => t.id === held.id), notes: notesKept(store, held.id), kept: result.keptBrowserOnly };
+  };
+  const bo12 = await placeholderRun(true);
+  assert(bo12.held && bo12.notes && bo12.kept === 1, 'BO12 it stays registered beside a server organization and keeps its notes', bo12);
+  const bo13 = await placeholderRun(false);
+  assert(!bo13.held && !bo13.notes && bo13.kept === 0, 'BO13 an unfinished draft is dropped and its notes are not kept', bo13);
+
+  console.log('\n--- Parked organizations an administrator may take over (#449) ---');
+  const SAVED = '2026-11-30T10:00:00.000Z';
+  const lo1 = signedOut();
+  const lo1Mine = listParkedOrganizations(lo1, 'u1');
+  const lo1Theirs = listParkedOrganizations(lo1, 'u2');
+  const lo1Undated = lo1Mine[0]?.lastSaved;
+  lo1.setItem(ASSESSMENT_KEY_PREFIX + 'brw1', JSON.stringify({ ...makeState('brw1', ''), lastSaved: SAVED }));
+  assert(
+    lo1Mine.length === 1 && lo1Mine[0].id === 'brw1' && lo1Mine[0].parkedFor === 'this_account' && lo1Undated === null &&
+      lo1Theirs[0]?.parkedFor === 'other_account' && listParkedOrganizations(lo1, 'u1')[0].lastSaved === SAVED,
+    'LO1 a parked organization is listed, with whose it is and only a real date', lo1Mine,
+  );
+  const lo2 = signedIn();
+  parkBrowserOnlyOrganizations(lo2, [{ ...brw1, name: 'SECRET-ORG-NAME' }], { id: '', roles: {} });
+  const lo2Out = JSON.stringify(listParkedOrganizations(lo2, 'u1'));
+  assert(lo2Out.includes('"nobody"') && !lo2Out.includes('SECRET-ORG-NAME') && !lo2Out.includes(MARKER), 'LO2 parked for nobody is said so, and no name or note leaves the module', lo2Out);
+  const lo3 = signedOut();
+  assert(
+    JSON.stringify(parkedOrganization(lo3, 'brw1')) === JSON.stringify(brw1) && parkedOrganization(lo3, 'srv1') === null && parkedOrganization(lo3, 'nope') === null,
+    'LO3 the parked entry comes back without parkedFor; anything else is null',
+  );
+  const lo4 = signedOut();
+  lo4.setItem(REG, JSON.stringify(withParkedOrganizations(lo4, [srv1, parkedOrganization(lo4, 'brw1')!])));
+  await runBrowserStorageScrub(lo4, () => undefined);
+  assert(JSON.stringify(registry(lo4)) === JSON.stringify([srv1, brw1]) && notesKept(lo4, 'brw1') && parkedOrganizationsOf(lo4, 'u1').tenants.length === 0, 'LO4 taken over, it is written once and unparked, and keeps its notes', registry(lo4));
+  const lo5 = signedOut();
+  const lo5Removed = removeParkedOrganization(lo5, 'brw1');
+  const lo5b = signedIn();
+  const lo5bBefore = lo5b.getItem(REG);
+  const lo5c = new MemoryStorage();
+  lo5c.setItem(REG, 'garbage');
+  assert(
+    lo5Removed && parkedOrganization(lo5, 'brw1') === null && !removeParkedOrganization(lo5b, 'brw1') && lo5b.getItem(REG) === lo5bBefore && !removeParkedOrganization(lo5c, 'brw1'),
+    'LO5 only a parked entry is removed; an unparked one stays, an unreadable registry never throws',
+  );
+  const leftoverHook = readSrcN('src/hooks/useLeftoverOrganizations.ts');
+  const removeAt = leftoverHook.indexOf('const remove = useCallback');
+  const removeBody = leftoverHook.slice(removeAt, leftoverHook.indexOf('\n  }, [', removeAt));
+  const attachAt = tenantCtxSrc.indexOf('const attachBrowserOrganization = useCallback');
+  const attachBody = tenantCtxSrc.slice(attachAt, tenantCtxSrc.indexOf('\n  }, [', attachAt));
+  assert(
+    !leftoverHook.includes('console.') && removeAt > 0 && removeBody.indexOf('getPlatformStatus(') > 0 && removeBody.indexOf('getPlatformStatus(') < removeBody.indexOf('clearOrganizationEvidence(') &&
+      leftoverHook.includes("'BROWSER_ORGANIZATION_ATTACHED'") && leftoverHook.includes("'BROWSER_ORGANIZATION_REMOVED'") &&
+      attachAt > 0 && ['getPlatformStatus(', 'tabOwnsStoredSession()', 'deduplicateTenants('].every((t) => attachBody.includes(t)),
+    'LO6 both actions ask the server first, record themselves and log nothing',
+  );
+
+  console.log('\n--- Caches no list points at (#448) ---');
+  const NOTHING = new Set<string>();
+  const old9State = (over: Partial<AssessmentState> = {}): AssessmentState => ({ ...makeState('old9', `n ${MARKER}`), ...over });
+  const withOld9 = (state: AssessmentState | string = old9State()): MemoryStorage => {
+    const store = signedIn();
+    store.setItem(ASSESSMENT_KEY_PREFIX + 'old9', typeof state === 'string' ? state : JSON.stringify(state));
+    return store;
+  };
+  const found = (store: MemoryStorage, serverIds: ReadonlySet<string> = NOTHING) => findLeftoverOrganizations(store, serverIds).map((l) => l.id);
+  const lf1 = findLeftoverOrganizations(withOld9(), NOTHING);
+  assert(lf1.length === 1 && lf1[0].id === 'old9' && lf1[0].answeredControls === 1 && !JSON.stringify(lf1).includes(MARKER), 'LF1 only the unregistered cache is found, and no note leaves the module', lf1);
+
+  const lf2With = (key: string, value: unknown) => {
+    const store = withOld9();
+    store.setItem(key, JSON.stringify(value));
+    return found(store);
+  };
+  const lf2 = [
+    lf2With(REG, [srv1, brw1, makeTenant('old9', false)]),
+    lf2With(REG, [srv1, brw1, { ...makeTenant('old9', false), parkedFor: { userId: 'u2' } }]),
+    lf2With('pbc_server_organizations_v1', { u2: ['old9'] }),
+    found(withOld9(), new Set(['old9'])),
+    lf2With('pbc_failed_moves_v1', [{ fromTenantId: 'old9', toTenantId: 'srv1', at: 'x', assetsFailed: 1 }]),
+    lf2With('pbc_failed_control_moves_v1', [{ fromTenantId: 'x', toTenantId: 'old9', at: 'x', controlIds: ['c1'] }]),
+  ];
+  assert(lf2.every((ids) => ids.length === 0), 'LF2 registered, parked, recorded, on the server or in a failed move: not offered', lf2);
+
+  const lf3Program = withOld9();
+  lf3Program.setItem(`${ASSESSMENT_KEY_PREFIX}old9::p1`, JSON.stringify(old9State()));
+  const lf3 = [found(withOld9(old9State({ objectivesMigratedAt: SAVED }))), found(withOld9(old9State({ sspMetadataMigratedAt: SAVED }))), found(lf3Program)];
+  assert(lf3.every((ids) => ids.length === 0), 'LF3 a cache with the marks of a server organization is not offered', lf3);
+
+  const untouched = old9State();
+  for (const c of Object.values(untouched.controls)) c.status = 'NOT_STARTED';
+  assert(
+    found(withOld9(untouched)).length === 0 && found(withOld9({ ...untouched, evidenceIndex: [{ id: 'ev-1' } as any] })).join() === 'old9',
+    'LF4 an untouched cache is not offered; one evidence item is enough',
+  );
+
+  const lf5Registry = withOld9();
+  lf5Registry.setItem(REG, 'garbage');
+  const lf5Record = withOld9();
+  lf5Record.setItem('pbc_server_organizations_v1', 'garbage');
+  assert(found(lf5Registry).length === 0 && found(lf5Record).length === 0 && found(withOld9('not json {')).length === 0, 'LF5 an unreadable registry or record finds nothing; a malformed cache is skipped');
+
+  const l1Ids = new Set(getFrameworkControls('CMMC_L1').map((c) => c.id));
+  const answering = (...ids: string[]): AssessmentState => ({
+    ...untouched,
+    controls: Object.fromEntries(ids.map((id) => [id, { id, status: 'MET' } as any])),
+    evidenceIndex: [{ id: 'ev-1' } as any],
+  });
+  const suggested = (...ids: string[]) => findLeftoverOrganizations(withOld9(answering(...ids)), NOTHING)[0]?.suggestedFramework;
+  // Every Level 1 control is a Level 2 control too, so the Level 2 case answers one that Level 1 lacks
+  const l1Only = getFrameworkControls('CMMC_L1')[0].id;
+  const l2Only = getFrameworkControls('CMMC_L2').find((c) => !l1Ids.has(c.id))!.id;
+  const soc2 = getFrameworkControls('SOC_2_TYPE_II')[0].id;
+  assert(
+    suggested(l1Only) === 'CMMC_L1' && suggested(l2Only) === 'CMMC_L2' && suggested(l1Only, l2Only) === 'CMMC_L2' && suggested(l1Only, soc2) === null && suggested() === null,
+    'LF6 the framework covering the answers is suggested, the smaller CMMC level when both do, none on a tie or with nothing answered',
+  );
+
+  const lf7 = withOld9(old9State({ objectives: { o1: { objectiveId: 'o1', status: 'MET', implementationNarrative: `x ${MARKER}` } as any }, evidenceIndex: [{ id: 'ev-1' } as any] }));
+  await runBrowserStorageScrub(lf7, () => undefined);
+  const lf7State = JSON.parse(lf7.getItem(ASSESSMENT_KEY_PREFIX + 'old9')!) as AssessmentState;
+  assert(
+    found(lf7).join() === 'old9' && Object.values(lf7State.controls).every((c) => !c.implementationNotes) && lf7State.objectives!.o1.implementationNarrative === `x ${MARKER}` && lf7State.evidenceIndex.length === 1,
+    'LF7 after the scrub it is still found: notes gone, narratives and evidence index kept', lf7State,
+  );
+
+  globalStore.clear();
+  globalStore.setItem(REG, JSON.stringify([srv1, leftoverTenant('old9', 'N', 'CMMC_L1', SAVED)]));
+  StorageService.saveAssessment('old9', makeState('old9', `new ${MARKER}`), { keepNotes: true });
+  await runBrowserStorageScrub(globalStore, () => undefined);
+  assert(notesKept(globalStore, 'old9') && found(globalStore).length === 0, 'LF8 once re-attached, a new note is kept and nothing is left over');
 
   console.log('\n================================================================');
   console.log(`📊 TEST RESULTS: ${passed} / ${total} TESTS PASSED (${Math.round((passed / total) * 100)}%)`);

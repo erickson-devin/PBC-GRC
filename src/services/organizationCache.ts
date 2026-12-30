@@ -34,13 +34,14 @@ const KNOWN_KEY = 'pbc_server_organizations_v1'; // { [userId]: organization ids
 
 function organizationCacheKeys(storage: ScrubStorage, id: string): string[] {
   const assessment = ASSESSMENT_KEY_PREFIX + id;
-  const keys = [assessment, LEGACY_ASSESSMENT_KEY_PREFIX + id, LEDGER_KEY_PREFIX + id, FLEET_KEY_PREFIX + id,
+  const keys = [LEGACY_ASSESSMENT_KEY_PREFIX + id, LEDGER_KEY_PREFIX + id, FLEET_KEY_PREFIX + id,
     ENCLAVE_ASSETS_KEY_PREFIX + id, overlayFiltersStorageKey(id), activeProgramStorageKey(id)];
   for (let i = 0; i < storage.length; i++) {
     const k = storage.key(i);
     if (k && (k.startsWith(`${assessment}::`) || k.startsWith(catalogUpdateKeyPrefix(id)))) keys.push(k);
   }
-  return keys;
+  // The assessment cache goes last: after a removal that stopped part way the organization is still found (#448)
+  return [...keys, assessment];
 }
 
 /** Removes every browser-storage key of one organization. False when anything stayed. Never throws, never logs. */
@@ -54,11 +55,13 @@ export function removeOrganizationCache(storage: ScrubStorage, id: string): bool
   }
 }
 
+const isParkedEntry = (t: Tenant): boolean => typeof t?.id === 'string' && t.serverBacked !== true && typeof t.parkedFor?.userId === 'string';
+
 /** The browser-only registry entries parked at a sign-out; empty when the registry cannot be read. */
 function parkedEntries(storage: ScrubStorage): Tenant[] {
   try {
     const list = JSON.parse(storage.getItem(TENANT_REGISTRY_KEYS[0]) ?? '[]') as Tenant[];
-    return list.filter((t) => typeof t?.id === 'string' && t.serverBacked !== true && typeof t.parkedFor?.userId === 'string');
+    return list.filter(isParkedEntry);
   } catch {
     return [];
   }
@@ -104,6 +107,50 @@ export function parkedOrganizationsOf(storage: ScrubStorage, userId: string): { 
   return { tenants, roles };
 }
 
+/** One row of an organization whose data only this browser holds: an id and a date, never a name. */
+export interface LeftoverSummary { id: string; lastSaved: string | null }
+
+/** When the organization's cache was last saved; null when there is no cache or no valid date. Never throws. */
+export function cacheLastSaved(storage: ScrubStorage, id: string): string | null {
+  try {
+    const saved = (JSON.parse(storage.getItem(ASSESSMENT_KEY_PREFIX + id) ?? 'null') as { lastSaved?: unknown } | null)?.lastSaved;
+    return typeof saved === 'string' && !Number.isNaN(Date.parse(saved)) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every parked organization, for any account: no name and no user id leave this module (#449). */
+export function listParkedOrganizations(storage: ScrubStorage, userId: string): (LeftoverSummary & { parkedFor: 'this_account' | 'other_account' | 'nobody' })[] {
+  return parkedEntries(storage).map(({ id, parkedFor }) => ({
+    id,
+    lastSaved: cacheLastSaved(storage, id),
+    parkedFor: !parkedFor?.userId ? 'nobody' : parkedFor.userId === userId ? 'this_account' : 'other_account',
+  }));
+}
+
+/** The parked entry as the organization it was, or null. */
+export function parkedOrganization(storage: ScrubStorage, id: string): Tenant | null {
+  const found = parkedEntries(storage).find((t) => t.id === id);
+  if (!found) return null;
+  const { parkedFor, ...tenant } = found;
+  return tenant;
+}
+
+/** Rewrites the registry without that parked entry. False when it is not parked or the write fails; unparked entries stay. */
+export function removeParkedOrganization(storage: ScrubStorage, id: string): boolean {
+  try {
+    const list = JSON.parse(storage.getItem(TENANT_REGISTRY_KEYS[0]) ?? '[]') as Tenant[];
+    const next = list.filter((t) => !(t?.id === id && isParkedEntry(t)));
+    if (next.length === list.length) return false;
+    if (next.length > 0) storage.setItem(TENANT_REGISTRY_KEYS[0], JSON.stringify(next));
+    else storage.removeItem(TENANT_REGISTRY_KEYS[0]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The per-account record: empty when there is none, null when it cannot be read. */
 function readKnown(storage: ScrubStorage): Record<string, string[]> | null {
   try {
@@ -116,6 +163,12 @@ function readKnown(storage: ScrubStorage): Record<string, string[]> | null {
   } catch {
     return null;
   }
+}
+
+/** Ids recorded as server organizations for any account; null when the record cannot be read. */
+export function recordedServerOrganizationIds(storage: ScrubStorage): Set<string> | null {
+  const known = readKnown(storage);
+  return known ? new Set(Object.values(known).flat()) : null;
 }
 
 function writeKnown(storage: ScrubStorage, known: Record<string, string[]>, userId: string, ids: string[]): void {

@@ -21,7 +21,9 @@ export type AuditActionType =
   | 'ASSESSMENT_RESET'
   | 'TELEMETRY_INGESTED'
   | 'LOCAL_ASSETS_CLAIMED'
-  | 'LOCAL_ASSETS_DISCARDED';
+  | 'LOCAL_ASSETS_DISCARDED'
+  | 'BROWSER_ORGANIZATION_ATTACHED'
+  | 'BROWSER_ORGANIZATION_REMOVED';
 
 export interface AuditLogEntry {
   id: string;
