@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Tenant, TenantInvitation } from '../../types/tenant';
 import { frameworkLabel, frameworkPolicySummary } from '../../data/tenantFrameworkPolicy';
+import { buildInviteUrl } from '../../context/TenantContext';
 
 import { copyText } from '../../utils/clipboard';
 interface FinanceProvisioningLogProps {
@@ -71,9 +72,7 @@ export const FinanceProvisioningLog: React.FC<FinanceProvisioningLogProps> = ({
       const inviteStatus = onboardingInvite?.status || 'ACCEPTED';
       const ownerEmail = onboardingInvite?.email || tenant.systemOwner || '—';
       const inviteToken = onboardingInvite?.token;
-      const inviteUrl = inviteToken
-        ? `${window.location.origin}/#accept-invite?token=${encodeURIComponent(inviteToken)}`
-        : null;
+      const inviteUrl = inviteToken ? buildInviteUrl(inviteToken) : null;
 
       return {
         tenantId: tenant.id,
