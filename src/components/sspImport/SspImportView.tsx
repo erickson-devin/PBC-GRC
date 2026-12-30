@@ -292,6 +292,8 @@ export const SspImportView: React.FC = () => {
       const notes = drafts[item.id];
       const updated = await ApiClient.sspReview(tenantId, detail.job.id, item.id, {
         reviewState: state,
+        expectedReviewState: item.reviewState,
+        expectedReviewedAt: item.reviewedAt,
         ...(state === 'ACCEPTED' || state === 'EDITED' ? { editedNotes: notes ?? item.editedNotes ?? item.suggestedNotes } : {}),
       }, programId);
       setDetail((d) => (d ? { ...d, staged: d.staged.map((s) => (s.id === item.id ? { ...s, ...updated } : s)) } : d));
@@ -303,7 +305,7 @@ export const SspImportView: React.FC = () => {
     } catch (err: unknown) {
       setError(errorMessage(err) || 'Could not save the decision.');
       // Someone else decided or committed it meanwhile: show what it is now
-      if ((err as { status?: unknown } | null)?.status === 409) await loadDetail(detail.job.id);
+      if ((err as { status?: unknown } | null)?.status === 409) await Promise.all([loadJobs(), loadDetail(detail.job.id)]);
     } finally {
       setBusyId(null);
     }
