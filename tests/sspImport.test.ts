@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
 import JSZip from 'jszip';
-import { makeDocx, makeDocxBody, makePdf, wp } from './sspFixtures';
+import { makeDocx, makeDocxBody, makeInflatingPdf, makePdf, wp } from './sspFixtures';
 import { server } from '../server/index';
 import { firstProgram } from './programFixture';
 import { NIST_ANCHOR_PREFIX_RE, chunkDocument, isAnchorLine } from '../server/ssp/chunk';
@@ -17,11 +17,10 @@ import { mapDocumentIsolated } from '../server/ssp/mapDocument';
 import { saveUploadedPolicy } from '../server/ssp/policyVault';
 import { isJobActive, recoverStaleJobs } from '../server/ssp/runner';
 import { commitReviewedSuggestions } from '../server/ssp/commit';
-import { commitStaged, createJob, getJob, getStaged, listStaged, newId, replaceStaged, updateJob, updateStaged } from '../server/ssp/store';
+import { closeJobIfDecided, commitStaged, createJob, getJob, getStaged, listStaged, newId, replaceStaged, updateJob, updateStaged } from '../server/ssp/store';
 import { listControlAssessmentEvents, readControlAssessments } from '../server/controlAssessments';
 import { getFrameworkControls } from '../src/data/frameworks';
 import { createProgram } from '../server/programs';
-import { firstProgram } from './programFixture';
 
 /**
  * SSP import, Phase 1: upload, extraction, chunking, regex control mapping, the staging area, and the review/commit rules.
@@ -296,6 +295,8 @@ async function isolationTests() {
   assert(classifyChildExit(70, null, '') === 'parse_failed', 'the child\'s own "uncaught" exit (70) is an unreadable document');
   assert(classifyChildExit(null, 'SIGABRT', heap) === 'parse_failed', 'running out of memory (signal) is an unreadable document, not a crash');
   assert(classifyChildExit(134, null, heap) === 'parse_failed', 'running out of memory (exit code) is an unreadable document, not a crash');
+  assert(classifyChildExit(null, 'SIGKILL', 'memory_limit\n') === 'too_large', 'a child that stopped itself at its memory ceiling is a document that is too large');
+  assert(classifyChildExit(null, 'SIGKILL', '') === 'crashed', '... and without that marker a killed child is a crash');
 
   const pdf = makePdf([SSP_LINES.slice(0, 5), SSP_LINES.slice(5)]);
   const docx = await makeDocx(SSP_LINES);
@@ -352,6 +353,18 @@ async function isolationTests() {
   assert(prod === expected, 'outside NODE_ENV=test the failure hook is ignored (production)', prod);
   const dev = await withHook('abort', () => extractDocument(pdf, 'pdf').then((r) => JSON.stringify(r), (e) => `rejected:${e.code}`), 'development');
   assert(dev === expected, 'outside NODE_ENV=test the failure hook is ignored (development)', dev);
+
+  console.log('\n--- A document that unpacks to far more than it holds is stopped (#481) ---');
+  const line = 'Access to systems is limited to authorized users.';
+  const small = await extractDocument(await makeInflatingPdf(line, 1), 'pdf');
+  assert(small.text === line, 'a small compressed PDF is read normally', small.text);
+  const bomb = await makeInflatingPdf(line, 512);
+  const started = Date.now();
+  const stoppedAt = await outcome(extractDocument(bomb, 'pdf', { rssLimitMb: 600 }));
+  const ms = Date.now() - started;
+  console.log(`  stopped after ${ms} ms`);
+  assert(bomb.length < 1024 * 1024 && stoppedAt instanceof ExtractionError && stoppedAt.code === 'too_large' && /too large/.test(stoppedAt.message) && ms < 30_000, 'a PDF under 1 MB that inflates to 512 MB is refused as too large', { bytes: bomb.length, code: stoppedAt?.code, ms });
+  assert((await health()) === 200, 'the server is still healthy after the reader was stopped');
 }
 
 // The wide label prefix as it was written before #468 (exponential on a long line that does not match): the reference that
@@ -436,6 +449,9 @@ async function slowDocumentTests() {
   assert(ticks >= 5, 'the event loop stayed responsive while it was being mapped', ticks);
   const killed = await outcome(mapDocumentIsolated(slow, { onSpawn: (c) => c.kill('SIGKILL') }));
   assert(killed instanceof ExtractionError && killed.code === 'crashed' && /could not be mapped/.test(killed.message), 'a mapping process that dies is reported as crashed', killed?.code);
+  // every Node process is over 1 MB, so the watchdog stops the child while the rules are still busy
+  const over = await outcome(mapDocumentIsolated(slow, { rssLimitMb: 1 }));
+  assert(over instanceof ExtractionError && over.code === 'too_large', 'a mapping process over its memory ceiling is stopped and the document refused as too large', over?.code);
 
   console.log('\n--- An interrupted import is not restarted for ever (#468) ---');
   const scope = { tenantId: 'tenant_ssp_recovery', programId: 'prog_ssp_recovery' };
@@ -559,6 +575,15 @@ async function apiTests() {
   assert(edited.body?.staged?.reviewState === 'EDITED' && edited.body.staged.editedNotes === 'EDITED BY REVIEWER', 'accepting with different text makes it an edit');
   assert((await call('PATCH', stagedPath(keep.id), owner, tenant, { reviewState: 'REJECTED' })).body?.staged?.reviewState === 'REJECTED', 'a suggestion can be rejected');
 
+  const mistaken = await call('PATCH', stagedPath(target.id), owner, tenant, { reviewState: 'REJECTED', expectedReviewState: 'PENDING' });
+  assert(mistaken.status === 409 && mistaken.body?.code === 'suggestion_changed', 'a decision made on a state the suggestion has left is refused (409)', mistaken.body);
+  const overwritten = await call('PATCH', stagedPath(target.id), owner, tenant, { reviewState: 'EDITED', editedNotes: 'LATE', expectedReviewState: 'EDITED', expectedReviewedAt: null });
+  const unchanged = ((await call('GET', `${root(tenant)}/${jobId}/staged`, owner, tenant)).body?.staged as Json[]).find((i) => i.id === target.id);
+  assert(overwritten.status === 409 && overwritten.body?.code === 'suggestion_changed' && unchanged?.editedNotes === 'EDITED BY REVIEWER', 'an edit made on an older version is refused and the stored text is kept (409)', overwritten.body);
+  assert((await call('PATCH', stagedPath(target.id), owner, tenant, { reviewState: 'REJECTED', expectedReviewedAt: 'nope' })).status === 400, 'an expectedReviewedAt that is no timestamp: 400');
+  const current = await call('PATCH', stagedPath(target.id), owner, tenant, { reviewState: 'EDITED', editedNotes: 'EDITED BY REVIEWER', expectedReviewState: 'EDITED', expectedReviewedAt: edited.body.staged.reviewedAt });
+  assert(current.status === 200, 'a decision made on the version that is stored is saved', current.body);
+
   console.log('\n--- Conflict detection ---');
   // someone changes the control after it was staged and while it is awaiting commit... first make it differ from the snapshot
   const captured: string[] = [];
@@ -586,6 +611,10 @@ async function apiTests() {
   const state = (await call('GET', `${root(tenant)}/${jobId}/staged`, owner, tenant)).body?.staged as Json[];
   assert(state.find((i) => i.id === other.id)?.reviewState === 'COMMITTED' && state.find((i) => i.id === target.id)?.reviewState === 'CONFLICT', 'states are recorded: COMMITTED and CONFLICT');
   assert((await call('PATCH', stagedPath(other.id), owner, tenant, { reviewState: 'REJECTED' })).status === 409, 'a committed suggestion cannot be changed (409)');
+
+  const stalePick = await call('PATCH', stagedPath(target.id), owner, tenant, { reviewState: 'ACCEPTED', expectedReviewState: 'EDITED' });
+  const stillConflict = ((await call('GET', `${root(tenant)}/${jobId}/staged`, owner, tenant)).body?.staged as Json[]).find((i) => i.id === target.id);
+  assert(stalePick.status === 409 && stalePick.body?.code === 'suggestion_changed' && stillConflict?.reviewState === 'CONFLICT', 'a decision made before the conflict was seen is refused (409)', stalePick.body);
 
   const reopened = await call('PATCH', stagedPath(target.id), owner, tenant, { reviewState: 'EDITED', editedNotes: 'EDITED BY REVIEWER' });
   assert(reopened.body?.staged?.reviewState === 'EDITED', 'a conflicting suggestion can be reviewed again against the control as it is now');
@@ -711,23 +740,33 @@ async function raceTests() {
   const owner = person('u_ssp_raceowner');
   const tenant = (await call('POST', '/tenants', owner, undefined, { name: 'Race SSP Org' })).body?.tenant?.id as string;
   const scope = { tenantId: tenant, programId: (await firstProgram(tenant)).id };
-  /** A job ready for review with one ACCEPTED suggestion for a control no other case writes. */
-  const seed = async (controlId: string) => {
+  /**
+   * A job ready for review with an ACCEPTED suggestion for a control no other case writes and, with `rejectedId`, a REJECTED
+   * one. `item` and `other` are the rows as they are stored.
+   */
+  const seed = async (controlId: string, rejectedId?: string) => {
     const jobId = newId('sspj');
     await createJob({ id: jobId, tenantId: tenant, programId: scope.programId, createdBy: 'race', createdByUserId: null, fileName: 'r.pdf', mimeType: 'application/pdf', fileSize: 1, fileSha256: 'a'.repeat(64), framework: 'CMMC_L1', storedProvider: 'local', storedPath: 'none', analyzer: 'rules' });
-    await replaceStaged(scope, jobId, [{ controlId, framework: 'CMMC_L1', matchKind: 'CMMC_ID_SECTION', origin: 'RULES', sectionHeading: 'h', suggestedNotes: 'OLD', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic', summary: '', gaps: [] }, baseHash: null }]);
+    const draft = (c: string) => ({ controlId: c, framework: 'CMMC_L1' as const, matchKind: 'CMMC_ID_SECTION' as const, origin: 'RULES' as const, sectionHeading: 'h', suggestedNotes: 'OLD', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic' as const, summary: '', gaps: [] }, baseHash: null });
+    await replaceStaged(scope, jobId, [controlId, ...(rejectedId ? [rejectedId] : [])].map(draft));
     const job = (await updateJob(scope, jobId, { status: 'READY_FOR_REVIEW' }))!;
-    const id = (await listStaged(scope, jobId))[0].id;
-    await updateStaged(scope, jobId, id, { reviewState: 'ACCEPTED' });
-    return { job, jobId, id };
+    const rows = await listStaged(scope, jobId);
+    const decide = async (c: string, reviewState: 'ACCEPTED' | 'REJECTED') => {
+      const row = rows.find((s) => s.controlId === c)!;
+      return (await updateStaged(scope, jobId, row.id, { reviewState }, row))!;
+    };
+    const item = await decide(controlId, 'ACCEPTED');
+    const other = rejectedId ? await decide(rejectedId, 'REJECTED') : undefined;
+    return { job, jobId, id: item.id, item, other };
   };
+  type Seeded = Awaited<ReturnType<typeof seed>>;
   const stored = async (jobId: string, id: string) => (await getStaged(scope, jobId, id))!;
-  const commit = (job: Awaited<ReturnType<typeof seed>>['job']) => commitReviewedSuggestions(scope, job, 'race');
+  const commit = (job: Seeded['job']) => commitReviewedSuggestions(scope, job, 'race');
   const events = async (controlId: string) => (await listControlAssessmentEvents(scope, controlId, 10)).filter((e) => e.source === 'ssp-commit');
 
   const r1 = await seed('AC.L1-3.1.1');
   const committing = commit(r1.job);
-  const rejecting = updateStaged(scope, r1.jobId, r1.id, { reviewState: 'REJECTED' }, ['ACCEPTED']);
+  const rejecting = updateStaged(scope, r1.jobId, r1.id, { reviewState: 'REJECTED' }, r1.item);
   const [done1, rejected] = await Promise.all([committing, rejecting]);
   assert(rejected?.reviewState === 'REJECTED' && done1.committed.length === 0 && done1.conflicts.length === 0 && done1.skipped.join() === r1.id, 'a rejection made after the commit listed the item is kept: the item is skipped', done1);
   assert((await stored(r1.jobId, r1.id)).reviewState === 'REJECTED' && !(await readControlAssessments(scope)).has('AC.L1-3.1.1') && (await events('AC.L1-3.1.1')).length === 0, '... and nothing was written for it: no control answer, no history event');
@@ -735,7 +774,7 @@ async function raceTests() {
   const r2 = await seed('AC.L1-3.1.2');
   const seen = await stored(r2.jobId, r2.id);
   await commit(r2.job);
-  const late = await updateStaged(scope, r2.jobId, r2.id, { reviewState: 'REJECTED' }, [seen.reviewState]);
+  const late = await updateStaged(scope, r2.jobId, r2.id, { reviewState: 'REJECTED' }, seen);
   const after = await stored(r2.jobId, r2.id);
   assert(seen.reviewState === 'ACCEPTED' && late === null && after.reviewState === 'COMMITTED' && Boolean(after.committedAt), 'a rejection that arrives after the commit is refused: the item stays COMMITTED', after);
 
@@ -753,14 +792,69 @@ async function raceTests() {
 
   const r5 = await seed('IA.L1-3.5.1');
   const p5 = commit(r5.job);
-  await updateStaged(scope, r5.jobId, r5.id, { reviewState: 'EDITED', editedNotes: 'NEW' }, ['ACCEPTED']);
+  await updateStaged(scope, r5.jobId, r5.id, { reviewState: 'EDITED', editedNotes: 'NEW' }, r5.item);
   const done5 = await p5;
   assert(done5.committed.join() === r5.id && (await readControlAssessments(scope)).get('IA.L1-3.5.1')?.notes === 'NEW', 'an edit made after the commit listed the item is the text that is committed', done5);
 
+  console.log('\n--- Closing an import and reopening a suggestion (#482) ---');
+  const reopen = (r: Seeded) => updateStaged(scope, r.jobId, r.other!.id, { reviewState: 'PENDING', reviewedBy: null, reviewedAt: null }, r.other!);
+  const jobStatus = async (jobId: string) => (await getJob(scope, jobId))!.status;
+  const commitItem = (r: Seeded) => commitStaged(scope, r.jobId, r.id, async () => true);
+
+  const first = await seed('IA.L1-3.5.2', 'MP.L1-3.8.3');
+  await commitItem(first);
+  const [reopened1, closed1] = await Promise.all([reopen(first), closeJobIfDecided(scope, first.jobId)]);
+  assert(reopened1?.reviewState === 'PENDING' && closed1 === false && (await jobStatus(first.jobId)) === 'READY_FOR_REVIEW', 'a suggestion reopened before the close keeps the import open', { reopened1, closed1 });
+
+  const second = await seed('SC.L1-3.13.1', 'SC.L1-3.13.5');
+  await commitItem(second);
+  const [closed2, reopened2] = await Promise.all([closeJobIfDecided(scope, second.jobId), reopen(second)]);
+  assert(closed2 === true && reopened2 === null && (await stored(second.jobId, second.other!.id)).reviewState === 'REJECTED' && (await jobStatus(second.jobId)) === 'COMMITTED', 'a suggestion cannot be reopened after the close', { closed2, reopened2 });
+
+  const broken: unknown[] = [];
+  let reopenedAtZero = false;
+  for (let n = 0; n <= 40; n++) {
+    const r = await seed(`RACE.${n}`, `RACE.x${n}`);
+    const running = commit(r.job);
+    for (let i = 0; i < n; i++) await Promise.resolve();
+    const [, reopened] = await Promise.all([running, reopen(r)]);
+    const state = (await stored(r.jobId, r.other!.id)).reviewState;
+    const status = await jobStatus(r.jobId);
+    const open = reopened !== null && state === 'PENDING' && status === 'READY_FOR_REVIEW';
+    const shut = reopened === null && state === 'REJECTED' && status === 'COMMITTED';
+    if (!open && !shut) broken.push({ n, saved: reopened !== null, state, status });
+    if (n === 0) reopenedAtZero = open;
+  }
+  assert(broken.length === 0 && reopenedAtZero, 'wherever a reopen lands in a running commit, the import never closes over an undecided suggestion', broken);
+
+  const late2 = await seed('SI.L1-3.14.1', 'SI.L1-3.14.2');
+  await commit(late2.job);
+  const afterCommit = await reopen(late2);
+  assert(afterCommit === null && (await jobStatus(late2.jobId)) === 'COMMITTED' && (await stored(late2.jobId, late2.other!.id)).reviewState === 'REJECTED', 'a suggestion cannot be reopened after the commit that closed the import', afterCommit);
+
+  // the accepted item is committed first, so the other one is the only thing that can hold the import open
+  for (const [undecided, controlId, otherId] of [['PENDING', 'PE.L1-3.10.1', 'PE.L1-3.10.3'], ['ACCEPTED', 'PE.L1-3.10.4', 'PE.L1-3.10.5'], ['EDITED', 'SI.L1-3.14.4', 'SI.L1-3.14.5'], ['CONFLICT', 'AC.L1-3.1.1', 'AC.L1-3.1.2']] as const) {
+    const r = await seed(controlId, otherId);
+    await commitItem(r);
+    await updateStaged(scope, r.jobId, r.other!.id, { reviewState: undecided === 'CONFLICT' ? 'ACCEPTED' : undecided }, r.other!);
+    if (undecided === 'CONFLICT') await commitStaged(scope, r.jobId, r.other!.id, async () => false);
+    const state = (await stored(r.jobId, r.other!.id)).reviewState;
+    const closed = await closeJobIfDecided(scope, r.jobId);
+    assert(state === undecided && closed === false && (await jobStatus(r.jobId)) === 'READY_FOR_REVIEW', `an import with a suggestion that is ${undecided} stays open`, { state, closed });
+  }
+
+  const e = await seed('AC.L1-3.1.20');
+  const save = (notes: string, at: string, from: typeof e.item) => updateStaged(scope, e.jobId, e.id, { reviewState: 'EDITED', editedNotes: notes, reviewedAt: at }, from);
+  const a = (await save('A', '2026-01-01T00:00:00.000Z', e.item))!;
+  await save('B', '2026-01-01T00:00:01.000Z', a);
+  const c = await save('C', '2026-01-01T00:00:02.000Z', a);
+  assert(c === null && (await stored(e.jobId, e.id)).editedNotes === 'B', 'a second edit made on the same loaded version is refused: the first is kept', c);
+
   const source = (file: string) => fs.readFileSync(path.join(process.cwd(), file), 'utf8').replace(/\r\n/g, '\n');
   const route = source('server/routes/sspImports.ts');
-  assert(route.includes('[item.reviewState]') && route.includes("code: 'suggestion_changed'"), 'the review route saves only over the state it read, and answers suggestion_changed');
-  assert(source('src/components/sspImport/SspImportView.tsx').includes('status === 409) await loadDetail('), 'the review screen reloads the import on a 409');
+  assert(route.includes('reviewedAt: loadedStamp.value === undefined ? item.reviewedAt : loadedStamp.value') && route.includes("code: 'suggestion_changed'") && route.includes("(await getJob(scope, job.id))?.status !== 'READY_FOR_REVIEW'"), 'the review route saves only over the version that was loaded, and answers suggestion_changed or closed');
+  const view = source('src/components/sspImport/SspImportView.tsx');
+  assert(view.includes('status === 409) await Promise.all([loadJobs(), loadDetail(') && view.includes('expectedReviewState: item.reviewState') && view.includes('expectedReviewedAt: item.reviewedAt'), 'the review screen sends the version it loaded and reloads the import on a 409');
 }
 
 async function run() {

@@ -1,9 +1,12 @@
 /**
  * Runs in a forked child process (see extract.ts): parses an untrusted PDF or DOCX. Isolated so that a malicious or huge
- * file, or a native crash in the parser, can only take down this process (it has a memory cap and a timeout), never the
+ * file, or a native crash in the parser, can only take down this process (it has memory caps and a timeout), never the
  * API server. It receives one message, answers with one message and never writes document bytes or text to stdout/stderr.
  */
 import { extractWith, type CoreInput } from './extractCore';
+import { startMemoryWatchdog } from './memoryWatchdog';
+
+startMemoryWatchdog(Number(process.argv[2]));
 
 type ChildInput = Omit<CoreInput, 'data'> & { data: Uint8Array; testMode?: string };
 

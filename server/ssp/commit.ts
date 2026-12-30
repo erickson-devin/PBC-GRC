@@ -2,7 +2,7 @@ import { writeControlAssessment } from '../controlAssessments';
 import type { ProgramScope } from '../db';
 import { VM_SNAPSHOT_CONTROLS, composeCommittedNotes } from '../vm/snapshot';
 import { hashLiveControl } from './runner';
-import { commitStaged, listStaged, updateJob } from './store';
+import { closeJobIfDecided, commitStaged, listStaged } from './store';
 import type { SspImportJob } from './types';
 
 /**
@@ -65,9 +65,8 @@ export async function commitReviewedSuggestions(
     else result.skipped.push(listed.id);
   }
 
-  // The job is done once nothing is waiting for a decision any more
-  const remaining = (await listStaged(scope, job.id)).filter((s) => ['PENDING', 'ACCEPTED', 'EDITED', 'CONFLICT'].includes(s.reviewState));
-  if (result.committed.length > 0 && remaining.length === 0) await updateJob(scope, job.id, { status: 'COMMITTED' });
+  // The job is done once nothing is waiting for a decision any more (decided under the job's lock)
+  if (result.committed.length > 0) await closeJobIfDecided(scope, job.id);
 
   console.log(`[SSP Import] ${job.id}: committed ${result.committed.length} control(s), ${result.conflicts.length} conflict(s), ${result.skipped.length} skipped`);
   return result;

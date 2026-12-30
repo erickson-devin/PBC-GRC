@@ -153,7 +153,7 @@ router.post('/:inviteId/extend', async (req: Request, res: Response): Promise<vo
   }
 });
 
-/** PATCH .../invites/:inviteId  { email?, role? }: edits an invitation that has not been used. A new email also returns a new `token`. */
+/** PATCH .../invites/:inviteId  { email?, role? }: edits an invitation that has not been used. A new email also returns a new `token` and revokes any other unused invitation for that address. */
 router.patch('/:inviteId', async (req: Request, res: Response): Promise<void> => {
   if (!ensureActiveTenant(req, res)) return;
   const { email, role } = req.body ?? {};

@@ -95,7 +95,7 @@ assert(ai('not a url').length === 0, 'W8: an invalid URL is not this check\'s bu
 console.log('\n--- server/index.ts wiring ---');
 const index = fs.readFileSync(path.join(process.cwd(), 'server/index.ts'), 'utf8').replace(/\r\n/g, '\n');
 const mw = index.indexOf('app.use(createRequireTls());');
-assert(mw > index.indexOf("res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);") && mw < index.indexOf('const jsonParser') && mw > 0, 'T14: REQUIRE_TLS runs after the security headers and before the body parsers');
+assert(mw > index.indexOf("res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);") && mw < index.indexOf('express.json(') && mw > 0, 'T14: REQUIRE_TLS runs after the security headers and before the body parsers');
 assert(index.includes('assertRequireTlsConfig();') && index.includes('transportWarnings(process.env, BIND_ADDRESS)') && index.includes('ollamaTransportWarnings()'), 'T14: startup validates the config and logs both warnings');
 
 console.log('\n================================================================');

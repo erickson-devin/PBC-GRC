@@ -84,10 +84,9 @@ app.use((_req, res, next) => {
 app.use(createRequireTls());
 // Reachable without a session: a small body is enough, and it is refused before anything large is buffered (#474). Express matches these
 // prefixes like the routes themselves (any case, optional trailing slash). The largest legitimate body is the setup wizard's.
+// Every other body is read only after authentication, by middleware/authMiddleware.ts (#478), and by the ingest route itself, which hashes
+// the exact request bytes.
 app.use(['/api/v1/auth', '/api/v1/setup', '/api/v1/invites'], express.json({ limit: '100kb' }));
-// The ingest route hashes the exact request bytes, so it reads its own raw body
-const jsonParser = express.json({ limit: '15mb' });
-app.use((req, res, next) => (req.path.replace(/\/+$/, '').toLowerCase() === '/api/v1/vm/ingest' ? next() : jsonParser(req, res, next)));
 
 // Mount API v1 Routes
 app.use('/api/v1', apiRouter);

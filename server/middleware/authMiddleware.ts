@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import { getActiveTenantMembership, getTenantRole, getTenantSuspendedAt, MembershipUnavailableError } from '../db';
 import { isPlatformAdminUser } from '../auth/platformAdmin';
 import { isTenantRole } from '../../src/utils/roles';
@@ -423,18 +423,25 @@ async function handle(req: Request, res: Response, next: NextFunction, requireTe
   }
 }
 
+/** JSON bodies of signed-in requests. Read only once the caller is accepted, so nobody else can make the server buffer or parse one (#478). */
+const sessionJson = express.json({ limit: '15mb' });
+
+/** `next` for an accepted request. The /auth, /setup and /invites bodies were already read by the small parser in server/index.ts. */
+const thenReadBody = (req: Request, res: Response, next: NextFunction): NextFunction =>
+  () => (req.body !== undefined ? next() : sessionJson(req, res, next));
+
 /**
  * Validates the session (a locally signed JWT) from the Authorization Bearer header, or, when there is no Authorization header,
  * from the HttpOnly session cookie (which also needs the X-PBC-Session marker, equal to the cookie session's sid, and a same-origin Sec-Fetch-Site), and
- * attaches the verified req.user, plus req.tenantId / req.tenantRole after checking tenant membership.
+ * attaches the verified req.user, plus req.tenantId / req.tenantRole after checking tenant membership, then reads the JSON body.
  */
 export function authMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-  return handle(req, res, next, true);
+  return handle(req, res, thenReadBody(req, res, next), true);
 }
 
-/** Authenticates the caller but does not require or resolve a tenant. */
+/** Authenticates the caller but does not require or resolve a tenant, then reads the JSON body. */
 export function authOnlyMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-  return handle(req, res, next, false);
+  return handle(req, res, thenReadBody(req, res, next), false);
 }
 
 function decodeMockToken(token: string): TokenIdentity {

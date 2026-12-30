@@ -21,6 +21,8 @@
  * that waited is refused when the token or address changed meanwhile, and joins with the role the invitation now holds.
  * Phases 12 to 14 (issue #475): a rejection that arrives while an SSP commit holds the suggestion is refused; a commit waits for an
  * uncommitted rejection and skips the suggestion; accepting a responsibility suggestion waits for an uncommitted rejection and writes nothing.
+ * Phase 15 (issue #482): closing an SSP import waits for an uncommitted reopen and then leaves it open; a reopen waits for an
+ * uncommitted close and is then refused.
  * Uses one scratch tenant ("serial_proof_...", plus local_users rows with that prefix) and removes it afterwards. Prints only ids, counts, milliseconds and SQLSTATE
  * codes, never notes text. Exit code 0 = all checks passed.
  */
@@ -41,7 +43,7 @@ const { writeControlAssessment, readControlAssessments, listControlAssessmentEve
 const { createInvitation, generateInviteToken, hashInviteToken, listInvitations, redeemInvitation, revokeInvitation, InvitationRefusedError } = await import('../server/invitations');
 const { createProgram, listPrograms } = await import('../server/programs');
 const { commitReviewedSuggestions } = await import('../server/ssp/commit');
-const { commitStaged, createJob, listStaged, newId, replaceStaged, updateJob, updateStaged } = await import('../server/ssp/store');
+const { commitStaged, createJob, getJob, listStaged, newId, replaceStaged, updateJob, updateStaged } = await import('../server/ssp/store');
 const { createImport, getSuggestion } = await import('../server/responsibilityImport/store');
 const { acceptSuggestion } = await import('../server/responsibilityImport/accept');
 type ControlAssessment = import('../server/controlAssessments').ControlAssessment;
@@ -60,6 +62,10 @@ const CONTROL_MET_SECOND = 'AC.L1-3.1.2';
 const CONTROL_MET_FIRST = 'AC.L1-3.1.20';
 const CONTROL_SSP_HELD = 'AC.L1-3.1.22';
 const CONTROL_SSP_REJECTED = 'IA.L1-3.5.1';
+const CONTROL_CLOSE_ITEM = 'IA.L1-3.5.2';
+const CONTROL_CLOSE_OTHER = 'MP.L1-3.8.3';
+const CONTROL_CLOSED_ITEM = 'SC.L1-3.13.1';
+const CONTROL_CLOSED_OTHER = 'SC.L1-3.13.5';
 const who = (name: string) => ({ source: 'human' as const, actor: `serial-proof-${name}`, userId: null });
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const digest = (s: string) => notesDigest(s).sha256;
@@ -443,17 +449,26 @@ try {
 
   // ---- Phase 12: a decision waits for the commit that holds the suggestion, and is then refused (#475) ----
   console.log('\nPhase 12: a rejection waits for an SSP commit that holds the suggestion');
-  /** A job ready for review with one ACCEPTED suggestion for a control this script never writes elsewhere. */
-  const seedStaged = async (controlId: string) => {
+  /**
+   * A job ready for review with an ACCEPTED suggestion for a control this script never writes elsewhere and, with `rejectedId`,
+   * a REJECTED one. `item` and `other` are the rows as they are stored.
+   */
+  const seedStaged = async (controlId: string, rejectedId?: string) => {
     const jobId = newId('sspj');
     await createJob({ id: jobId, tenantId: TENANT, programId: s.programId, createdBy: 'serial-proof', createdByUserId: null, fileName: 'proof.pdf', mimeType: 'application/pdf', fileSize: 1, fileSha256: '0'.repeat(64), framework: 'CMMC_L1', storedProvider: 'local', storedPath: 'none', analyzer: 'rules' });
-    await replaceStaged(s, jobId, [{ controlId, framework: 'CMMC_L1', matchKind: 'CMMC_ID_SECTION', origin: 'RULES', sectionHeading: '', suggestedNotes: 'serial-proof', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic', summary: '', gaps: [] }, baseHash: null }]);
+    const draft = (c: string) => ({ controlId: c, framework: 'CMMC_L1' as const, matchKind: 'CMMC_ID_SECTION' as const, origin: 'RULES' as const, sectionHeading: '', suggestedNotes: 'serial-proof', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic' as const, summary: '', gaps: [] }, baseHash: null });
+    await replaceStaged(s, jobId, [controlId, ...(rejectedId ? [rejectedId] : [])].map(draft));
     const job = (await updateJob(s, jobId, { status: 'READY_FOR_REVIEW' }))!;
-    const id = (await listStaged(s, jobId))[0].id;
-    await updateStaged(s, jobId, id, { reviewState: 'ACCEPTED' });
-    return { job, jobId, id };
+    const rows = await listStaged(s, jobId);
+    const decide = async (c: string, reviewState: 'ACCEPTED' | 'REJECTED') => {
+      const row = rows.find((r) => r.controlId === c)!;
+      return (await updateStaged(s, jobId, row.id, { reviewState }, row))!;
+    };
+    const item = await decide(controlId, 'ACCEPTED');
+    const other = rejectedId ? await decide(rejectedId, 'REJECTED') : undefined;
+    return { job, jobId, id: item.id, item, other };
   };
-  const stagedState = async (jobId: string) => (await listStaged(s, jobId))[0]?.reviewState;
+  const stagedState = async (jobId: string, id?: string) => (await listStaged(s, jobId)).find((r) => !id || r.id === id)?.reviewState;
   const held = await seedStaged(CONTROL_SSP_HELD);
   let release: () => void = () => undefined;
   let entered: () => void = () => undefined;
@@ -467,7 +482,7 @@ try {
   bCommit.catch(() => undefined);
   await Promise.race([inside, bCommit]); // the commit holds the row from here
   let rejectDone = false;
-  const bReject = updateStaged(s, held.jobId, held.id, { reviewState: 'REJECTED' }, ['ACCEPTED']).finally(() => {
+  const bReject = updateStaged(s, held.jobId, held.id, { reviewState: 'REJECTED' }, held.item).finally(() => {
     rejectDone = true;
   });
   bReject.catch(() => undefined);
@@ -522,8 +537,45 @@ try {
   check((await listObjectiveEvents(s, objectiveId, 10)).length === 0, 'no objective history event was written');
   check((await getSuggestion(s, staging.import.id, suggestion.id))?.reviewState === 'REJECTED', 'the suggestion stays REJECTED');
 
+  // ---- Phase 15: closing an import and reopening a suggestion serialize on the job's row (#482) ----
+  console.log('\nPhase 15a: the close waits for an uncommitted reopen and leaves the import open');
+  const r = await seedStaged(CONTROL_CLOSE_ITEM, CONTROL_CLOSE_OTHER);
+  await beginScoped(cA);
+  await cA.query('SELECT id FROM ssp_import_jobs WHERE tenant_id = $1 AND id = $2 FOR SHARE', [TENANT, r.jobId]);
+  await cA.query("UPDATE staged_controls SET review_state = 'PENDING', reviewed_by = NULL, reviewed_at = NULL WHERE tenant_id = $1 AND id = $2", [TENANT, r.other!.id]);
+  let closingDone = false;
+  const bClosing = commitReviewedSuggestions(s, r.job, 'serial-proof').finally(() => {
+    closingDone = true;
+  });
+  bClosing.catch(() => undefined);
+  check(await waitsOnAnyLock(), 'the close waits for the job row');
+  check(!closingDone, 'the commit has not finished yet');
+  await cA.query('COMMIT');
+  const closing = await bClosing;
+  check(closing.committed.join() === r.id, 'the accepted suggestion is committed');
+  check((await getJob(s, r.jobId))?.status === 'READY_FOR_REVIEW', 'the import stays open for review');
+  check((await stagedState(r.jobId, r.other!.id)) === 'PENDING', 'the reopened suggestion is PENDING');
+
+  console.log('\nPhase 15b: a reopen waits for an uncommitted close and is then refused');
+  const q = await seedStaged(CONTROL_CLOSED_ITEM, CONTROL_CLOSED_OTHER);
+  await commitStaged(s, q.jobId, q.id, async () => true);
+  await beginScoped(cA);
+  await cA.query('SELECT id FROM ssp_import_jobs WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [TENANT, q.jobId]);
+  await cA.query("UPDATE ssp_import_jobs SET status = 'COMMITTED' WHERE tenant_id = $1 AND id = $2", [TENANT, q.jobId]);
+  let reopenDone = false;
+  const bReopen = updateStaged(s, q.jobId, q.other!.id, { reviewState: 'PENDING', reviewedBy: null, reviewedAt: null }, q.other!).finally(() => {
+    reopenDone = true;
+  });
+  bReopen.catch(() => undefined);
+  check(await waitsOnAnyLock(), 'the reopen waits for the job row');
+  check(!reopenDone, 'the reopen has not been answered yet');
+  await cA.query('COMMIT');
+  check((await bReopen) === null, 'the reopen is refused');
+  check((await stagedState(q.jobId, q.other!.id)) === 'REJECTED', 'the suggestion stays REJECTED');
+  check((await getJob(s, q.jobId))?.status === 'COMMITTED', 'the import is closed');
+
   if (failures === 0) {
-    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks, a member change reads the caller's role and the owner accounts after that wait, an invitation write reads the caller's role after it, and an accept takes the member lock before the invitation row; an SSP commit, a review decision and a responsibility accept serialize on the suggestion's row (phases 1 to 14).`);
+    console.log(`\nVerdict: control writes serialize on FOR UPDATE (B waited ${tBDone - tCommitA} ms for A's commit); a stale expectedUpdatedAt is refused under concurrency; Met decisions and member changes serialize on their advisory locks, a member change reads the caller's role and the owner accounts after that wait, an invitation write reads the caller's role after it, and an accept takes the member lock before the invitation row; an SSP commit, a review decision and a responsibility accept serialize on the suggestion's row (phases 1 to 14); closing an SSP import and reopening a suggestion serialize on the job's row (15 phases in all).`);
   }
 } catch (err) {
   const e = err as { name?: string; code?: string };

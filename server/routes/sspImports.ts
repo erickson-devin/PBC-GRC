@@ -6,6 +6,7 @@ import { getTenantFrameworkPolicy, type ProgramScope } from '../db';
 import { ensureFrameworkEnabled } from '../middleware/frameworkGuard';
 import { ensureActiveTenant } from './tenantGuards';
 import { commitReviewedSuggestions } from '../ssp/commit';
+import { parseExpectedUpdatedAt } from '../controlAssessments';
 import { MAX_UPLOAD_BYTES, detectDocumentKind } from '../ssp/extract';
 import { deleteUploadedPolicy, readUploadedPolicy, saveUploadedPolicy } from '../ssp/policyVault';
 import { OllamaClient, publicAiReason } from '../ssp/ollama';
@@ -60,6 +61,10 @@ async function scopeOf(req: Request): Promise<ProgramScope> {
 }
 
 const reviewerName = (req: Request): string => req.user?.name || req.user?.email || 'Compliance reviewer';
+
+const refuseClosed = (res: Response): void => void res.status(409).json({ error: 'This import is not open for review.' });
+const refuseChanged = (res: Response): void =>
+  void res.status(409).json({ error: 'This suggestion was changed by someone else or by a commit. Check its current state and decide again.', code: 'suggestion_changed' });
 
 const cleanFileName = (name: string): string => path.basename(name.replace(/\\/g, '/')).replace(/[\u0000-\u001f]/g, '').slice(0, 255) || 'document';
 
@@ -277,8 +282,10 @@ router.get('/:jobId/staged', async (req: Request, res: Response): Promise<void> 
 
 /**
  * PATCH /:jobId/staged/:id: record a review decision. Body: { reviewState: PENDING | ACCEPTED | EDITED | REJECTED,
- * editedNotes? }. Sending editedNotes with ACCEPTED makes it EDITED. Nothing is written to the controls here.
- * 409 suggestion_changed when the suggestion left the state it was read in (another decision or a commit): nothing is saved.
+ * editedNotes?, expectedReviewState?, expectedReviewedAt? }. Sending editedNotes with ACCEPTED makes it EDITED. Nothing is
+ * written to the controls here. expectedReviewState and expectedReviewedAt are the state and review stamp the caller loaded.
+ * 409 suggestion_changed when the suggestion is no longer that version (another decision, another edit or a commit), and
+ * 409 when the import is no longer open for review: in both cases nothing is saved.
  */
 router.patch('/:jobId/staged/:id', async (req: Request, res: Response): Promise<void> => {
   const scope = await scopeOf(req);
@@ -288,7 +295,7 @@ router.patch('/:jobId/staged/:id', async (req: Request, res: Response): Promise<
     return;
   }
   if (job.status !== 'READY_FOR_REVIEW') {
-    res.status(409).json({ error: 'This import is not open for review.' });
+    refuseClosed(res);
     return;
   }
   const item = await getStaged(scope, job.id, String(req.params.id));
@@ -301,13 +308,22 @@ router.patch('/:jobId/staged/:id', async (req: Request, res: Response): Promise<
     return;
   }
 
-  const { reviewState, editedNotes } = req.body ?? {};
+  const { reviewState, editedNotes, expectedReviewState, expectedReviewedAt } = req.body ?? {};
   if (typeof reviewState !== 'string' || !(SSP_SETTABLE_STATES as readonly string[]).includes(reviewState)) {
     res.status(400).json({ error: `reviewState must be one of: ${SSP_SETTABLE_STATES.join(', ')}` });
     return;
   }
   if (editedNotes !== undefined && (typeof editedNotes !== 'string' || editedNotes.length > MAX_EDITED_NOTES)) {
     res.status(400).json({ error: `editedNotes must be text of at most ${MAX_EDITED_NOTES} characters` });
+    return;
+  }
+  const loadedStamp = parseExpectedUpdatedAt(expectedReviewedAt);
+  if (!loadedStamp.ok) {
+    res.status(400).json({ error: 'expectedReviewedAt must be a timestamp or null' });
+    return;
+  }
+  if (expectedReviewState !== undefined && expectedReviewState !== item.reviewState) {
+    refuseChanged(res);
     return;
   }
 
@@ -332,9 +348,11 @@ router.patch('/:jobId/staged/:id', async (req: Request, res: Response): Promise<
       reviewedBy: state === 'PENDING' ? null : reviewerName(req),
       reviewedAt: state === 'PENDING' ? null : new Date().toISOString(),
       ...(baseHash !== undefined ? { baseHash } : {}),
-    }, [item.reviewState]);
+    }, { reviewState: item.reviewState, reviewedAt: loadedStamp.value === undefined ? item.reviewedAt : loadedStamp.value });
     if (!updated) {
-      res.status(409).json({ error: 'This suggestion was changed by someone else or by a commit. Check its current state and decide again.', code: 'suggestion_changed' });
+      // A commit may have closed the import since it was read above
+      if ((await getJob(scope, job.id))?.status !== 'READY_FOR_REVIEW') refuseClosed(res);
+      else refuseChanged(res);
       return;
     }
     res.json({ staged: updated });
@@ -356,7 +374,7 @@ router.post('/:jobId/commit', async (req: Request, res: Response): Promise<void>
     return;
   }
   if (job.status !== 'READY_FOR_REVIEW') {
-    res.status(409).json({ error: 'This import is not open for review.' });
+    refuseClosed(res);
     return;
   }
   if (!(await ensureFrameworkEnabled(req, res, job.framework))) return;

@@ -840,7 +840,7 @@ export const ApiClient = {
   },
 
   /** PATCH .../staged/:id: records a review decision. Nothing is written to the controls until the commit. */
-  async sspReview(tenantId: string, jobId: string, stagedId: string, decision: { reviewState: SspReviewState; editedNotes?: string }, programId?: string | null): Promise<StagedControl> {
+  async sspReview(tenantId: string, jobId: string, stagedId: string, decision: { reviewState: SspReviewState; editedNotes?: string; expectedReviewState?: SspReviewState; expectedReviewedAt?: string | null }, programId?: string | null): Promise<StagedControl> {
     const data = await authedJson<{ staged: StagedControl }>(
       'PATCH',
       `/tenants/${encodeURIComponent(tenantId)}/ssp-imports/${encodeURIComponent(jobId)}/staged/${encodeURIComponent(stagedId)}`,

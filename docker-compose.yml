@@ -82,6 +82,9 @@ services:
     restart: unless-stopped
     # A tiny init as PID 1: it forwards SIGTERM to the server (server/shutdown.ts) and reaps the SSP extraction children.
     init: true
+    # A ceiling for the server and its document-reader children: a document that unpacks to far more than it should is stopped
+    # here at the latest, instead of taking memory from the database on the same host. Raise APP_MEMORY_LIMIT in .env if needed.
+    mem_limit: ${APP_MEMORY_LIMIT:-3g}
     logging:
       driver: json-file
       options:

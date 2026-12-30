@@ -230,20 +230,26 @@ export async function registerFailedLogin(user: Pick<LocalUser, 'id'>): Promise<
   );
 }
 
-export async function registerSuccessfulLogin(user: Pick<LocalUser, 'id' | 'email'>): Promise<void> {
+/**
+ * Records a completed sign-in: clears the failure count and sets the last sign-in time. Judged on what is stored, not on the caller's
+ * earlier read: while the account is locked nothing changes and the answer is false (#479), and the caller must not issue a session.
+ */
+export async function registerSuccessfulLogin(user: Pick<LocalUser, 'id'>): Promise<boolean> {
+  const now = new Date();
   if (getDbMode() === 'memory') {
-    const stored = memoryUsers.get(user.email);
-    if (stored) {
-      stored.failedAttempts = 0;
-      stored.lockedUntil = null;
-      stored.lastLoginAt = new Date();
-    }
-    return;
+    const stored = memoryUserById(user.id);
+    if (!stored || (stored.lockedUntil && stored.lockedUntil > now)) return false;
+    stored.failedAttempts = 0;
+    stored.lockedUntil = null;
+    stored.lastLoginAt = now;
+    return true;
   }
-  await pool.query(
-    'UPDATE local_users SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE id = $1',
-    [user.id]
+  const res = await pool.query(
+    `UPDATE local_users SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW()
+      WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $2::timestamptz)`,
+    [user.id, now]
   );
+  return (res.rowCount ?? 0) > 0;
 }
 
 // ----------------------------------------------------------------------------- second factor
