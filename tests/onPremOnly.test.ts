@@ -5,6 +5,7 @@ import { builtinModules } from 'module';
 import { readAppVersion } from '../server/version';
 import { assertStorageWritable } from '../server/evidence/storage';
 import { logDetail } from '../server/ssp/logDetail';
+import { DB_IMAGE_WORKFLOWS, SYNC_DB_IMAGE_COMMAND, composeDbImage as pinnedDbImage, syncDbImage, withDbImage } from '../scripts/syncDbImage';
 
 /**
  * On-prem only guard (Phase 5.8). PBC-GRC is deployed on the customer's own hardware: local accounts, local disk,
@@ -721,7 +722,7 @@ const composeDbImage = ((db ? db.lines.map((l) => /^\s*image:\s*(\S+)\s*$/.exec(
 assert(/^postgres:16-alpine@sha256:[0-9a-f]{64}$/.test(composeDbImage), 'the compose db image is readable for the CI digest comparison', composeDbImage);
 const ciWf = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
 const ciJobs = jobsOf(ciWf);
-assert(JSON.stringify(imagesOf(ciWf)) === JSON.stringify([composeDbImage]), 'ci.yml has one service image, postgres:16-alpine pinned by the same digest as docker-compose.yml (#159)', imagesOf(ciWf));
+assert(JSON.stringify(imagesOf(ciWf)) === JSON.stringify([composeDbImage]), `ci.yml has one service image, postgres:16-alpine pinned by the same digest as docker-compose.yml (#159); when they differ, run: ${SYNC_DB_IMAGE_COMMAND}`, imagesOf(ciWf));
 const ciTest = ciJobs.get('test') ?? '';
 assert(ciTest.includes('npm run test:all') && !/^\s+services:/m.test(ciTest), 'the fast gates stay without a database (#159)');
 const ciLive = ciJobs.get('live-postgres') ?? '';
@@ -731,7 +732,53 @@ assert(/DATABASE_URL:\s*postgres:\/\/grc_app:/.test(ciWf) && !/postgres:\/\/post
 const publishJobs = jobsOf(publishWf);
 assert((publishJobs.get('test') ?? '').includes('uses: ./.github/workflows/ci.yml') && (publishJobs.get('build-and-push-image') ?? '').includes('needs: test'), 'the live checks gate publishing: docker-publish.yml calls ci.yml and the build job needs it (#159)');
 const buildJob = publishJobs.get('build-and-push-image') ?? '';
-assert(JSON.stringify(imagesOf(buildJob)) === JSON.stringify([composeDbImage]), 'the publish job smoke database is the same pinned postgres image as docker-compose.yml (#156)', imagesOf(buildJob));
+assert(JSON.stringify(imagesOf(buildJob)) === JSON.stringify([composeDbImage]), `the publish job smoke database is the same pinned postgres image as docker-compose.yml (#156); when they differ, run: ${SYNC_DB_IMAGE_COMMAND}`, imagesOf(buildJob));
+
+console.log('\n--- One command copies the database image into the workflows (#466) ---');
+{
+  const oldImage = `postgres:16-alpine@sha256:${'a'.repeat(64)}`;
+  const newImage = `postgres:16-alpine@sha256:${'b'.repeat(64)}`;
+  const wfText = `    services:\n      postgres:\n        image: ${oldImage}\n    env:\n      DATABASE_URL: postgres://grc_app:ci-throwaway-app@127.0.0.1:5432/db\n`;
+  const synced = withDbImage(wfText, newImage);
+  assert(
+    synced === wfText.replace(oldImage, newImage) && synced.includes('postgres://grc_app:ci-throwaway-app@') && withDbImage(synced, newImage) === synced,
+    'withDbImage replaces the pinned image only, leaves a connection URL alone and changes nothing the second time',
+    synced,
+  );
+  assert(
+    pinnedDbImage(fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8')) === composeDbImage && pinnedDbImage('    image: postgres:16-alpine\n') === null,
+    'the script reads the same compose image as this suite, and nothing from an image without a digest',
+  );
+  assert(
+    JSON.stringify(DB_IMAGE_WORKFLOWS) === JSON.stringify(['.github/workflows/ci.yml', '.github/workflows/docker-publish.yml']) && syncDbImage(root, false).changed.length === 0,
+    `both workflows are in step with docker-compose.yml (${SYNC_DB_IMAGE_COMMAND} -- --check)`,
+    syncDbImage(root, false).changed,
+  );
+  // What a Dependabot database update leaves behind: compose changed, the workflows not
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pbc-sync-db-image-'));
+  try {
+    fs.mkdirSync(path.join(tmp, '.github', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'docker-compose.yml'), `services:\n  db:\n    image: \${POSTGRES_IMAGE:-${newImage}}\n`);
+    for (const rel of DB_IMAGE_WORKFLOWS) fs.writeFileSync(path.join(tmp, rel), wfText);
+    const dry = syncDbImage(tmp, false);
+    const untouched = DB_IMAGE_WORKFLOWS.every((rel) => fs.readFileSync(path.join(tmp, rel), 'utf8') === wfText);
+    const wrote = syncDbImage(tmp, true);
+    const after = DB_IMAGE_WORKFLOWS.map((rel) => fs.readFileSync(path.join(tmp, rel), 'utf8'));
+    assert(
+      dry.image === newImage && dry.changed.length === 2 && untouched && wrote.changed.length === 2 && after.every((t) => t === synced) && syncDbImage(tmp, true).changed.length === 0,
+      'after a compose-only update, the check names both workflows and writes nothing; the command updates both, and a second run changes nothing',
+      { dry, wrote },
+    );
+    fs.writeFileSync(path.join(tmp, 'docker-compose.yml'), 'services:\n  db:\n    image: postgres:16-alpine\n');
+    let refused = '';
+    try { syncDbImage(tmp, true); } catch (err) { refused = err instanceof Error ? err.message : 'x'; }
+    assert(refused.includes('does not pin the db image by digest') && DB_IMAGE_WORKFLOWS.every((rel, i) => fs.readFileSync(path.join(tmp, rel), 'utf8') === after[i]), 'a compose file without a pinned image is refused and no workflow is written', refused);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  const pkgScripts = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
+  assert(pkgScripts['sync:db-image'] === 'tsx scripts/syncDbImage.ts' && SYNC_DB_IMAGE_COMMAND === 'npm run sync:db-image', 'package.json has the command the failure message names');
+}
 const buildSteps = stepsOf(buildJob);
 const loadStep = buildSteps.find((s) => s.includes('load: true')) ?? '';
 assert(loadStep.includes('push: false') && !loadStep.includes('cache-to'), 'the smoke build loads into the local engine, pushes nothing and writes no cache (#156)');
