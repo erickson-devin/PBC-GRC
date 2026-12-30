@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { pool, getDbMode, memoryHasTenants } from './db';
 import { platformAdminEmails } from './auth/platformAdmin';
+import { isNonProductionEnv } from './runtimeEnv';
 
 /**
  * First-time setup state and the platform-admin store.
@@ -114,13 +115,23 @@ export async function isStoredPlatformAdmin(user: { uid?: string; email?: string
   return (res.rowCount ?? 0) > 0;
 }
 
+/** True when the operator set a SETUP_TOKEN (blank counts as unset). */
+export function isSetupTokenConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.SETUP_TOKEN ?? '').trim() !== '';
+}
+
+/** Warnings the server logs once at startup (the caller logs them; nothing here prints). */
+export function setupTokenWarnings(setupRequired: boolean, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (!setupRequired || isSetupTokenConfigured(env) || isNonProductionEnv(env)) return [];
+  return ['First-time setup is open and SETUP_TOKEN is not set: the first person who reaches this server can claim it. Set SETUP_TOKEN and restart, or complete the setup wizard now (docs/ON_PREM_DATABASE.md "First-time setup").'];
+}
+
 /** Constant-time comparison for the optional SETUP_TOKEN. */
 export function setupTokenMatches(provided: unknown, env: NodeJS.ProcessEnv = process.env): boolean {
-  const expected = (env.SETUP_TOKEN ?? '').trim();
-  if (!expected) return true; // no token configured: setup is gated only by being first
+  if (!isSetupTokenConfigured(env)) return true; // no token configured: setup is gated only by being first
   if (typeof provided !== 'string') return false;
   const a = crypto.createHash('sha256').update(provided.trim()).digest();
-  const b = crypto.createHash('sha256').update(expected).digest();
+  const b = crypto.createHash('sha256').update((env.SETUP_TOKEN as string).trim()).digest();
   return crypto.timingSafeEqual(a, b);
 }
 

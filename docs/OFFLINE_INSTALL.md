@@ -59,12 +59,12 @@ cd /opt/pbc-grc
 ./offline-load.sh
 ```
 
-It checks every file against `SHA256SUMS`, loads the images, verifies each image, creates `.env` from `.env.example`
-on a first install (mode 0600), writes the three image settings into it, creates the evidence folder (`EVIDENCE_DIR`,
-default `./data/evidence`) owned by uid 1000, the app's user, and, on a first install, generates the secrets (see
-section 3). It checks each image by its ID, or by its layer fingerprint where the engine numbers images differently
-(Docker's containerd image store gives the same image another ID than the classic store). A mismatch stops it before
-anything runs.
+It checks every file against `SHA256SUMS`, loads the images, verifies each image, on a first install creates `.env` from
+`.env.example` (mode 0600) with generated secrets (see section 3), writes the three image settings into it and creates the
+evidence folder (`EVIDENCE_DIR`, default `./data/evidence`) owned by uid 1000, the app's user. It checks each image by its
+ID, or by its layer fingerprint where the engine numbers images differently (Docker's containerd image store gives the
+same image another ID than the classic store). A mismatch stops it before anything runs. If a first run stops part-way,
+fix what it reported and run it again: `.env` only appears once all its secrets are in it.
 
 With the AI profile and a model store in the bundle, unpack the models where `OLLAMA_MODELS_DIR` points (default: the
 named volume; on Unraid the host folder you set):
@@ -76,9 +76,11 @@ tar -C /mnt/user/appdata/singularity/ollama-models -xzf ollama-models.tar.gz
 
 ## 3. Configure
 
-On a first install `offline-load.sh` has already generated `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `LOCAL_AUTH_SECRET`
-and `MFA_ENCRYPTION_KEY` (64 random hex characters each, written only to `.env` and never printed). On an upgrade it keeps
-the existing `.env` and never replaces a secret. Review `.env` (it stays on the host; never copy it back to the drive):
+On a first install `offline-load.sh` has already generated `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, `LOCAL_AUTH_SECRET`,
+`MFA_ENCRYPTION_KEY` and `SETUP_TOKEN` (64 random hex characters each, written only to `.env` and never printed). The
+first-time setup wizard asks for `SETUP_TOKEN`: read it on the host with `grep '^SETUP_TOKEN=' .env`. On an upgrade the
+script keeps the existing `.env` and never replaces a secret. Review `.env` (it stays on the host; never copy it back to
+the drive):
 the host paths if the defaults do not suit, and the proxy settings. `docs/GO_LIVE_CHECKLIST.md` section 2 lists every
 setting; leave the three image lines `offline-load.sh` wrote as they are. If you change `EVIDENCE_DIR`, run `./offline-load.sh` again
 (it keeps `.env` and its secrets) so the new folder is created for uid 1000.

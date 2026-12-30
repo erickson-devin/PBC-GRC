@@ -20,8 +20,8 @@
 #                          provision tenants for a specific assessment program (which frameworks a tenant may use) and see the
 #                          administration console. Setting it also closes the first-time setup wizard (see below).
 #   SETUP_TOKEN            a secret the first-time setup wizard asks for. Open the app in a browser to create the first
-#                          administrator and tenant; the wizard locks itself for good once used. Set a token if the server is
-#                          reachable by others before you have run it.
+#                          administrator and tenant; the wizard locks itself for good once used. Always set one before the first
+#                          start (openssl rand -hex 32): without it, whoever reaches the server first can claim it.
 #   COMPOSE_PROFILES=ai    also run the local Ollama server (needs an NVIDIA GPU and the NVIDIA Container Toolkit), used for
 #                          the AI analysis of imported System Security Plans (docs/SSP_IMPORT.md). Put it in .env, or run
 #                          `docker compose --profile ai up -d`. Without it the platform starts without Ollama (it is not a

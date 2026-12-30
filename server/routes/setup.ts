@@ -12,6 +12,7 @@ import {
   addPlatformAdmin,
   claimSetup,
   isSetupRequired,
+  isSetupTokenConfigured,
   releaseSetupClaim,
   removePlatformAdmin,
   setupTokenMatches,
@@ -67,7 +68,7 @@ router.get('/status', async (_req: Request, res: Response): Promise<void> => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const required = await isSetupRequired();
-    res.json({ setupRequired: required, tokenRequired: required && Boolean((process.env.SETUP_TOKEN ?? '').trim()) });
+    res.json({ setupRequired: required, tokenRequired: required && isSetupTokenConfigured() });
   } catch (err: unknown) {
     console.error('[Setup] Could not read setup status:', errorMessage(err));
     res.json({ setupRequired: false, tokenRequired: false });

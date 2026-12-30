@@ -36,8 +36,9 @@ even if the administrator is later removed, and it is taken with one atomic inse
 succeed. Setup is also closed whenever `PLATFORM_ADMIN_EMAILS` is set.
 
 A fresh install is open until someone completes the wizard, so do that before exposing the server to a wider network. To make
-that safe by construction, set `SETUP_TOKEN` (any secret string) in the app container's environment: the wizard then asks for
-it, and a request without it is refused.
+that safe by construction, set `SETUP_TOKEN` (`openssl rand -hex 32`) in the app container's environment before the first
+start: the wizard then asks for it, and a request without it is refused. `offline-load.sh` generates one on a first install.
+While setup is open in production without a token, the server logs a `[Startup]` warning.
 
 Recovery (a forgotten password, or an account that must exist before the wizard runs) is still possible on the server:
 
@@ -148,7 +149,9 @@ random session reference. `Secure` is set when the request is HTTPS: TLS at the 
 the proxy sending `X-Forwarded-Proto: https`; a plain-HTTP LAN install gets a non-Secure cookie. Cookie requests must carry the
 `X-PBC-Session` header whose value is the session reference returned at sign-in (a request whose header names another
 session than the cookie's answers 401 `session_mismatch`), and a cross-site request (`Sec-Fetch-Site`) is refused with 403
-`csrf_rejected`. Sign-out
+`csrf_rejected`. Where the browser omits `Sec-Fetch-Site` (plain HTTP on anything but localhost), `Origin` must match the
+request's host and port: a reverse proxy must pass the original `Host` including a non-default port (nginx `$http_host`;
+`$host` drops the port), or send `X-Forwarded-Host` from a `TRUST_PROXY` address. Sign-out
 (`POST /api/v1/auth/logout`) clears the cookie. `Authorization: Bearer` still works for scripts; scanners use VM service tokens.
 The API sends no CORS headers (same-origin only). Browsers signed in before this release are signed out once at the upgrade.
 

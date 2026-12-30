@@ -1,10 +1,11 @@
 import './testEnv';
 import './localAuthEnv';
+import fs from 'fs';
 import { server } from '../server/index';
 import { __resetMemoryLocalUsersForTests } from '../server/auth/localUsers';
 import { __resetMemoryTenantsForTests, createTenantWithOwner } from '../server/db';
 import { __resetMemoryInvitationsForTests } from '../server/invitations';
-import { __resetPlatformSetupForTests, isSetupRequired, removePlatformAdmin } from '../server/platformSetup';
+import { __resetPlatformSetupForTests, isSetupRequired, removePlatformAdmin, setupTokenWarnings } from '../server/platformSetup';
 import { __resetSetupThrottleForTests } from '../server/routes/setup';
 import { __resetLoginThrottleForTests } from '../server/routes/auth';
 import { base32Decode, generateTotp } from '../server/auth/totp';
@@ -262,6 +263,47 @@ async function run() {
   } finally {
     process.env.MFA_REQUIRED = 'off';
   }
+
+  console.log('\n--- A small body limit on the public routes, and no form bodies ---');
+  reset();
+  const big = payload({ pad: 'x'.repeat(110 * 1024) });
+  const tooLarge = await call('POST', '/setup', { body: big });
+  assert(tooLarge.status === 413 && tooLarge.body?.code === 'request_too_large', 'PL1: a body over 100 kB to POST /setup is refused (413 request_too_large)', tooLarge);
+  assert((await status()).setupRequired === true, 'PL1: and setup stays open');
+  for (const route of ['/SETUP/', '/auth/login', '/Auth/Login/', '/invites/preview']) {
+    const r = await call('POST', route, { body: big });
+    assert(r.status === 413, `PL2: the same body to ${route} is refused (413)`, r.status);
+  }
+  const anonymous = await call('POST', '/tenants', { body: big });
+  assert(anonymous.status === 401, 'PL3: a route behind a session keeps the larger limit (401 without credentials, not 413)', anonymous.status);
+  __resetSetupThrottleForTests();
+  const largest = payload({
+    companyName: 'c'.repeat(200),
+    invites: Array.from({ length: 50 }, (_, i) => `${'a'.repeat(60)}${10 + i}@${'b'.repeat(180)}.mil`),
+    frameworks: ['CMMC_L2', 'CMMC_L1', 'NIST_800_53_REV5'],
+  });
+  const largestSize = JSON.stringify(largest).length;
+  const accepted = await call('POST', '/setup', { body: largest });
+  assert(largestSize < 102400 && accepted.status === 201, 'PL4: the largest legitimate setup body fits under the limit', [largestSize, accepted.status]);
+  reset();
+  const form = new URLSearchParams({ companyName: 'Acme Defense LLC', email: 'ada@acme-defense.mil', password: PASSWORD });
+  const posted = await fetch(`${BASE}/setup`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() });
+  await posted.text();
+  assert(posted.status === 400 && (await status()).setupRequired === true, 'PL5: a complete setup posted as a form is not read (400, setup stays open)', posted.status);
+  const indexSource = fs.readFileSync('server/index.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert(!indexSource.includes('urlencoded'), 'PL6: server/index.ts mounts no form body parser');
+
+  console.log('\n--- Warning when setup is open without a token ---');
+  const warned = (required: boolean, env: Record<string, string>) => setupTokenWarnings(required, env as NodeJS.ProcessEnv);
+  const open = warned(true, { NODE_ENV: 'production' });
+  assert(open.length === 1 && open[0].includes('SETUP_TOKEN'), 'production, setup open, no token: one warning naming SETUP_TOKEN', open);
+  assert(warned(true, {}).length === 1, 'an unset NODE_ENV counts as production');
+  assert(warned(true, { NODE_ENV: 'production', SETUP_TOKEN: '  ' }).length === 1, 'a blank token counts as unset');
+  assert(warned(true, { NODE_ENV: 'production', SETUP_TOKEN: 'x-MARK' }).length === 0, 'no warning when a token is set');
+  assert(warned(false, { NODE_ENV: 'production' }).length === 0, 'no warning once setup is not required');
+  assert(warned(true, { NODE_ENV: 'development' }).length === 0, 'no warning in development');
+  const iInit = indexSource.indexOf('await initDb();');
+  assert(iInit > 0 && indexSource.indexOf('setupTokenWarnings(await isSetupRequired())') > iInit, 'server/index.ts logs the warning after the database is ready');
 
   console.log('\n--- Throttle ---');
   reset();

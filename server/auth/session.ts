@@ -62,11 +62,31 @@ export function markerMatchesSession(marker: string | null, sid: string | undefi
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-/** True when the browser says the request was initiated by another site (Sec-Fetch-Site other than same-origin / none). */
+/**
+ * True when Origin names another host or port than this request was sent to. The request's host is read with the Origin's scheme, so a
+ * default port compares equal; the scheme is not compared (without TRUST_PROXY the app sees http behind a TLS proxy).
+ * `Origin: null` (a sandboxed frame) counts as another site.
+ */
+function originMismatch(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (origin === undefined) return false;
+  try {
+    const from = new URL(origin);
+    return from.host === '' || from.host !== new URL(`${from.protocol}//${req.host}`).host;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * True when the browser says the request was initiated by another site (Sec-Fetch-Site other than same-origin / none) or, where the
+ * browser omits that header (plain HTTP on anything but localhost), sends an Origin that is not this host. With neither header
+ * (scripts, curl): false.
+ */
 export function isCrossSiteRequest(req: Request): boolean {
   const raw = req.headers['sec-fetch-site'];
   const value = Array.isArray(raw) ? raw[0] : raw;
-  if (value === undefined) return false;
+  if (value === undefined) return originMismatch(req);
   const site = value.trim().toLowerCase();
   return site !== 'same-origin' && site !== 'none';
 }
