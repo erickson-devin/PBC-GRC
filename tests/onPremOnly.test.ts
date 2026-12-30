@@ -479,6 +479,8 @@ if (app) {
   const env = mapOf(app, 'environment');
   assert('ALLOW_TENANT_CREATION' in env && 'LOCAL_AUTH_TOKEN_TTL_SECONDS' in env, 'app environment passes ALLOW_TENANT_CREATION and LOCAL_AUTH_TOKEN_TTL_SECONDS through', Object.keys(env));
   assert(!app.lines.some((l) => /^\s+disable:\s*true\b/.test(l)), 'the app service does not disable the image healthcheck');
+  assert(app.lines.some((l) => /^ {4}mem_limit:\s*\$\{APP_MEMORY_LIMIT:-\d+g\}\s*$/.test(l)), 'the app service has a memory ceiling that APP_MEMORY_LIMIT overrides (#473)');
+  assert(/^# APP_MEMORY_LIMIT=\d+g\s*$/m.test(fs.readFileSync(path.join(root, '.env.example'), 'utf8')), '.env.example documents APP_MEMORY_LIMIT');
   assert(app.lines.some((l) => /^ {4}logging:\s*$/.test(l)) && /max-size/.test(app.lines.join('\n')), 'the app service rotates its container logs (logging with max-size)');
   assert(env.APP_BIND_ADDRESS === '${APP_BIND_ADDRESS:-0.0.0.0}', 'app environment: APP_BIND_ADDRESS: ${APP_BIND_ADDRESS:-0.0.0.0}', env.APP_BIND_ADDRESS);
   assert(env.AUTH_MODE === 'local', 'app environment: AUTH_MODE: local', env.AUTH_MODE);
