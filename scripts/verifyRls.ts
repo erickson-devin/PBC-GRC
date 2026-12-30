@@ -864,8 +864,21 @@ async function verifyDiscovery() {
       promoteRejected = true;
     }
     check(promoteRejected, 'user context cannot add itself to another tenant');
+
+    // #480: an email edit revokes the other unused invitation for that address.
+    const { createInvitation, updateInvitation, listInvitations, previewInvitation } = await import('../server/invitations');
+    const invite = (email: string) => createInvitation(TENANT_X, { email, role: 'VIEWER', createdBy: 'rls_verify_actor', createdByUserId: null });
+    const invA = await invite('rls_verify_inv_a@example.mil');
+    const invB = await invite('rls_verify_inv_b@example.mil');
+    const edited = await updateInvitation(TENANT_X, invB.invitation.id, { email: invA.invitation.email });
+    const pendingForA = (await listInvitations(TENANT_X)).filter((i) => i.email === invA.invitation.email && i.status === 'PENDING');
+    check(pendingForA.length === 1 && pendingForA[0].id === invB.invitation.id, 'an email edit leaves one pending invitation for the address, the edited one', JSON.stringify(pendingForA.map((i) => i.id)));
+    const oldA = await previewInvitation(invA.token);
+    const newB = edited.token ? await previewInvitation(edited.token) : null;
+    check(oldA?.status === 'REVOKED' && newB?.status === 'PENDING', 'the replaced link previews REVOKED and the new link PENDING', `${oldA?.status}, ${newB?.status}`);
   } finally {
     for (const t of [TENANT_X, TENANT_Y]) {
+      await queryWithTenant(t, 'DELETE FROM tenant_invitations WHERE tenant_id = $1', [t]).catch(() => undefined);
       await queryWithTenant(t, "DELETE FROM tenant_users WHERE user_id LIKE 'rls_verify_%'", []).catch(() => undefined);
       await queryWithTenant(t, "DELETE FROM tenants WHERE id LIKE 'rls_verify_%'", []).catch(() => undefined);
     }
@@ -1319,9 +1332,23 @@ async function verifyLocalIdentities() {
     await failed();
     const afterLock = await lockState();
     check(afterLock?.failed_attempts === 1 && afterLock?.locked_until === null, 'after the lock ends the count starts again at one', JSON.stringify(afterLock));
-    await registerSuccessfulLogin({ id: ID(8), email: 'rls_verify_lu_8@example.mil' });
+    const signedIn = await registerSuccessfulLogin({ id: ID(8) });
     const cleared = await lockState();
-    check(cleared?.failed_attempts === 0 && cleared?.locked_until === null, 'a successful sign-in clears the count', JSON.stringify(cleared));
+    check(signedIn === true && cleared?.failed_attempts === 0 && cleared?.locked_until === null, 'a successful sign-in clears the count', JSON.stringify(cleared));
+
+    // #479: the sign-in is recorded by one UPDATE that a lock set meanwhile stops.
+    await insertUser(9);
+    for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) await registerFailedLogin({ id: ID(9) });
+    const signInState = async () =>
+      (await pool.query('SELECT failed_attempts, locked_until::text AS locked_until, last_login_at::text AS last_login_at FROM local_users WHERE id = $1', [ID(9)])).rows[0];
+    const beforeRefusal = await signInState();
+    const refused = await registerSuccessfulLogin({ id: ID(9) });
+    const afterRefusal = await signInState();
+    check(refused === false && beforeRefusal?.locked_until !== null && JSON.stringify(afterRefusal) === JSON.stringify(beforeRefusal), 'a sign-in while locked answers false and changes nothing', `${refused}, ${JSON.stringify(beforeRefusal)}, ${JSON.stringify(afterRefusal)}`);
+    await pool.query("UPDATE local_users SET locked_until = NOW() - INTERVAL '1 minute' WHERE id = $1", [ID(9)]);
+    const allowed = await registerSuccessfulLogin({ id: ID(9) });
+    const afterSignIn = await signInState();
+    check(allowed === true && afterSignIn?.locked_until === null && afterSignIn?.last_login_at !== null, 'once the lock ends the sign-in is recorded', `${allowed}, ${JSON.stringify(afterSignIn)}`);
   } finally {
     if (savedDepth === undefined) delete process.env.PASSWORD_HISTORY_DEPTH;
     else process.env.PASSWORD_HISTORY_DEPTH = savedDepth;
@@ -2940,7 +2967,7 @@ async function verifyProgramIsolation() {
       const rqDraft = (controlId: string): Parameters<typeof replaceStaged>[2][number] => ({ controlId, framework: 'CMMC_L2', matchKind: 'CMMC_ID_SECTION', origin: 'RULES', sectionHeading: 'rls_verify', suggestedNotes: 'rls_verify_notes', confidence: 0.9, sourceQuotes: [], gapAnalysis: { source: 'heuristic', summary: '', gaps: [] }, baseHash: null });
       await replaceStaged(scopeA, rqJobId, [rqDraft('AC.L2-3.1.1'), rqDraft('AC.L2-3.1.2'), rqDraft('AC.L2-3.1.3')]);
       const rqStaged = await listStaged(scopeA, rqJobId);
-      await updateStaged(scopeA, rqJobId, rqStaged[0].id, { reviewState: 'REJECTED' });
+      await updateStaged(scopeA, rqJobId, rqStaged[0].id, { reviewState: 'REJECTED' }, rqStaged[0]);
       const rqPendingA = await countPendingStaged(scopeA, [rqJobId]);
       check(rqPendingA.get(rqJobId) === 2, '8aq. countPendingStaged: three staged suggestions of which one is REJECTED count as 2 pending for the job', 'saw ' + rqPendingA.get(rqJobId));
       const rqPendingB = await countPendingStaged(scopeB, [rqJobId]);

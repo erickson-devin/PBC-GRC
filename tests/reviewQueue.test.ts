@@ -103,7 +103,7 @@ async function apiTests() {
   const jobA = await mkJob('READY_FOR_REVIEW', ['AC.L2-3.1.1', 'AC.L2-3.1.2', 'AC.L2-3.1.3']);
   const jobB = await mkJob('QUEUED', ['AC.L2-3.1.4', 'AC.L2-3.1.5']);
   const stagedA = await listStaged(scopeP1, jobA);
-  await updateStaged(scopeP1, jobA, stagedA[0].id, { reviewState: 'REJECTED' });
+  await updateStaged(scopeP1, jobA, stagedA[0].id, { reviewState: 'REJECTED' }, stagedA[0]);
 
   const imp = await createImport(
     scopeP1,

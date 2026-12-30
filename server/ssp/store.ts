@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import type pg from 'pg';
+import { matchesExpected } from '../controlAssessments';
 import { getDbMode, pool, type ProgramScope } from '../db';
 import type {
   CoverageReport,
@@ -353,13 +354,23 @@ export interface StagedPatch {
   baseHash?: string | null;
 }
 
-/** With `expected`, the row is changed only while it is in one of those states: null when it has moved on. */
-export async function updateStaged(scope: ProgramScope, jobId: string, id: string, patch: StagedPatch, expected?: readonly SspReviewState[]): Promise<StagedControl | null> {
+/**
+ * Changes a suggestion only while its import is open for review and the row is still the version in `expected` (state and
+ * review stamp, as the caller read them). Null: nothing was saved. The job row is locked before the suggestion.
+ */
+export async function updateStaged(
+  scope: ProgramScope,
+  jobId: string,
+  id: string,
+  patch: StagedPatch,
+  expected: Pick<StagedControl, 'reviewState' | 'reviewedAt'>
+): Promise<StagedControl | null> {
   const { tenantId } = scope;
   if (isMemory()) {
     const s = memoryStaged.get(id);
     if (!s || s.tenantId !== tenantId || s.jobId !== jobId || !inProgram(s.programId, scope)) return null;
-    if (expected && !expected.includes(s.reviewState)) return null;
+    if (memoryJobs.get(jobId)?.status !== 'READY_FOR_REVIEW') return null;
+    if (s.reviewState !== expected.reviewState || !matchesExpected(s.reviewedAt, expected.reviewedAt)) return null;
     Object.assign(s, patch);
     return { ...s };
   }
@@ -375,11 +386,20 @@ export async function updateStaged(scope: ProgramScope, jobId: string, id: strin
   if (patch.reviewedAt !== undefined) add('reviewed_at', patch.reviewedAt);
   if (patch.baseHash !== undefined) add('base_hash', patch.baseHash);
   if (sets.length === 0) return getStaged(scope, jobId, id);
-  vals.push(id, jobId, tenantId, scope.programId);
-  const where = `id = $${vals.length - 3} AND job_id = $${vals.length - 2} AND tenant_id = $${vals.length - 1} AND (program_id = $${vals.length} OR program_id IS NULL)`;
-  const inState = expected ? ` AND review_state = ANY($${vals.push(expected)}::text[])` : '';
+  // the stamp is compared as an instant: any accepted spelling of it is normalised before PostgreSQL reads it
+  vals.push(id, jobId, tenantId, scope.programId, expected.reviewState, iso(expected.reviewedAt));
+  const n = vals.length;
   return inTenantTx(tenantId, async (c) => {
-    const res = await c.query(`UPDATE staged_controls SET ${sets.join(', ')} WHERE ${where}${inState} RETURNING *`, vals as never[]);
+    const open = await c.query(
+      "SELECT id FROM ssp_import_jobs WHERE id = $1 AND tenant_id = $2 AND (program_id = $3 OR program_id IS NULL) AND status = 'READY_FOR_REVIEW' FOR SHARE",
+      [jobId, tenantId, scope.programId]
+    );
+    if (!open.rows[0]) return null;
+    const res = await c.query(
+      `UPDATE staged_controls SET ${sets.join(', ')} WHERE id = $${n - 5} AND job_id = $${n - 4} AND tenant_id = $${n - 3} AND (program_id = $${n - 2} OR program_id IS NULL)
+         AND review_state = $${n - 1} AND reviewed_at IS NOT DISTINCT FROM $${n}::timestamptz RETURNING *`,
+      vals as never[]
+    );
     return res.rows[0] ? rowToStaged(res.rows[0]) : null;
   }, scope.programId);
 }
@@ -420,4 +440,40 @@ export async function commitStaged(
     await c.query('UPDATE staged_controls SET review_state = $1, committed_at = $2 WHERE id = $3 AND tenant_id = $4', [state, state === 'COMMITTED' ? new Date().toISOString() : null, id, tenantId]);
     return state;
   }, scope.programId);
+}
+
+/** Review states that still need a decision (or a commit): an import with one of these stays open. */
+const UNDECIDED_STATES: readonly SspReviewState[] = ['PENDING', 'ACCEPTED', 'EDITED', 'CONFLICT'];
+
+/**
+ * Closes an import that is open for review once nothing in it needs a decision. True when this call closed it.
+ * The job row is locked first and the suggestions are read by a second statement, so a review change (updateStaged takes the
+ * same row FOR SHARE) is either seen here or refused there.
+ */
+export async function closeJobIfDecided(scope: ProgramScope, jobId: string): Promise<boolean> {
+  const { tenantId, programId } = scope;
+  if (isMemory()) {
+    // no await between the check and the write
+    const j = memoryJobs.get(jobId);
+    if (!j || j.tenantId !== tenantId || !inProgram(j.programId, scope) || j.status !== 'READY_FOR_REVIEW') return false;
+    for (const s of memoryStaged.values()) {
+      if (s.tenantId === tenantId && s.jobId === jobId && inProgram(s.programId, scope) && UNDECIDED_STATES.includes(s.reviewState)) return false;
+    }
+    j.status = 'COMMITTED';
+    return true;
+  }
+  return inTenantTx(tenantId, async (c) => {
+    const open = await c.query(
+      "SELECT id FROM ssp_import_jobs WHERE id = $1 AND tenant_id = $2 AND (program_id = $3 OR program_id IS NULL) AND status = 'READY_FOR_REVIEW' FOR UPDATE",
+      [jobId, tenantId, programId]
+    );
+    if (!open.rows[0]) return false;
+    const res = await c.query(
+      `UPDATE ssp_import_jobs SET status = 'COMMITTED'
+        WHERE id = $1 AND tenant_id = $2
+          AND NOT EXISTS (SELECT 1 FROM staged_controls WHERE job_id = $1 AND tenant_id = $2 AND (program_id = $3 OR program_id IS NULL) AND review_state = ANY($4::text[]))`,
+      [jobId, tenantId, programId, UNDECIDED_STATES]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }, programId);
 }

@@ -6,7 +6,10 @@
  */
 import { chunkDocument } from './chunk';
 import { mapDocumentToControls } from './controlMapper';
+import { startMemoryWatchdog } from './memoryWatchdog';
 import type { MapInput, MapOutput } from './mapDocument';
+
+startMemoryWatchdog(Number(process.argv[2]));
 
 const fatal = (): void => process.exit(70);
 process.on('uncaughtException', fatal);

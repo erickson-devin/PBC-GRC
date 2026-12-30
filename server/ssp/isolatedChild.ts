@@ -7,6 +7,11 @@ import { fork, type ChildProcess } from 'child_process';
  */
 
 export const CHILD_MEMORY_MB = 768;
+/**
+ * The whole process, which the child watches itself (memoryWatchdog.ts): the heap cap plus room for buffers outside the heap.
+ * The container's memory limit is the last resort.
+ */
+export const CHILD_RSS_LIMIT_MB = 1536;
 const STDERR_TAIL_BYTES = 8 * 1024;
 
 type ChildOutcome<O> =
@@ -33,10 +38,10 @@ function childEnv(): NodeJS.ProcessEnv {
 export function runInChild<O>(
   childPath: string,
   input: object,
-  opts: { timeoutMs: number; memoryMb: number; onSpawn?: (child: ChildProcess) => void }
+  opts: { timeoutMs: number; memoryMb: number; rssLimitMb: number; onSpawn?: (child: ChildProcess) => void }
 ): Promise<ChildOutcome<O>> {
   return new Promise((resolve) => {
-    const child = fork(childPath, [], {
+    const child = fork(childPath, [String(opts.rssLimitMb)], {
       execArgv: [...process.execArgv.filter((a) => !/^--(inspect(-brk|-port|-wait)?|debug-port|max-old-space-size)(=|$)/.test(a)), `--max-old-space-size=${opts.memoryMb}`],
       serialization: 'advanced',
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],

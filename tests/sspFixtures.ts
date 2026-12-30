@@ -1,3 +1,4 @@
+import zlib from 'zlib';
 import JSZip from 'jszip';
 
 /** Minimal PDF and DOCX documents for the SSP import tests. */
@@ -17,6 +18,51 @@ export function makePdf(pages: string[][]): Buffer {
   objs.push('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>');
   const body = objs.map((o, i) => `${i + 1} 0 obj\n${o}\nendobj\n`).join('');
   return Buffer.from(`%PDF-1.4\n${body}trailer\n<</Root 1 0 R/Size ${objs.length + 1}>>\n%%EOF`);
+}
+
+/**
+ * A one-page PDF whose content stream is one line of text followed by spaces up to `megabytes`, deflated: a small file that
+ * unpacks to far more than it holds. The content is fed to the compressor in pieces, so it never exists whole in this process.
+ */
+export async function makeInflatingPdf(line: string, megabytes: number): Promise<Buffer> {
+  const deflate = zlib.createDeflate({ level: 9 });
+  const parts: Buffer[] = [];
+  deflate.on('data', (part: Buffer) => parts.push(part));
+  const ended = new Promise<void>((resolve, reject) => deflate.on('end', resolve).on('error', reject));
+  deflate.write(`BT /F1 12 Tf 72 720 Td (${esc(line)}) Tj ET\n`);
+  const spaces = Buffer.alloc(1024 * 1024, ' ');
+  for (let i = 0; i < megabytes; i++) {
+    if (!deflate.write(spaces)) await new Promise((resolve) => deflate.once('drain', resolve));
+  }
+  deflate.end();
+  await ended;
+  const stream = Buffer.concat(parts);
+
+  const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n')];
+  const offsets: number[] = [];
+  let length = chunks[0].length;
+  const push = (data: Buffer) => {
+    chunks.push(data);
+    length += data.length;
+  };
+  const object = (body: string, data?: Buffer) => {
+    offsets.push(length);
+    push(Buffer.from(`${offsets.length} 0 obj\n${body}\n`));
+    if (data) {
+      push(Buffer.from('stream\n'));
+      push(data);
+      push(Buffer.from('\nendstream\n'));
+    }
+    push(Buffer.from('endobj\n'));
+  };
+  object('<</Type/Catalog/Pages 2 0 R>>');
+  object('<</Type/Pages/Kids[3 0 R]/Count 1>>');
+  object('<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>');
+  object(`<</Length ${stream.length}/Filter/FlateDecode>>`, stream);
+  object('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>');
+  const xref = offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
+  push(Buffer.from(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n${xref}trailer\n<</Root 1 0 R/Size ${offsets.length + 1}>>\nstartxref\n${length}\n%%EOF`));
+  return Buffer.concat(chunks);
 }
 
 export async function makeDocx(paragraphs: string[]): Promise<Buffer> {

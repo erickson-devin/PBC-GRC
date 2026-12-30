@@ -29,7 +29,7 @@ Two ways to read a document, chosen per import:
 
 ## How a document is matched
 
-1. The text is extracted in a separate, short-lived child process (`server/ssp/extractChild.ts`, started with `child_process.fork`, a 768 MB heap cap and a 90 s timeout). The document bytes reach it over the in-memory IPC channel and are never written to disk, and it gets only a minimal environment (no secrets). If the parser crashes, runs out of memory, hangs or throws, that import fails with a clear message and the API keeps running. A Word file is a zip: before it is parsed, its entries are inflated as a stream (nothing is kept) and the import is refused as too large once they pass 200 MB, whatever sizes the file declares.
+1. The text is extracted in a separate, short-lived child process (`server/ssp/extractChild.ts`, started with `child_process.fork`, a 768 MB heap cap and a 90 s timeout). The document bytes reach it over the in-memory IPC channel and are never written to disk, and it gets only a minimal environment (no secrets). If the parser crashes, runs out of memory, hangs or throws, that import fails with a clear message and the API keeps running. A Word file is a zip: before it is parsed, its entries are inflated as a stream (nothing is kept) and the import is refused as too large once they pass 200 MB, whatever sizes the file declares. A document whose reading (or mapping) needs more than about 1.5 GB of memory is stopped and refused as too large.
 2. It is split into sections at headings and at lines that start with a control reference.
 3. A control is found by its CMMC identifier (`AC.L2-3.1.1`) or its NIST SP 800-171 number (`3.1.1`).
    * a section that starts with the identifier is the document's description of that control (`CMMC_ID_SECTION`, the
@@ -54,6 +54,8 @@ only). They are not an assessment of whether a practice is met.
 * Each suggestion is committed in one transaction: the control write, its history event and the `COMMITTED` state happen
   together or not at all. A review decision made while a commit runs is never lost: either it arrives first and the commit
   skips the suggestion, or the commit does and the decision is refused (`409 suggestion_changed`).
+* An import closes only when no suggestion needs a decision (none pending, accepted, edited or in conflict). A review
+  decision that arrives after the close is refused (`409`).
 * The commit records `SSP import <job id> - reviewed by <reviewer>` in `updated_by`, and the history event names the reviewer.
   The uploaded file's name is never written to a control or the server log. Controls committed before this change keep their
   old label, which named the file, until their next change; history events never carried it, and existing rows are not rewritten.
@@ -72,7 +74,7 @@ only). They are not an assessment of whether a practice is met.
 | `POST /:jobId/cancel` | stop an import that has not finished |
 | `GET /:jobId`, `GET /:jobId/file` | the job; the stored original |
 | `GET /:jobId/staged` | suggestions, each with the control's current answer |
-| `PATCH /:jobId/staged/:id` | `{ reviewState: PENDING \| ACCEPTED \| EDITED \| REJECTED, editedNotes? }`; `409 suggestion_changed` if the suggestion changed state meanwhile (nothing is saved) |
+| `PATCH /:jobId/staged/:id` | `{ reviewState: PENDING \| ACCEPTED \| EDITED \| REJECTED, editedNotes?, expectedReviewState?, expectedReviewedAt? }` (the state and `reviewedAt` the caller loaded); `409 suggestion_changed` if the suggestion changed meanwhile (another reviewer's decision or edit, or a commit), `409` if the import is no longer open for review (nothing is saved) |
 | `POST /:jobId/commit` | apply the accepted / edited suggestions; returns `committed`, `conflicts` and `skipped` (the decision changed during the commit) |
 | `DELETE /:jobId` | remove the import, its suggestions and the stored document |
 
