@@ -79,6 +79,11 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   commit result says how many were skipped. Saving a decision on a suggestion that changed meanwhile answers 409
   (`suggestion_changed`) and shows its current state. The same holds for accepting a provider responsibility suggestion
   that someone else has just rejected.
+- An import closes only when no suggestion in it still needs a decision. A decision that arrives after the import closed
+  is refused (409) instead of being left in a closed import. Two reviewers who edit the same suggestion no longer
+  overwrite each other: the second save is refused and shows the first.
+- A document whose reading needs more than about 1.5 GB of memory is stopped and refused as too large. Before, a small
+  PDF could make the document reader use several gigabytes.
 
 ### Sign-in, invitations and first-time setup
 
@@ -98,7 +103,17 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
   front of a plain-HTTP installation must pass the original `Host` header, including a port other than 80**, or these
   requests are refused. HTTPS installations with the sample nginx configuration need no change.
 - The API accepts JSON only: form-encoded request bodies are no longer read. Bodies sent to the sign-in, setup and
-  invitation addresses are limited to 100 kB (413 above that).
+  invitation addresses are limited to 100 kB (413 above that). Every other request body is read only after the caller
+  is signed in: a request without a valid session is answered 401 whatever its body contains.
+- A correct password or code no longer clears a lock that was set while the request was on its way: the answer is the
+  same as for any locked account. This includes confirming a new authenticator app.
+- Changing an invitation's email to an address that already has an open invitation withdraws that other invitation,
+  as inviting the address again does. One address never has two working links.
+
+### Deployment
+
+- The app container has a memory ceiling of 3 GB (`mem_limit` in `docker-compose.yml`). Docker stops and restarts the
+  container when it is exceeded. Set `APP_MEMORY_LIMIT` in `.env` to change it.
 
 ### Evidence files
 
