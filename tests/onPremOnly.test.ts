@@ -616,8 +616,9 @@ for (const file of walk(path.join(root, 'server'), (f) => /\.ts$/.test(f))) {
 const missingDeps = [...serverPackages].filter((n) => !(n in (pkg.dependencies ?? {})));
 console.log(`  server runtime packages: ${[...serverPackages].sort().join(', ')}`);
 assert(serverPackages.size > 0 && missingDeps.length === 0, 'every package server/ imports at runtime is a production dependency', missingDeps);
-const extractSrc = fs.readFileSync(path.join(root, 'server/ssp/extract.ts'), 'utf8').replace(/\r\n/g, '\n');
-assert(extractSrc.includes('fork(CHILD_PATH') && /\.\.\.process\.execArgv/.test(extractSrc) && !/(spawn|exec|execFile|fork)\(\s*['"]tsx['"]/.test(extractSrc), 'the SSP extraction child is forked with the parent execArgv (the local tsx loader), never a global tsx');
+// The fork itself is in isolatedChild.ts, which the extraction and the control mapping (#468) both use
+const extractSrc = ['server/ssp/extract.ts', 'server/ssp/mapDocument.ts', 'server/ssp/isolatedChild.ts'].map((f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n')).join('\n');
+assert(extractSrc.includes('fork(childPath') && (extractSrc.match(/runInChild<[^(]*\(\s*CHILD_PATH/g) ?? []).length === 2 && /\.\.\.process\.execArgv/.test(extractSrc) && !/(spawn|exec|execFile|fork)\(\s*['"]tsx['"]/.test(extractSrc), 'the SSP import children are forked with the parent execArgv (the local tsx loader), never a global tsx');
 const onPremDoc = fs.readFileSync(path.join(root, 'docs/ON_PREM_DATABASE.md'), 'utf8').replace(/\r\n/g, '\n');
 assert(!/singularity-app\s+tsx\s/.test(onPremDoc), 'docs/ON_PREM_DATABASE.md does not tell the operator to run a global tsx in the container');
 const envExample = fs.readFileSync(path.join(root, '.env.example'), 'utf8');

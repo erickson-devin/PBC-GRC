@@ -1,15 +1,21 @@
 import './testEnv';
 import { SSP_TEST_VAULT } from './sspEnv';
+import { spawnSync } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { isDeepStrictEqual } from 'util';
 import { makeDocx, makePdf } from './sspFixtures';
 import { server } from '../server/index';
 import { firstProgram } from './programFixture';
-import { chunkDocument } from '../server/ssp/chunk';
+import { NIST_ANCHOR_PREFIX_RE, chunkDocument, isAnchorLine } from '../server/ssp/chunk';
 import { mapDocumentToControls, reflowPdfLines } from '../server/ssp/controlMapper';
 import { classifyChildExit, detectDocumentKind, extractDocument, ExtractionError } from '../server/ssp/extract';
 import { extractWith } from '../server/ssp/extractCore';
+import { mapDocumentIsolated } from '../server/ssp/mapDocument';
+import { saveUploadedPolicy } from '../server/ssp/policyVault';
+import { isJobActive, recoverStaleJobs } from '../server/ssp/runner';
+import { createJob, getJob, newId, updateJob } from '../server/ssp/store';
 import { getFrameworkControls } from '../src/data/frameworks';
 import { createProgram } from '../server/programs';
 import { firstProgram } from './programFixture';
@@ -301,6 +307,114 @@ async function isolationTests() {
   assert(dev === expected, 'outside NODE_ENV=test the failure hook is ignored (development)', dev);
 }
 
+// The wide label prefix as it was written before #468 (exponential on a long line that does not match): the reference that
+// the current one must agree with. Only ever run on short lines.
+const FAMILY_CODES = 'AC|AT|AU|CM|IA|IR|MA|MP|PS|PE|RA|CA|SC|SI';
+const FAMILY_NAMES =
+  'Access Control|Awareness and Training|Audit and Accountability|Configuration Management|Identification and Authentication|Incident Response|Maintenance|Media Protection|Personnel Security|Physical Protection|Risk Assessment|Security Assessment|System and Communications Protection|System and Information Integrity';
+const OLD_WIDE_PREFIX_RE = new RegExp(
+  `^[\\s|•*\\-·▪◦●■□☐☑☒✓✔>]*(?:(?:(?:security\\s+)?(?:requirement|control|practice)(?:\\s+(?:id|no\\.?|number|#))?\\s*[:#-]?\\s*|(?:nist\\s+)?(?:sp\\s+)?800-171(?:\\s+r(?:ev\\.?)?\\s?2)?\\s*[:#-]?\\s*|(?:${FAMILY_CODES})(?:[.\\- ]?L[12])?[.\\- ]?\\s*|(?:${FAMILY_NAMES})\\s*[:#-]?\\s*)[\\s|•*\\-·▪◦●■□☐☑☒✓✔>:]*)*$`,
+  'i'
+);
+
+/** Short label-like lines, the same on every run. */
+function labelLines(count: number): string[] {
+  const tokens = [
+    ' ', ' ', ' ', '  ', '\t', '|', '-', '*', '•', '·', '>', ':', '#', '.', '☐',
+    'control', 'Requirement', 'practice', 'security', 'id', 'no.', 'no', 'number', 'nist', 'sp', '800-171', 'r', 'rev. 2', 'rev', '2',
+    'AC', 'ac', 'SI', 'PE', 'L1', 'L2', 'Access Control', 'Incident Response', 'Maintenance',
+    'x', 'see', 'the', ',', '(', 'IDs',
+  ];
+  let seed = 468;
+  const next = (n: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % n;
+  };
+  return Array.from({ length: count }, () => {
+    let prefix = '';
+    const wanted = 1 + next(12);
+    for (let i = 0; i < wanted && prefix.length < 32; i++) prefix += tokens[next(tokens.length)] + (next(2) ? ' ' : '');
+    return `${prefix} 3.1.1`;
+  });
+}
+
+async function slowDocumentTests() {
+  console.log('\n--- A slow document cannot block the server (#468) ---');
+  // In a child with a kill timer: if the pattern backtracked again, this line would hang the suite instead of failing it
+  const chunkUrl = new URL('../server/ssp/chunk.ts', import.meta.url).href;
+  const script = `const { isAnchorLine } = await import(${JSON.stringify(chunkUrl)}); const t = performance.now(); const anchor = isAnchorLine('AC '.repeat(28) + 'x 3.1.1'); process.stdout.write(JSON.stringify({ anchor, ms: performance.now() - t }));`;
+  const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 30_000 });
+  const timed = run.status === 0 ? (JSON.parse(run.stdout) as { anchor: boolean; ms: number }) : null;
+  assert(timed?.anchor === false && timed.ms < 2000, 'a line of repeated labels that does not match is rejected quickly', timed ?? { status: run.status, signal: run.signal });
+
+  for (const line of ['Access Control 3.1.1', 'AC 3.1.1', 'AC.L2 - 3.1.1', 'Security Requirement ID: 3.1.1', 'NIST SP 800-171 Rev. 2 3.1.1']) {
+    assert(isAnchorLine(line), `"${line}" still starts a section`);
+  }
+
+  let wideOnly = 0;
+  let rejected = 0;
+  const differences: string[] = [];
+  for (const raw of labelLines(6000)) {
+    const line = raw.trim();
+    const before = line.slice(0, line.lastIndexOf('3.1.1'));
+    const narrow = NIST_ANCHOR_PREFIX_RE.test(before);
+    const expected = narrow || OLD_WIDE_PREFIX_RE.test(before);
+    if (!expected) rejected++;
+    else if (!narrow) wideOnly++;
+    if (isAnchorLine(line) !== expected) differences.push(line);
+  }
+  assert(wideOnly > 300 && rejected > 300, 'the generated lines exercise both answers of the wide prefix', { wideOnly, rejected });
+  assert(differences.length === 0, 'the rewritten pattern accepts exactly the lines the old one did', differences.slice(0, 5));
+
+  const nist53Text = ['AC-2 Account Management', 'Accounts are reviewed every quarter by the system owner.', 'AC-2(1) Automated Account Management', 'The directory disables inactive accounts after 35 days.'].join('\n');
+  const real = await extractDocument(REAL_PDF, 'pdf');
+  const cases = [
+    { text: SSP_LINES.join('\n'), pages: [], framework: 'CMMC_L1', baseline: null, refStyle: 'cmmc' },
+    { text: real.text, pages: real.pages, framework: 'CMMC_L2', baseline: null, refStyle: 'cmmc' },
+    { text: nist53Text, pages: [], framework: 'NIST_800_53_REV5', baseline: 'MODERATE', refStyle: 'nist53' },
+  ] as const;
+  for (const c of cases) {
+    const chunks = chunkDocument(c.text, c.pages, { refStyle: c.refStyle });
+    const inProcess = { chunkCount: chunks.length, rules: mapDocumentToControls(c.text, c.pages, c.framework, chunks, c.baseline) };
+    const isolated = await mapDocumentIsolated({ ...c, pages: [...c.pages] });
+    assert(inProcess.rules.staged.length > 0 && isDeepStrictEqual(isolated, inProcess), `the ${c.framework} mapping made in the child is identical to the same mapping in-process`);
+  }
+
+  const slow = { text: `3.1.1 a${' '.repeat(400_000)}x`, pages: [], framework: 'CMMC_L1' as const, baseline: null, refStyle: 'cmmc' as const };
+  let ticks = 0;
+  const ticker = setInterval(() => ticks++, 100);
+  const stopped = await outcome(mapDocumentIsolated(slow, { timeoutMs: 1500 }));
+  clearInterval(ticker);
+  assert(stopped instanceof ExtractionError && stopped.code === 'timeout' && /took too long/.test(stopped.message), 'a document that keeps the rules busy is stopped by the timeout', stopped?.code);
+  assert(ticks >= 5, 'the event loop stayed responsive while it was being mapped', ticks);
+  const killed = await outcome(mapDocumentIsolated(slow, { onSpawn: (c) => c.kill('SIGKILL') }));
+  assert(killed instanceof ExtractionError && killed.code === 'crashed' && /could not be mapped/.test(killed.message), 'a mapping process that dies is reported as crashed', killed?.code);
+
+  console.log('\n--- An interrupted import is not restarted for ever (#468) ---');
+  const scope = { tenantId: 'tenant_ssp_recovery', programId: 'prog_ssp_recovery' };
+  const pdf = makePdf([SSP_LINES]);
+  const staleJob = async (attempt: number) => {
+    const id = newId('sspj');
+    const stored = await saveUploadedPolicy(scope.tenantId, id, 'ssp.pdf', pdf);
+    await createJob({ id, ...scope, createdBy: 'u_ssp_owner', createdByUserId: null, fileName: 'ssp.pdf', mimeType: 'application/pdf', fileSize: pdf.length, fileSha256: '', framework: 'CMMC_L1', storedProvider: stored.provider, storedPath: stored.path, analyzer: 'regex-v1' });
+    return (await updateJob(scope, id, { status: 'ANALYZING', startedAt: new Date(Date.now() - 10 * 60_000).toISOString(), stageProgress: { stage: 'Mapping to controls', attempt } }))!;
+  };
+
+  const spent = await staleJob(3);
+  recoverStaleJobs([spent], scope);
+  const ended = await getJob(scope, spent.id);
+  assert(!isJobActive(spent.id) && ended?.status === 'FAILED' && ended.error === 'The import was interrupted more than once and was stopped. Upload the document again.', 'a job already started three times is FAILED instead of being started again', ended);
+
+  const again = await staleJob(1);
+  await withHook('abort', async () => {
+    recoverStaleJobs([again], scope);
+    assert(isJobActive(again.id), 'a job started once is queued again');
+    for (let i = 0; i < 100 && isJobActive(again.id); i++) await new Promise((r) => setTimeout(r, 100));
+  });
+  const restarted = await getJob(scope, again.id);
+  assert(restarted?.stageProgress.attempt === 2, 'and the new start is counted', restarted?.stageProgress);
+}
+
 async function apiTests() {
   await new Promise((r) => setTimeout(r, 500));
   const owner = person('u_ssp_owner');
@@ -545,6 +659,7 @@ async function run() {
   unitTests();
   await extractionTests();
   await isolationTests();
+  await slowDocumentTests();
   await apiTests();
   await programTests();
 }

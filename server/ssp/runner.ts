@@ -5,9 +5,9 @@ import { getProgram } from '../programs';
 import { errorMessage } from '../../src/utils/errors';
 import { logDetail } from './logDetail';
 import { analyzeDocumentWithAi } from './analyze';
-import { chunkDocument } from './chunk';
-import { ANALYZER_ID, mapDocumentToControls } from './controlMapper';
+import { ANALYZER_ID } from './controlMapper';
 import { ExtractionError, detectDocumentKind, extractDocument } from './extract';
+import { mapDocumentIsolated } from './mapDocument';
 import { OllamaClient, OllamaError, aiFallbackWarning } from './ollama';
 import { privacyCoverage } from './privacyCoverage';
 import { readUploadedPolicy } from './policyVault';
@@ -15,7 +15,7 @@ import { getJob, replaceStaged, updateJob } from './store';
 import { SSP_JOB_TERMINAL, type MappingResult, type SspImportJob } from './types';
 
 /**
- * Runs import jobs: read the stored document, extract its text (in a child process), chunk it, map it to controls by rules,
+ * Runs import jobs: read the stored document, extract its text, chunk it and map it to controls by rules (in child processes),
  * optionally let the local language model read it as well, and write the suggestions to the staging tables. Jobs run one at
  * a time and can be cancelled. This module never writes control_assessments.
  */
@@ -56,6 +56,8 @@ const active = new Set<string>();
 const controllers = new Map<string, AbortController>();
 let chain: Promise<void> = Promise.resolve();
 const STALE_AFTER_MS = 2 * 60 * 1000;
+/** A job that keeps being interrupted (its document may be what stops the server) is not started more often than this. */
+const MAX_ATTEMPTS = 3;
 
 export const isJobActive = (jobId: string): boolean => active.has(jobId);
 
@@ -87,7 +89,7 @@ export async function cancelJob(scope: ProgramScope, jobId: string): Promise<boo
 
 /**
  * A job still unfinished with no worker for it (the server restarted while it ran) is started again: its document is still
- * in the vault. Called lazily when a tenant's jobs are listed, because on PostgreSQL a job can only be read in its
+ * in the vault, but only MAX_ATTEMPTS times in all; after that it is marked FAILED. Called lazily when a tenant's jobs are listed, because on PostgreSQL a job can only be read in its
  * tenant's context.
  */
 export function recoverStaleJobs(jobs: SspImportJob[], scope: ProgramScope): void {
@@ -95,7 +97,9 @@ export function recoverStaleJobs(jobs: SspImportJob[], scope: ProgramScope): voi
   for (const j of jobs) {
     if (SSP_JOB_TERMINAL.includes(j.status) || active.has(j.id)) continue;
     const since = new Date(j.startedAt ?? j.createdAt).getTime();
-    if (now - since > STALE_AFTER_MS) enqueueImport(j.tenantId, j.programId ?? scope.programId, j.id);
+    if (now - since <= STALE_AFTER_MS) continue;
+    if ((j.stageProgress.attempt ?? 0) >= MAX_ATTEMPTS) void fail(scope, j.id, 'The import was interrupted more than once and was stopped. Upload the document again.');
+    else enqueueImport(j.tenantId, j.programId ?? scope.programId, j.id);
   }
 }
 
@@ -116,7 +120,9 @@ async function processJob(scope: ProgramScope, jobId: string): Promise<void> {
     const job = await getJob(scope, jobId);
     if (!job || SSP_JOB_TERMINAL.includes(job.status)) return;
 
-    await updateJob(scope, jobId, { status: 'EXTRACTING', startedAt: new Date().toISOString(), error: null, stageProgress: { stage: 'Reading the document' } });
+    // Counted before any work, so a job that stops the server has been counted (see recoverStaleJobs)
+    const attempt = (job.stageProgress.attempt ?? 0) + 1;
+    await updateJob(scope, jobId, { status: 'EXTRACTING', startedAt: new Date().toISOString(), error: null, stageProgress: { stage: 'Reading the document', attempt } });
     const buffer = await readUploadedPolicy({ provider: job.storedProvider, path: job.storedPath });
     const detected = await detectDocumentKind(buffer);
     if (!detected) {
@@ -126,14 +132,15 @@ async function processJob(scope: ProgramScope, jobId: string): Promise<void> {
     const doc = await extractDocument(buffer, detected.kind);
     if (signal?.aborted) throw new OllamaError('cancelled', 'Cancelled.');
 
-    await updateJob(scope, jobId, { status: 'ANALYZING', stageProgress: { stage: 'Mapping to controls' }, pageCount: doc.pageCount || null, charCount: doc.text.length });
-    const chunks = chunkDocument(doc.text, doc.pages, { refStyle: job.framework === 'NIST_800_53_REV5' ? 'nist53' : 'cmmc' });
-    const rules = mapDocumentToControls(doc.text, doc.pages, job.framework, chunks, job.baseline);
+    await updateJob(scope, jobId, { status: 'ANALYZING', stageProgress: { stage: 'Mapping to controls', attempt }, pageCount: doc.pageCount || null, charCount: doc.text.length });
+    const refStyle = job.framework === 'NIST_800_53_REV5' ? 'nist53' : 'cmmc';
+    const { chunkCount, rules } = await mapDocumentIsolated({ text: doc.text, pages: doc.pages, framework: job.framework, baseline: job.baseline, refStyle });
+    if (signal?.aborted) throw new OllamaError('cancelled', 'Cancelled.');
 
     // ---- the local language model, if the job asked for it
     let mapping: MappingResult = rules;
     let analyzer = job.analyzer;
-    let progress: SspImportJob['stageProgress'] = { chunksTotal: chunks.length, controlsFound: rules.staged.length };
+    let progress: SspImportJob['stageProgress'] = { chunksTotal: chunkCount, controlsFound: rules.staged.length };
     if (wantsAi(job)) {
       const client = new OllamaClient();
       try {
@@ -147,7 +154,7 @@ async function processJob(scope: ProgramScope, jobId: string): Promise<void> {
           rules,
           signal,
           options: aiOptions(),
-          onProgress: (p) => updateJob(scope, jobId, { stageProgress: p }).then(() => undefined, () => undefined), // awaited, so a late progress write can never overwrite the final state
+          onProgress: (p) => updateJob(scope, jobId, { stageProgress: { ...p, attempt } }).then(() => undefined, () => undefined), // awaited, so a late progress write can never overwrite the final state
         });
         mapping = result.mapping;
         progress = { chunksTotal: result.stats.sectionsAnalyzed + result.stats.sectionsFailed, controlsFound: mapping.staged.length, ai: result.stats, ...(result.warnings.length ? { warning: result.warnings.join(' ') } : {}) };
@@ -173,12 +180,12 @@ async function processJob(scope: ProgramScope, jobId: string): Promise<void> {
       status: 'READY_FOR_REVIEW',
       analyzer,
       stageProgress: progress,
-      chunkCount: chunks.length,
+      chunkCount,
       coverage: mapping.coverage,
       unmapped: mapping.unmapped,
       finishedAt: new Date().toISOString(),
     });
-    console.log(`[SSP Import] ${jobId}: ${mapping.staged.length}/${mapping.coverage.totalControls} ${job.framework} controls found in ${chunks.length} sections (${analyzer})`);
+    console.log(`[SSP Import] ${jobId}: ${mapping.staged.length}/${mapping.coverage.totalControls} ${job.framework} controls found in ${chunkCount} sections (${analyzer})`);
   } catch (err: unknown) {
     if (err instanceof OllamaError && err.code === 'cancelled') {
       await updateJob(scope, jobId, { status: 'CANCELLED', error: 'Cancelled.', finishedAt: new Date().toISOString() }).catch(() => undefined);

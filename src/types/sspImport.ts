@@ -175,6 +175,8 @@ export interface SspStageProgress {
   chunksTotal?: number;
   chunksDone?: number;
   controlsFound?: number;
+  /** How many times the server has started this job (not shown); bounds the recovery of an interrupted one. */
+  attempt?: number;
   /** Something the reviewer should know, e.g. the AI analysis was skipped. */
   warning?: string;
   ai?: SspAiStats;
