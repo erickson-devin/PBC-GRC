@@ -196,9 +196,26 @@ async function run() {
   await registerFailedLogin(snap);
   const afterLock = await fresh();
   assert(afterLock.failedAttempts === 1 && afterLock.lockedUntil === null, 'after the lock ends the count starts again at one', afterLock.failedAttempts);
-  await registerSuccessfulLogin(snap);
+  const signedIn = await registerSuccessfulLogin(snap);
   const cleared = await fresh();
-  assert(cleared.failedAttempts === 0 && cleared.lockedUntil === null, 'a successful sign-in clears the count');
+  assert(signedIn === true && cleared.failedAttempts === 0 && cleared.lockedUntil === null, 'a successful sign-in clears the count');
+
+  console.log('\n--- A successful sign-in never clears an active lock (#479) ---');
+  (await findLocalUserByEmail(staleEmail))!.lastLoginAt = new Date(Date.now() - 60_000); // a time a new sign-in would visibly replace
+  for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) await registerFailedLogin(snap);
+  const before479 = await fresh();
+  const refused = await registerSuccessfulLogin(snap);
+  const after479 = await fresh();
+  assert(
+    refused === false && before479.lockedUntil !== null && after479.lockedUntil?.getTime() === before479.lockedUntil.getTime() && after479.failedAttempts === before479.failedAttempts && after479.lastLoginAt?.getTime() === before479.lastLoginAt?.getTime(),
+    'L479-1: while locked the call answers false and changes nothing',
+    { refused, before: before479.lockedUntil, after: after479.lockedUntil }
+  );
+  (await findLocalUserByEmail(staleEmail))!.lockedUntil = new Date(Date.now() - 1000);
+  const allowed = await registerSuccessfulLogin(snap);
+  const unlocked = await fresh();
+  assert(allowed === true && unlocked.lockedUntil === null && unlocked.failedAttempts === 0 && unlocked.lastLoginAt!.getTime() > before479.lastLoginAt!.getTime(), 'L479-2: once the lock ends the sign-in is recorded', { allowed, unlocked: unlocked.lockedUntil });
+  assert((await registerSuccessfulLogin({ id: 'lu_none' })) === false, 'L479-3: an unknown account answers false');
   const localUsersSrc = fs.readFileSync(new URL('../server/auth/localUsers.ts', import.meta.url), 'utf8');
   assert(localUsersSrc.includes('failed_attempts + 1 >= $2') && !localUsersSrc.includes('user.failedAttempts + 1'), 'the database count is incremented in the UPDATE, not from the earlier read');
 
@@ -229,6 +246,24 @@ async function run() {
     assert(captured.length > 0 && captured.every((line) => !line.toLowerCase().includes('leak.check')), 'L41-4: a failed login logs no email address', captured);
   }
 
+  // The lock arrives between the route's own check and the recording of the sign-in: lockedUntil reads null once, then locked.
+  __resetLoginThrottleForTests();
+  await createLocalUser({ email: 'race479@enclave.mil', name: 'Race', password: PASSWORD });
+  const racing = (await findLocalUserByEmail('race479@enclave.mil'))!;
+  const lockedLater = new Date(Date.now() + LOCKOUT_MINUTES * 60_000);
+  let lockReads = 0;
+  Object.defineProperty(racing, 'lockedUntil', { configurable: true, enumerable: true, get: () => (lockReads++ === 0 ? null : lockedLater), set: () => undefined });
+  try {
+    const raced = await login('race479@enclave.mil', PASSWORD);
+    assert(
+      raced.status === 429 && Number(raced.headers.get('retry-after')) > 0 && JSON.stringify(raced.body) === JSON.stringify(locked.body) && sessionCookieFrom(raced.headers) === undefined &&racing.lastLoginAt === null,
+      'L479-4: an account locked during a sign-in gets the locked answer and no session',
+      { status: raced.status, body: raced.body, lockReads }
+    );
+  } finally {
+    Object.defineProperty(racing, 'lockedUntil', { configurable: true, enumerable: true, writable: true, value: null });
+  }
+
   console.log('\n--- Per-IP throttle ---');
   __resetLoginThrottleForTests();
   let last = 0;
@@ -247,6 +282,30 @@ async function run() {
   await firstProgram(tenantId); // a tenant starts with no program
   assert((await call('GET', '/controls', { token: annToken, tenant: tenantId })).status === 200, 'GET /controls with the local token + x-tenant-id');
   assert((await call('PUT', '/controls/AC.L1-3.1.1', { token: annToken, tenant: tenantId, body: { status: 'IN_PROGRESS', implementationNotes: 'local auth' } })).status === 200, 'owner can write (role read from tenant_users)');
+
+  console.log('\n--- A large JSON body is read only after authentication (#478) ---');
+  const raw = async (method: string, path: string, body: string, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${BASE}${path}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, body });
+    return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, any> | null };
+  };
+  const bad = '{"name":"' + 'x'.repeat(1024 * 1024); // 1 MB, unterminated
+  const asAnn = { Authorization: `Bearer ${annToken}` };
+  const anon = await raw('POST', '/tenants', bad);
+  assert(anon.status === 401 && anon.body?.reason === 'session_missing', 'B478-1: no credentials with a malformed body -> 401, not 400', anon);
+  const anonPut = await raw('PUT', '/controls/AC.L1-3.1.1', bad);
+  assert(anonPut.status === 401, 'B478-2: the same on a tenant route', anonPut);
+  const forged = await raw('POST', '/tenants', bad, { Authorization: `Bearer ${annToken.slice(0, -3)}abc` });
+  assert(forged.status === 401 && forged.body?.reason === 'session_invalid', 'B478-3: a tampered token -> 401 before the body is read', forged);
+  const malformed = await raw('POST', '/tenants', bad, asAnn);
+  assert(malformed.status === 400 && malformed.body?.code === 'malformed_request', 'B478-4: signed in, a malformed body -> 400', malformed);
+  const outsider = await raw('PUT', '/controls/AC.L1-3.1.1', bad, { ...asAnn, 'x-tenant-id': 'tenant-not-mine' });
+  assert(outsider.status === 403, 'B478-5: signed in but not a member -> 403 before the body is read', outsider);
+  const long = await raw('PUT', '/controls/AC.L1-3.1.1', JSON.stringify({ status: 'IN_PROGRESS', implementationNotes: 'x'.repeat(300 * 1024) }), { ...asAnn, 'x-tenant-id': tenantId });
+  assert(long.status === 200, 'B478-6: a signed-in body over the public limit (300 kB) is accepted', long.status);
+  const oversized = await raw('POST', '/tenants', JSON.stringify({ name: 'x'.repeat(16 * 1024 * 1024) }), asAnn);
+  assert(oversized.status === 413 && oversized.body?.code === 'request_too_large', 'B478-7: signed in, over 15 MB -> 413', oversized);
+  const indexSrc = fs.readFileSync(new URL('../server/index.ts', import.meta.url), 'utf8');
+  assert(indexSrc.split('express.json(').length === 2 && !indexSrc.includes('15mb'), 'B478-8: server/index.ts has only the small parser');
 
   const bobToken = signLocalToken({ id: bob.id, email: 'bob@enclave.mil', name: 'Bob' }).token; // no `ver` claim: what a token minted before 5.9 looks like
   assert((await call('GET', '/controls', { token: bobToken, tenant: tenantId })).status === 403, 'a valid local user who is not a member gets 403');

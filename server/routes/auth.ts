@@ -174,6 +174,14 @@ function respondIfLocked(res: Response, user: LocalUser): boolean {
   return true;
 }
 
+/** Records the completed sign-in; call it before anything is issued. False after answering: the account was locked (or removed) meanwhile (#479). */
+async function recordSignIn(res: Response, user: Pick<LocalUser, 'id'>): Promise<boolean> {
+  if (await registerSuccessfulLogin(user)) return true;
+  const stored = await findLocalUserById(user.id);
+  if (!stored || !respondIfLocked(res, stored)) res.status(401).json(INVALID_CREDENTIALS);
+  return false;
+}
+
 /** Checks a TOTP code against the stored secret (the shared test clock applies). Throws MfaSecretUnreadableError when the secret cannot be read. */
 function checkTotpCode(user: LocalUser, code: unknown): { ok: true; step: number } | { ok: false } {
   if (!user.totpSecretEnc || user.totpConfirmedAt === null) return { ok: false };
@@ -282,7 +290,7 @@ router.post('/login', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    await registerSuccessfulLogin(user);
+    if (!(await recordSignIn(res, user))) return;
     console.log(`[Auth] Local login: account ${accountLogRef(user.email)}`);
     res.json(await issueSession(req, res, user, ['pwd'], false));
   } catch (err: unknown) {
@@ -383,7 +391,9 @@ router.post('/register-with-invite', async (req: Request, res: Response): Promis
       res.status(201).json({ ...pendingBody(user, 'enrol'), tenantId: result.tenantId, role: result.role });
       return;
     }
-    await registerSuccessfulLogin(user); // a session issued here is a sign-in: "Last sign-in" and the inactivity clock count it (#257)
+    // A session issued here is a sign-in: "Last sign-in" and the inactivity clock count it (#257). The result is ignored: the caller has
+    // just set the password, and a lock set meanwhile stays in place (#479).
+    await registerSuccessfulLogin(user);
     res.status(201).json({ ...await issueSession(req, res, user, ['pwd'], false), tenantId: result.tenantId, role: result.role });
   } catch (err: unknown) {
     respondWithError(res, err, 'Registration');
@@ -490,7 +500,7 @@ router.post('/mfa/verify', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    await registerSuccessfulLogin(user);
+    if (!(await recordSignIn(res, user))) return;
     const body = await issueSession(req, res, user, ['pwd', 'otp'], true);
     if (usedRecovery) body.recoveryCodesRemaining = (await findLocalUserById(user.id))?.recoveryCodeHashes.length ?? 0;
     console.log(`[Auth] Local login (second factor): account ${accountLogRef(user.email)}`);
@@ -588,6 +598,8 @@ router.post('/mfa/enrol/confirm', async (req: Request, res: Response): Promise<v
       res.status(400).json({ error: 'That code is not valid', reason: 'invalid_code' });
       return;
     }
+    // With the pending token this is the sign-in, so a locked account is refused here, before the factor is confirmed (#479).
+    if (pending && !(await recordSignIn(res, user))) return;
     const recoveryCodes = generateRecoveryCodes(RECOVERY_CODE_COUNT);
     const hashes = recoveryCodes.map((c) => hashRecoveryCode(normalizeRecoveryCode(c) as string));
     const enrolledEvent: AccountEventInput = { actorKind: 'user', actorUserId: user.id, targetUserId: user.id, action: 'mfa_enrolled', details: { via: pending ? 'sign_in' : 'session' } };
@@ -614,7 +626,6 @@ router.post('/mfa/enrol/confirm', async (req: Request, res: Response): Promise<v
       return;
     }
     markJtiUsed(pending.jti, pending.exp);
-    await registerSuccessfulLogin(user);
     console.log(`[Auth] Second factor enrolled, local login: account ${accountLogRef(user.email)}`);
     res.json({ recoveryCodes, enrolledAt, ...await issueSession(req, res, user, ['pwd', 'otp'], true) });
   } catch (err: unknown) {

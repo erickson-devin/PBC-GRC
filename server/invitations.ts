@@ -168,6 +168,25 @@ function change<T>(tenantId: string, caller: MemberCaller | undefined, fn: (run:
   );
 }
 
+/** The unused (not accepted, not revoked) invitations for an address, other than `exceptId`. Memory mode. */
+const memoryUnused = (tenantId: string, email: string, exceptId = ''): MemoryInvitation[] =>
+  [...memoryInvitations.values()].filter((m) => m.tenantId === tenantId && m.email === email && m.id !== exceptId && !m.acceptedAt && !m.revokedAt);
+
+/** Refuses when the caller may not manage a PENDING invitation that is about to be replaced. */
+async function mayReplaceStored(run: MembersRun, may: (role: TenantRole) => void, tenantId: string, email: string, exceptId = ''): Promise<void> {
+  const replaced = await run(
+    'SELECT role FROM tenant_invitations WHERE tenant_id = $1 AND email = $2 AND id <> $3 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()',
+    [tenantId, email, exceptId]
+  );
+  for (const row of replaced.rows) may(row.role as TenantRole);
+}
+
+const revokeStored = (run: MembersRun, tenantId: string, email: string, exceptId = '') =>
+  run(
+    'UPDATE tenant_invitations SET revoked_at = NOW() WHERE tenant_id = $1 AND email = $2 AND id <> $3 AND accepted_at IS NULL AND revoked_at IS NULL',
+    [tenantId, email, exceptId]
+  );
+
 /**
  * Creates an invitation and returns it together with the one-time plaintext token. Any earlier PENDING invitation
  * for the same email in this tenant is revoked, so only the newest link works: the `caller` must be able to manage that one too.
@@ -182,10 +201,11 @@ export async function createInvitation(tenantId: string, input: NewInvitation, c
     may(input.role);
     if (isMemory()) {
       const pending = [...memoryInvitations.values()].filter((m) => m.tenantId === tenantId && statusOf(m) === 'PENDING');
-      for (const m of pending) if (m.email === email) may(m.role);
+      const unused = memoryUnused(tenantId, email);
+      for (const m of unused) if (statusOf(m) === 'PENDING') may(m.role);
       if (pending.length >= MAX_PENDING_PER_TENANT) throw new InvitationError('limit', 'Too many pending invitations for this tenant');
       const now = new Date().toISOString();
-      for (const m of pending) if (m.email === email) m.revokedAt = now;
+      for (const m of unused) m.revokedAt = now;
       const record: MemoryInvitation = {
         id: `inv_${crypto.randomBytes(8).toString('hex')}`,
         tenantId, email, role: input.role, createdBy: input.createdBy, createdByUserId: input.createdByUserId,
@@ -195,20 +215,13 @@ export async function createInvitation(tenantId: string, input: NewInvitation, c
       return withStatus(record);
     }
 
-    const replaced = await run(
-      'SELECT role FROM tenant_invitations WHERE tenant_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()',
-      [tenantId, email]
-    );
-    for (const row of replaced.rows) may(row.role as TenantRole);
+    await mayReplaceStored(run, may, tenantId, email);
     const pending = await run(
       'SELECT count(*)::int AS n FROM tenant_invitations WHERE tenant_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()',
       [tenantId]
     );
     if (pending.rows[0].n >= MAX_PENDING_PER_TENANT) throw new InvitationError('limit', 'Too many pending invitations for this tenant');
-    await run(
-      'UPDATE tenant_invitations SET revoked_at = NOW() WHERE tenant_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL',
-      [tenantId, email]
-    );
+    await revokeStored(run, tenantId, email);
     const res = await run(
       `INSERT INTO tenant_invitations (tenant_id, token_hash, email, role, created_by, created_by_user_id, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
@@ -324,7 +337,8 @@ export async function extendInvitation(tenantId: string, id: string, days: numbe
 
 /**
  * Changes the email or role of an invitation that has not been used yet. Changing the email issues a new token, returned once, and the
- * old link stops working: it was handed to the old address. Otherwise the link stays the same and the token is null.
+ * old link stops working: it was handed to the old address. Any other unused invitation for the new address is revoked, as on create,
+ * so the `caller` must be able to manage a pending one (#480). Otherwise the link stays the same and the token is null.
  */
 export async function updateInvitation(tenantId: string, id: string, patch: { email?: string; role?: TenantRole }, caller?: MemberCaller): Promise<{ invitation: InvitationRecord; token: string | null }> {
   return change(tenantId, caller, async (run, may) => {
@@ -339,11 +353,21 @@ export async function updateInvitation(tenantId: string, id: string, patch: { em
     const tokenHash = token ? hashInviteToken(token) : null;
 
     if (isMemory()) {
+      if (token) {
+        const others = memoryUnused(tenantId, email, id);
+        for (const other of others) if (statusOf(other) === 'PENDING') may(other.role);
+        const now = new Date().toISOString();
+        for (const other of others) other.revokedAt = now;
+      }
       const m = memoryInvitations.get(id)!;
       m.email = email;
       m.role = role;
       if (tokenHash) m.tokenHash = tokenHash;
       return { invitation: withStatus(m), token };
+    }
+    if (token) {
+      await mayReplaceStored(run, may, tenantId, email, id);
+      await revokeStored(run, tenantId, email, id);
     }
     const res = await run(
       'UPDATE tenant_invitations SET email = $3, role = $4, token_hash = COALESCE($5, token_hash) WHERE id = $1 AND tenant_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING *',

@@ -13,6 +13,8 @@ import {
   clearLocalUserMfa,
   createLocalUser,
   findLocalUserByEmail,
+  registerFailedLogin,
+  MAX_FAILED_ATTEMPTS,
   resetLocalUserMfa,
 } from '../server/auth/localUsers';
 import { __resetMemoryTenantsForTests, createTenantWithOwner, upsertTenantMember } from '../server/db';
@@ -836,6 +838,30 @@ async function run() {
   assert((await call('POST', '/auth/mfa/enrol/confirm', { body: { mfaToken: tok15, code: fresh(a15) } })).status === 401, 'and the enrol token is spent');
   const st15 = await call('GET', '/auth/mfa', { token: e15.confirm.body?.token });
   assert(st15.body?.required === true && st15.body?.mode === 'all', 'GET /auth/mfa reports required and the mode');
+  setMode('off');
+
+  console.log('\n--- M479: a locked account cannot finish its sign-in by enrolling ---');
+  await reset();
+  const a479 = await mk('lock479@mfa.mil');
+  setMode('all');
+  const tok479: string = (await login(a479.email)).body?.mfaToken;
+  const start479 = await call('POST', '/auth/mfa/enrol/start', { body: { mfaToken: tok479 } });
+  a479.secret = base32Decode(start479.body?.secret);
+  for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) await registerFailedLogin({ id: a479.id });
+  const stored479 = async () => (await findLocalUserByEmail(a479.email))!;
+  const lockedAt = (await stored479()).lockedUntil?.getTime();
+  const confirm479 = () => call('POST', '/auth/mfa/enrol/confirm', { body: { mfaToken: tok479, code: codeAt(a479, T) } });
+  const refused479 = await confirm479();
+  assert(
+    refused479.status === 429 && Number(refused479.headers.get('retry-after')) > 0 && sessionCookieFrom(refused479.headers) === undefined &&refused479.body?.recoveryCodes === undefined,
+    'M479: the right code while locked -> 429, no session and no recovery codes',
+    { status: refused479.status, body: refused479.body }
+  );
+  const kept479 = await stored479();
+  assert(kept479.totpConfirmedAt === null && lockedAt !== undefined && kept479.lockedUntil?.getTime() === lockedAt, 'M479: the factor is not confirmed and the lock stays', { confirmed: kept479.totpConfirmedAt, locked: kept479.lockedUntil });
+  kept479.lockedUntil = new Date(Date.now() - 1000);
+  const after479 = await confirm479();
+  assert(after479.status === 200 && typeof after479.body?.token === 'string' && after479.body?.recoveryCodes?.length === 8, 'M479: after the lock ends the same step gives a session and 8 recovery codes', after479.status);
   setMode('off');
 
   // ------------------------------------------------------------------------------------------------------------ M16

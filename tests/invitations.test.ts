@@ -261,6 +261,48 @@ async function run() {
   const moved = await patchKeep({ email: 'kept@example.mil' });
   assert(moved.body?.invitation?.expiresAt === keep.body?.invitation.expiresAt, 'a new email does not restart the expiry', moved.body);
 
+  console.log('\n--- An edit to another invitation\'s address replaces it (#480) ---');
+  const patchInv = (id: string, body: unknown, token = owner) => call('PATCH', `/tenants/${tenantId}/invites/${id}`, token, tenantId, body);
+  const forEmail = async (email: string) => (await list()).filter((i) => i.email === email);
+  const dupA = await inv(owner, { email: 'dupa@example.mil', role: 'VIEWER' });
+  const dupB = await inv(owner, { email: 'dupb@example.mil', role: 'VIEWER' });
+  const onto = await patchInv(dupB.body?.invitation.id, { email: 'DupA@example.mil' });
+  const forDupA = await forEmail('dupa@example.mil');
+  assert(
+    onto.status === 200 && typeof onto.body?.token === 'string' && forDupA.filter((i) => i.status === 'PENDING').length === 1 && forDupA.find((i) => i.status === 'PENDING')?.id === dupB.body?.invitation.id && forDupA.find((i) => i.id === dupA.body?.invitation.id)?.status === 'REVOKED',
+    'E480-1: one pending invitation for the address, the edited one; the other is REVOKED',
+    forDupA.map((i) => [i.id, i.status])
+  );
+  const dupaUser = person('u_inv_dupa', 'dupa@example.mil');
+  const stale = await accept(dupaUser, dupA.body?.token);
+  assert(stale.status === 410 && stale.body?.reason === 'revoked' && (await preview(dupB.body?.token)).status === 404 && (await accept(dupaUser, onto.body?.token)).status === 200, 'E480-2: the replaced link and the old token no longer work, the new one does', stale);
+
+  const same = await inv(owner, { email: 'same480@example.mil', role: 'VIEWER' });
+  const sameRole = await patchInv(same.body?.invitation.id, { role: 'ASSESSOR' });
+  const sameCase = await patchInv(same.body?.invitation.id, { email: 'SAME480@Example.mil' });
+  assert(sameRole.status === 200 && sameCase.status === 200 && (await forEmail('same480@example.mil'))[0]?.status === 'PENDING' && (await preview(same.body?.token)).status === 200, 'E480-3: a role or letter-case edit revokes nothing and keeps the link');
+
+  const higher = await inv(owner, { email: 'dupadm@example.mil', role: 'TENANT_ADMIN' });
+  const lowerOne = await inv(admin, { email: 'dupv@example.mil', role: 'VIEWER' });
+  const refused480 = await patchInv(lowerOne.body?.invitation.id, { email: 'dupadm@example.mil' }, admin);
+  assert(
+    refused480.status === 403 && refused480.body?.code === 'role_not_grantable' && (await forEmail('dupadm@example.mil')).map((i) => i.status).join() === 'PENDING' && (await preview(higher.body?.token)).status === 200 && (await preview(lowerOne.body?.token)).status === 200,
+    'E480-4: an admin cannot replace an invitation above their reach; both stay as they were',
+    refused480
+  );
+
+  const dupX = await inv(owner, { email: 'dupx@example.mil', role: 'VIEWER' });
+  __expireInvitationForTests(dupX.body?.invitation.id);
+  const toX = await inv(owner, { email: 'dupy@example.mil', role: 'VIEWER' });
+  await patchInv(toX.body?.invitation.id, { email: 'dupx@example.mil' });
+  const oldX = (await forEmail('dupx@example.mil')).find((i) => i.id === dupX.body?.invitation.id);
+  assert(oldX?.status === 'REVOKED' && (await call('POST', `/tenants/${tenantId}/invites/${dupX.body?.invitation.id}/extend`, owner, tenantId, { days: 7 })).status === 409, 'E480-5: an expired one is revoked too and cannot be extended', oldX);
+
+  const elsewhere = await inv(otherOwner, { email: 'dupz@example.mil', role: 'VIEWER' }, otherTenant);
+  const toZ = await inv(owner, { email: 'dupw@example.mil', role: 'VIEWER' });
+  await patchInv(toZ.body?.invitation.id, { email: 'dupz@example.mil' });
+  assert((await list(otherOwner, otherTenant)).find((i) => i.id === elsewhere.body?.invitation.id)?.status === 'PENDING', 'E480-6: another tenant\'s invitation for the address is untouched');
+
   const raced = await inv(owner, { email: 'race@example.mil', role: 'VIEWER' });
   const both = await Promise.all(['u_inv_race_a', 'u_inv_race_b'].map((uid) => redeemInvitation(raced.body?.token, { uid, email: 'race@example.mil' })));
   assert(both.filter((r) => r.ok).length === 1 && both.some((r) => !r.ok && r.reason === 'used'), 'two accepts of one token at once: exactly one wins (#469)', both);

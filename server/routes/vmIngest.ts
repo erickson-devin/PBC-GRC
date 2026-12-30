@@ -16,7 +16,7 @@ import { fileURLToPath } from 'url';
  * Scanner push endpoint (mounted at /api/v1/vm), authenticated by a service token, never a user session.
  *  - GET /whoami: what the exporter's `check` command asks (token name, scopes, contract hash, size limit). No tenant id, no hash.
  *  - POST /ingest: the exact request bytes are hashed, stored under the tenant's vault and recorded as a RECEIVED run.
- * The global JSON parser skips this path (server/index.ts): the body is read here as raw bytes with its own size limit.
+ * No JSON parser runs before this route; the body is read here as raw bytes with its own size limit.
  */
 const router = Router();
 

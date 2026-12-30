@@ -243,7 +243,9 @@ router.post('/', async (req: Request, res: Response): Promise<void> => {
         });
         return;
       }
-      await registerSuccessfulLogin(user); // a session issued here is a sign-in: "Last sign-in" and the inactivity clock count it (#257)
+      // A session issued here is a sign-in: "Last sign-in" and the inactivity clock count it (#257). The result is ignored: the account was
+      // made with this password just above, and a lock set meanwhile stays in place (#479) without undoing the setup.
+      await registerSuccessfulLogin(user);
       res.status(201).json({
         ...await issueSession(req, res, { id: user.id, email: user.email, name: user.name, tokenVersion: user.tokenVersion, mustChangePassword: false }, ['pwd'], false),
         ...summary,

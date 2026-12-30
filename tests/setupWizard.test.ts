@@ -275,7 +275,7 @@ async function run() {
     assert(r.status === 413, `PL2: the same body to ${route} is refused (413)`, r.status);
   }
   const anonymous = await call('POST', '/tenants', { body: big });
-  assert(anonymous.status === 401, 'PL3: a route behind a session keeps the larger limit (401 without credentials, not 413)', anonymous.status);
+  assert(anonymous.status === 401, 'PL3: a route behind a session refuses before reading the body (401, not 413)', anonymous.status);
   __resetSetupThrottleForTests();
   const largest = payload({
     companyName: 'c'.repeat(200),
