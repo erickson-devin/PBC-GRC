@@ -10,7 +10,7 @@ Node is on PATH (v24 locally; CI and the Dockerfile use Node 22, `engines` is `>
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) | exit 0 |
 | Build | `npm run build` (`tsc && vite build`) | exit 0; the entry chunk is about 904 kB and the build fails when it goes over 1000 kB (`scripts/entryChunkBudget.ts`): load a new screen on demand with `lazyScreen` in `src/App.tsx` instead of raising the budget |
-| Tests | `npm run test:all` (about 3m) | exit 0: 217 suites, 213 `TEST RESULTS` lines, 15795 of 15795 assertions |
+| Tests | `npm run test:all` (about 3m) | exit 0: 217 suites, 213 `TEST RESULTS` lines, 15809 of 15809 assertions |
 | One suite | `npx tsx tests/<name>.test.ts` (or `npm run test:<name>`) | each prints a final `📊 TEST RESULTS: n / n` line |
 | Node 22 (what CI runs) | `npx -y -p node@22 -- npm run test:all` | passes |
 | Dead code (report only, not in CI) | `npm run dead-code -- --base origin/main` (the whole repo without `--base`; `--help` for the flags) | `--base`: nothing new on a branch you finished. Whole repo (2026-12-15): 119 unused exports (73 of them redundant `export default` lines), 5 orphaned files, 67 in frozen files (never edit). Intentional cases go in `scripts/findUnused.allow.json` with a reason |
@@ -28,7 +28,7 @@ Node is on PATH (v24 locally; CI and the Dockerfile use Node 22, `engines` is `>
 * Proprietary software (`LICENSE`, `package.json` `"license": "UNLICENSED"`). No new dependencies without asking (the on-prem install is supply-chain sensitive); a dependency's licence must be on the allow list in `scripts/generateThirdPartyNotices.ts`, or the image build fails (pinned in `tests/onPremOnly.test.ts`). No Puppeteer or browser-test tooling in the repo (browser checks live in a scratch folder).
 * Documents and CUI never leave the machine; the local Ollama client refuses non-local hosts. AI output is untrusted and is only ever staged for human review, never written to a control directly.
 * CMMC (Level 1 / 2) behaviour of the SSP import is tuned for `llama3.2:3b` (candidate limit 4, BM25 floor 9, confidence floor 0.5, extractive gap analysis): do not change it as a side effect of other work.
-* Gotchas: source files mix LF and CRLF; shell heredocs lose backslashes (use the Write / Edit tools for code with regexes); never junction or symlink `node_modules` into a git worktree (removing the worktree wipes the real one).
+* Gotchas: source files mix LF and CRLF; shell heredocs lose backslashes (use the Write / Edit tools for code with regexes); never junction or symlink `node_modules` into a git worktree (removing the worktree wipes the real one); a Dependabot update of the database image changes `docker-compose.yml` only and fails `tests/onPremOnly.test.ts` until `npm run sync:db-image` has copied the digest into both workflows (commit the result on that pull request's branch).
 
 # Multi-Agent Workflow Rules
 
