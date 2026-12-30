@@ -317,6 +317,20 @@ async function run() {
   const o22 = await call('DELETE', `/tenants/${T_D}/members/u_d3`, jwt({ sub: 'u_platform', email: 'platform@example.mil', roles: { tenant_elsewhere: 'VIEWER' } }), T_D);
   assert(o22.status === 403 && JSON.stringify(o22.body) === JSON.stringify(NOT_A_MEMBER) && (await roleIn('u_d3')) === 'TENANT_OWNER','O22 a platform administrator with no claim and no row cannot remove a member (403)', o22);
 
+  console.log('\n--- A role change keeps the stored email and name (#458) ---');
+  await seat(['u_d1', 'TENANT_OWNER'], ['u_d2', 'VIEWER']);
+  const stored = async () => (await listTenantMembers(T_D)).find((m) => m.userId === 'u_d2');
+  const o23 = await call('POST', `/tenants/${T_D}/members`, first, T_D, { userId: 'u_d2', email: 'someone.else@example.mil', name: 'Someone Else', role: 'ASSESSOR' });
+  const after23 = await stored();
+  assert(o23.status === 200 && after23?.role === 'ASSESSOR' && after23.email === 'u_d2@example.mil' && after23.name === 'u_d2', 'O23 a role change with another email and name changes the role only', { status: o23.status, after23 });
+  assert(o23.body?.member?.email === 'u_d2@example.mil' && o23.body?.member?.name === 'u_d2', 'O23 and the response shows the stored email and name', o23.body);
+  const o24 = await call('POST', `/tenants/${T_D}/members`, first, T_D, { userId: 'u_d2', email: 'someone.else@example.mil', role: 'VIEWER' });
+  const after24 = await stored();
+  assert(o24.status === 200 && after24?.role === 'VIEWER' && after24.name === 'u_d2' && after24.email === 'u_d2@example.mil', 'O24 a role change without a name does not replace the name with one made from the email', { status: o24.status, after24 });
+  const o25 = await call('POST', `/tenants/${T_D}/members`, first, T_D, { userId: 'u_new458', email: 'new458@example.mil', name: 'New Person', role: 'VIEWER' });
+  const added = (await listTenantMembers(T_D)).find((m) => m.userId === 'u_new458');
+  assert(o25.status === 201 && added?.email === 'new458@example.mil' && added.name === 'New Person', 'O25 an add (test token only) still takes the email and name from the request', { status: o25.status, added });
+
   console.log('\n--- A membership that cannot be read is never "not a member" (#439) ---');
   const membersOfA = async () => JSON.stringify(await listTenantMembers(T_A));
   const beforeOutage = await membersOfA();

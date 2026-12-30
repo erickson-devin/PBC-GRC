@@ -975,6 +975,11 @@ async function verifyMembershipProfile() {
     await pool.query('DELETE FROM local_users WHERE id = $1', [O4]);
     const withoutAccount = reasonOf(await demoteO3());
     check(withoutAccount === 'ok', '4b-O4: an Owner with no local account counts as working', withoutAccount);
+
+    const before458 = (await members(OWNERS_TENANT_2)).find((m) => m.userId === O4);
+    const relabel = reasonOf(await saveTenantMember(OWNERS_TENANT_2, { ...owner(O4), email: 'relabel458@example.mil', name: 'Relabelled' }, () => true));
+    const after458 = (await members(OWNERS_TENANT_2)).find((m) => m.userId === O4);
+    check(relabel === 'ok' && !!before458 && after458?.email === before458.email && after458?.name === before458.name, '4b-O5: a role change keeps the stored email and name', `${relabel}, kept ${after458?.email === before458?.email && after458?.name === before458?.name}`);
   } finally {
     for (const t of [TENANT_X, TENANT_Y, OWNERS_TENANT, OWNERS_TENANT_2]) {
       await queryWithTenant(t, "DELETE FROM tenant_users WHERE user_id LIKE 'rls_verify_mp_%'", []).catch(() => undefined);
