@@ -69,6 +69,12 @@ themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for d
 
 ### SSP import
 
+- For CMMC, the AI comparison of an imported document now uses the same objectives as the objective checklist, with the
+  same letters. Before, it used a shorter list (179 objectives at Level 2 where the checklist has 320), so some checklist
+  objectives were never compared and letters could differ. A Level 2 import now asks the model more questions and takes
+  longer: about 19% on our test document, more for a document that touches many controls. Imports already analysed keep
+  their objectives and the caption that says the letters can differ; upload the document again to compare it with the
+  checklist's. `SSP_AI_GAP_OBJECTIVES=registry` brings the shorter list back.
 - A document that takes too long to map to controls is stopped after one minute and its import fails with "Mapping the
   document to controls took too long and was stopped." The rest of the application keeps working meanwhile. Before, a
   document with unusual lines could make the server stop answering everyone, also after a restart.
