@@ -18,8 +18,8 @@ export function checklistLetterOf(controlId: string, framework: string, text: st
 
 /**
  * Whether the letters of an import's objectives can differ from the checklist's (#284): true when some objective of a CMMC control is
- * not worded like the checklist objective with its own letter. False for an import analysed against the guide's own objectives
- * (SSP_AI_GAP_OBJECTIVES=guide) and for a control that is not a CMMC requirement.
+ * not worded like the checklist objective with its own letter. False for an import analysed against the guide's own objectives, the default
+ * (since #284; SSP_AI_GAP_OBJECTIVES=registry goes back) and for a control that is not a CMMC requirement.
  */
 export function importLettersDiffer(controlId: string, framework: string, objectives: readonly { letter: string; text: string }[]): boolean {
   if (!cmmcNumberOf(controlId)) return false;
