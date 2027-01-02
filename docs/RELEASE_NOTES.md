@@ -5,6 +5,13 @@ it covers what behaves differently after an upgrade and what a person has to do 
 themselves see [GO_LIVE_CHECKLIST.md](GO_LIVE_CHECKLIST.md) section 9, and for database changes
 [ON_PREM_DATABASE.md](ON_PREM_DATABASE.md).
 
+## 1.0.0
+
+The first release numbered 1.0. It runs the same code as 0.7.0: nothing behaves differently, the database is not changed,
+and there is nothing to do after upgrading except to check the version. Coming from 0.6.1 or older, everything listed
+under 0.7.0 below applies. The upgrade steps are in "Upgrading from 0.7.0 to 1.0.0" in
+[ON_PREM_DATABASE.md](ON_PREM_DATABASE.md).
+
 ## 0.7.0
 
 ### Do this after upgrading

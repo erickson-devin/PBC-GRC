@@ -2,6 +2,19 @@
   "schemaVersion": 1,
   "releases": [
     {
+      "version": "1.0.0",
+      "date": "2027-01-01",
+      "summary": "The first release numbered 1.0. It works exactly like 0.7.0.",
+      "sections": [
+        {
+          "heading": "What changed",
+          "items": [
+            "Nothing works differently from 0.7.0. If you came from an older version, the notes for 0.7.0 below describe what is new."
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.7.0",
       "date": "2026-12-23",
       "summary": "Saved SSP versions and a record of SPRS submissions, due dates on assignments, a Review Queue, and suspension of an organization that the server enforces.",
