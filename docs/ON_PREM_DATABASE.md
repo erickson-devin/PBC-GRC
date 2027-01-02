@@ -712,6 +712,20 @@ restore, because it ignores the new tables and columns, but take care of these f
 * The evidence repair stays in place and does no harm. It does not run a second time: copies made while 0.6.1 runs again can carry
   a placeholder, and a later upgrade does not repair them.
 
+### Upgrading from 0.7.0 to 1.0.0
+
+1.0.0 runs the same code as 0.7.0. There is no schema change, no new environment variable and no data repair. Coming from 0.6.1
+or older, follow "Upgrading from 0.6.1 to 0.7.0" above; its steps apply unchanged when the target is 1.0.0.
+
+1. Take the backup in step 1 below, as for every upgrade.
+2. Set `IMAGE_TAG=v1.0.0` (or take the `docker-compose.yml` of this release, which defaults to it) and run
+   `docker compose pull` and `docker compose up -d`.
+3. `GET /api/v1/health` reports `"version":"1.0.0"` and `"database":"connected"`, and `docker compose logs singularity-app`
+   shows no `[FATAL]`.
+
+**Rolling back to 0.7.0.** Set `IMAGE_TAG` back to `v0.7.0` and start again. No restore is needed, because the database is
+the same for both.
+
 What makes an upgrade safe is the release routine around it:
 
 1. **Back up first.** Create the backup folder once, then before every deploy, and on a schedule in between (nightly is the

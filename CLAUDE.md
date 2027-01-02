@@ -6,7 +6,7 @@ On-prem CMMC / NIST compliance platform: React + Vite client (`src/`), Express 5
 
 Node is on PATH (v24 locally; CI and the Dockerfile use Node 22, `engines` is `>=22.13`). Run from the repo root.
 
-| Gate | Command | Baseline (2026-12-29, release 0.7.0) |
+| Gate | Command | Baseline (2027-01-01, release 1.0.0) |
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` (`tsc --noEmit`) | exit 0 |
 | Build | `npm run build` (`tsc && vite build`) | exit 0; the entry chunk is about 904 kB and the build fails when it goes over 1000 kB (`scripts/entryChunkBudget.ts`): load a new screen on demand with `lazyScreen` in `src/App.tsx` instead of raising the budget |
