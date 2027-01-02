@@ -1,6 +1,6 @@
 /**
- * Operator script for #284: measures what SSP_AI_GAP_OBJECTIVES=guide would change in the SSP import's gap analysis, before the
- * default is ever moved. Prints COUNTS only (control ids, numbers, statuses, times), never any text of a document or a model answer.
+ * Operator script for #284: measures how the two objective sources of the SSP import's gap analysis differ (the CMMC Assessment
+ * Guide's, the default, and the 800-171A registry's, SSP_AI_GAP_OBJECTIVES=registry). Prints COUNTS only (control ids, numbers, statuses, times), never any text of a document or a model answer.
  *
  *   npx tsx scripts/sspGapObjectivesMeasure.ts offline
  *       No model. Objectives per control and in total for CMMC Level 1 and Level 2 from both sources (the 800-171A registry with the
@@ -34,8 +34,7 @@ const LEVELS: Array<{ label: string; framework: SspImportFramework }> = [
 ];
 
 const useSource = (source: Source) => {
-  if (source === 'guide') process.env[ENV_KEY] = 'guide';
-  else delete process.env[ENV_KEY];
+  process.env[ENV_KEY] = source;
 };
 
 /** Objectives per control from one source. */

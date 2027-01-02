@@ -277,19 +277,26 @@ async function main() {
   const dup = buildExtractiveGapAnalysis({ answers: [{ letter: 'a', sentence: 'Authorized users are identified by a unique account.' }, { letter: 'a', sentence: 'NONE' }] }, objDefs.slice(0, 1), EXC);
   assert(dup.objectives![0].status === 'ADDRESSED', 'if the model answers an objective twice the first answer counts');
 
-  console.log('\n--- SSP_AI_GAP_OBJECTIVES=guide (#284): the checklist\'s own objectives, off by default ---');
+  console.log('\n--- SSP_AI_GAP_OBJECTIVES (#284): the checklist\'s own objectives by default, "registry" goes back ---');
   const prevObjectives = process.env.SSP_AI_GAP_OBJECTIVES;
   const toDef = (o: { letter: string; text: string }) => ({ letter: o.letter, text: o.text });
   try {
-    delete process.env.SSP_AI_GAP_OBJECTIVES;
+    process.env.SSP_AI_GAP_OBJECTIVES = 'registry';
     const registryDefs = NIST_800_171A_REGISTRY['3.1.3'].objectives.map((o) => ({ letter: o.letter.toLowerCase(), text: o.text }));
     const unsetL2 = getFrameworkControls('CMMC_L2').map((c) => objectivesFor(c.id, 'CMMC_L2'));
     const unsetBare = objectivesFor('3.1.1', 'CMMC_L2');
     const unsetAc2 = objectivesFor('AC-2', 'NIST_800_53_REV5');
-    assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(registryDefs), 'unset: the registry objectives, as before');
-    for (const off of ['', 'registry', 'Guides', '0']) {
+    assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(registryDefs), 'registry: the 800-171A registry objectives, as before #284');
+    for (const off of [' Registry ', 'REGISTRY']) {
       process.env.SSP_AI_GAP_OBJECTIVES = off;
-      assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(registryDefs), `a value other than "guide" (${JSON.stringify(off)}) changes nothing`);
+      assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(registryDefs), `registry in any case, trimmed (${JSON.stringify(off)}) keeps the registry objectives`);
+    }
+    const guideDefs = JSON.stringify(guideObjectives('3.1.3', 'CMMC_L2').map(toDef));
+    delete process.env.SSP_AI_GAP_OBJECTIVES;
+    assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === guideDefs, 'unset: the guide objectives, the default');
+    for (const on of ['', 'guide', 'Guides', '0', 'registry2']) {
+      process.env.SSP_AI_GAP_OBJECTIVES = on;
+      assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === guideDefs, `a value other than "registry" (${JSON.stringify(on)}) is the default`);
     }
     process.env.SSP_AI_GAP_OBJECTIVES = ' Guide ';
     assert(JSON.stringify(objectivesFor('AC.L2-3.1.3', 'CMMC_L2')) === JSON.stringify(guideObjectives('3.1.3', 'CMMC_L2').map(toDef)) && objectivesFor('AC.L2-3.1.3', 'CMMC_L2').length > registryDefs.length, 'guide (trimmed, any case): 3.1.3 uses the guide objectives');
@@ -306,9 +313,9 @@ async function main() {
     // retrieval does not read the objectives
     const accessPara = 'Access to company systems is limited to authorized users. Accounts are created by the IT lead after manager approval and reviewed every quarter.';
     const candGuide = candidatesForSection(accessPara, 'CMMC_L1');
-    delete process.env.SSP_AI_GAP_OBJECTIVES;
+    process.env.SSP_AI_GAP_OBJECTIVES = 'registry';
     const candUnset = candidatesForSection(accessPara, 'CMMC_L1');
-    assert(candUnset.length > 0 && JSON.stringify(candGuide.map((c) => [c.id, c.score])) === JSON.stringify(candUnset.map((c) => [c.id, c.score])), 'retrieval returns the same candidates and scores with the switch on');
+    assert(candUnset.length > 0 && JSON.stringify(candGuide.map((c) => [c.id, c.score])) === JSON.stringify(candUnset.map((c) => [c.id, c.score])), 'retrieval returns the same candidates and scores with either objective source');
 
     // end to end: only the objectives, and the gap step that follows from them, change
     const extractiveCalls = () => fake.chats.filter((c) => c.system.startsWith('You find one sentence')).length;
@@ -322,7 +329,7 @@ async function main() {
     const guideCalls = extractiveCalls() - mid;
     delete process.env.SSP_AI_GAP_OBJECTIVES;
     const pick = (r: typeof base) => r.mapping.staged.map((s) => ({ id: s.controlId, confidence: s.confidence, origin: s.origin, quotes: s.sourceQuotes, notes: s.suggestedNotes }));
-    assert(JSON.stringify(pick(g)) === JSON.stringify(pick(base)) && JSON.stringify(g.stats.rejected) === JSON.stringify(base.stats.rejected), 'end to end: staged ids, confidence, quotes, notes and rejections are identical with the switch on');
+    assert(JSON.stringify(pick(g)) === JSON.stringify(pick(base)) && JSON.stringify(g.stats.rejected) === JSON.stringify(base.stats.rejected), 'end to end: staged ids, confidence, quotes, notes and rejections are identical with either objective source');
     const gAc = g.mapping.staged.find((s) => s.controlId === 'AC.L1-3.1.1')!.gapAnalysis.objectives!;
     const guideAc = guideObjectives('3.1.1', 'CMMC_L1');
     assert(gAc.map((o) => o.letter).join() === guideAc.map((o) => o.letter).join() && gAc.map((o) => o.text).join() === guideAc.map((o) => o.text).join(), 'end to end: the staged objectives of AC.L1-3.1.1 are the guide\'s');

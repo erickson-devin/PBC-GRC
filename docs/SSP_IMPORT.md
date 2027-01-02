@@ -123,19 +123,23 @@ instead of failing.
    objectives ([a], [b], [c]...) and the document's own text for that control, and says whether each objective is addressed.
    A claim of *addressed* or *partly* stands only if it cites a passage that really is in the document; otherwise the objective
    is shown as *not supported by the text*. An objective nothing addresses always produces a gap. The tally in the summary is
-   computed from the verified results, not taken from the model. The analysis still works from the platform's 800-171A registry
-   objectives, and its inputs are unchanged. Those letters can differ from the CMMC Assessment Guide objectives the objective
-   checklist now shows (see `docs/ASSESSMENT_PROGRAMS.md`, "CMMC assessment objectives"), so for CMMC controls the review
-   screen and the control's import panel say so in a one-line caption. Each objective also shows the checklist letter that has
-   the same wording, or says that none does; this is worked out when the screen is shown, so it applies to imports already
-   analysed. Analysing against the guide's own objectives instead exists as a switch, `SSP_AI_GAP_OBJECTIVES=guide`, and is off
-   by default: with it unset the analysis is exactly as described above. With it on, new imports compare the document with the
-   guide's objectives (Level 2: 320 per full analysis instead of 179, so about 79% more model calls in extractive mode), the
-   letters match the checklist, and the caption is not shown for those imports. Retrieval, the candidates and the confidence
-   floor do not read the objectives and do not change. Moving the default waits until it has been measured with a model:
-   `npx tsx scripts/sspGapObjectivesMeasure.ts offline` prints the objective counts of both sources and checks that nothing
-   but the gap step differs, and `npx tsx scripts/sspGapObjectivesMeasure.ts model <synthetic.txt> <L1|L2>` runs both sources
-   against the local Ollama and prints counts only (never document text). Use a synthetic, non-CUI document.
+   computed from the verified results, not taken from the model. For CMMC controls the objectives are the CMMC Assessment
+   Guide's, the same ones the objective checklist shows (see `docs/ASSESSMENT_PROGRAMS.md`, "CMMC assessment objectives"),
+   so the letters match the checklist. Up to release 0.7.0 the analysis used the platform's 800-171A registry instead, which
+   lists fewer objectives (Level 2: 179 per full analysis against the guide's 320) and whose letters can differ. Imports
+   analysed that way keep their objectives: for those the review screen and the control's import panel say in a one-line
+   caption that the letters can differ, and each objective shows the checklist letter that has the same wording, or says that
+   none does. `SSP_AI_GAP_OBJECTIVES=registry` goes back to the registry for new imports. Retrieval, the candidates and the
+   confidence floor do not read the objectives and are the same with either source.
+
+   The default was moved after a measurement with `llama3.2:3b` on a synthetic document (2026-12-30). Level 2, the same 22
+   controls with both sources: 61 objectives compared instead of 31, a supporting sentence for 45 instead of 28, no answer
+   that matched nothing in the document and no objective left unanswered with either, 76 model calls instead of 46, and
+   about 19% more time. Level 1: no material difference (33 objectives against 34). A full Level 2 analysis asks about 79%
+   more gap-step questions in extractive mode. To repeat it: `npx tsx scripts/sspGapObjectivesMeasure.ts offline` prints the
+   objective counts of both sources and checks that nothing but the gap step differs, and
+   `npx tsx scripts/sspGapObjectivesMeasure.ts model <synthetic.txt> <L1|L2>` runs both sources against the local Ollama and
+   prints counts only (never document text). Use a synthetic, non-CUI document.
 
 The model has no tools and no network, and the document is passed as delimited data with an instruction to ignore anything in it
 that looks like an instruction. Whatever a document says, an AI suggestion cannot reach the review screen without a verified
@@ -183,7 +187,7 @@ The defaults are tuned for a small model such as Llama 3.2 3B with a 4096-token 
 | `SSP_AI_RETRIEVAL_MIN_SCORE` | 9 | minimum keyword score to be offered |
 | `SSP_AI_MIN_CONFIDENCE` | 0.5 | suggestions below this are discarded |
 | `SSP_AI_GAP_MODE` | extractive | `narrative` lets the model write the comparison itself: for 8B and larger |
-| `SSP_AI_GAP_OBJECTIVES` | (unset) | `guide` compares CMMC controls with the CMMC Assessment Guide's objectives instead of the 800-171A registry's (more model calls); anything else keeps the registry |
+| `SSP_AI_GAP_OBJECTIVES` | (unset) | Unset, CMMC controls are compared with the CMMC Assessment Guide's objectives, the ones the checklist shows. `registry` goes back to the 800-171A registry's (fewer objectives, fewer model calls, letters can differ from the checklist); any other value is the default |
 
 Raise the first two and lower the confidence floor if a larger model misses real controls; the review screen's "discarded"
 count (and the reasons, kept with each import's statistics) shows what the filters are removing.

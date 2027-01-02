@@ -32,15 +32,15 @@ export interface ObjectiveDef {
 /** "1 assessment objective" / "2 assessment objectives". */
 export const objectivesNoun = (n: number): string => (n === 1 ? 'assessment objective' : 'assessment objectives');
 
-/** The assessment objectives of a control: 800-171A for CMMC, 800-53A for SP 800-53 (falling back to the catalog's own list, lettered a, b, c...). */
+/** The assessment objectives of a control: the CMMC Assessment Guide's for CMMC, 800-53A for SP 800-53 (falling back to the 800-171A registry, then the catalog's own list, lettered a, b, c...). */
 export function objectivesFor(controlId: string, framework: SspImportFramework): ObjectiveDef[] {
   if (framework === 'NIST_800_53_REV5') {
     // SP 800-53A: one objective per top-level item of the control, its organization-defined parameters written as plain words
     const official = nist80053GapObjectives(controlId).map((o) => ({ letter: o.letter, text: collapseTags(o.text).replace(/\s+/g, ' ').trim() }));
     if (official.length > 0) return official;
   }
-  if ((framework === 'CMMC_L1' || framework === 'CMMC_L2') && process.env.SSP_AI_GAP_OBJECTIVES?.trim().toLowerCase() === 'guide') {
-    // opt-in (#284): the CMMC Assessment Guide's own objectives, so the letters match the checklist a person marks
+  if ((framework === 'CMMC_L1' || framework === 'CMMC_L2') && process.env.SSP_AI_GAP_OBJECTIVES?.trim().toLowerCase() !== 'registry') {
+    // the default (#284): the CMMC Assessment Guide's own objectives, so the letters match the checklist a person marks; SSP_AI_GAP_OBJECTIVES=registry goes back to the 800-171A registry's
     const guideNumber = cmmcNumberOf(controlId);
     const fromGuide = guideNumber ? guideObjectives(guideNumber, framework).map(({ letter, text }) => ({ letter, text })) : [];
     if (fromGuide.length > 0) return fromGuide;
